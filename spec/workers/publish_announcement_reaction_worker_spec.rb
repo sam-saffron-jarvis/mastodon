@@ -29,6 +29,14 @@ RSpec.describe PublishAnnouncementReactionWorker do
       expect(redis).to_not have_received(:publish)
     end
 
+    it 'does not broadcast a queued reaction after the announcement was withdrawn' do
+      announcement = Fabricate(:announcement)
+      announcement.unpublish!
+      expect(InlineRenderer).not_to receive(:render)
+
+      worker.perform(announcement.id, '👍')
+    end
+
     it 'returns true for non-existent record' do
       result = worker.perform(123_123_123, name)
 

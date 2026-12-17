@@ -4,6 +4,7 @@ class Api::V1::Admin::AccountsController < Api::BaseController
   include Authorization
   include AccountableConcern
   include Admin::PermissionsConcern
+  include Api::NativeCursorRead
 
   LIMIT = 100
 
@@ -37,6 +38,7 @@ class Api::V1::Admin::AccountsController < Api::BaseController
 
   def index
     authorize :account, :index?
+    Admin::AccountAccessDetails.load(@accounts)
     render json: @accounts, each_serializer: REST::Admin::AccountSerializer
   end
 
@@ -47,7 +49,7 @@ class Api::V1::Admin::AccountsController < Api::BaseController
 
   def enable
     authorize @account.user, :enable?
-    @account.user.enable!
+    UserSecurity::LoginAccess.enable!(@account.user)
     log_action :enable, @account.user
     render json: @account, serializer: REST::Admin::AccountSerializer
   end
@@ -89,7 +91,7 @@ class Api::V1::Admin::AccountsController < Api::BaseController
 
   def unsuspend
     authorize @account, :unsuspend?
-    @account.unsuspend!
+    AccountLifecycle::Availability.restore!(@account)
     Admin::UnsuspensionWorker.perform_async(@account.id)
     log_action :unsuspend, @account
     render json: @account, serializer: REST::Admin::AccountSerializer
@@ -98,15 +100,36 @@ class Api::V1::Admin::AccountsController < Api::BaseController
   private
 
   def set_accounts
-    @accounts = filtered_accounts.order(id: :desc).includes(user: [:invite_request, :invite, :ips]).to_a_paginated_by_id(limit_param(LIMIT), params_slice(:max_id, :since_id, :min_id))
+    @accounts = filtered_accounts.cursor_page(limit: limit_param(LIMIT), max_id: params[:max_id], since_id: params[:since_id], min_id: params[:min_id])
   end
 
   def set_account
-    @account = Account.find(params[:id])
+    @account = native_admin_account || Account.find(params[:id])
+  end
+
+  def native_admin_account
+    return unless request.headers['X-Qsql-Native'] == '1' && action_name == 'show'
+
+    ActiveSupport::Notifications.instrument('native.web_client_read', endpoint: :admin_accounts_show) do |event|
+      reason = native_cursor_fallback(%w(id))
+      reason ||= :unsupported_params unless native_cursor_id?(params[:id])
+      if reason
+        event[:path] = :fallback
+        event[:reason] = reason
+        next
+      end
+
+      row = Qsql.with { |db| NativeAdminAccountQueries::Show.call(db, id: params[:id].to_i) }
+      event[:path] = :native
+      event[:reason] = :supported
+      raise Mastodon::Persistence::RecordNotFound unless row
+
+      NativeAdminAccount.hydrate(row)
+    end
   end
 
   def filtered_accounts
-    AccountFilter.new(translated_filter_params).results
+    AccountFilter.new(translated_filter_params)
   end
 
   def filter_params

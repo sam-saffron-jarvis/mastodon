@@ -13,6 +13,18 @@ RSpec.describe ApproveAppealService do
         .and record_approver
     end
 
+    it 'restores the login when a disable appeal is approved', :aggregate_failures do
+      target_user = Fabricate(:user, disabled: true)
+      strike = Fabricate(:account_warning, target_account: target_user.account, action: :disable)
+      appeal = Fabricate(:appeal, strike:, account: target_user.account)
+
+      subject.call(appeal, account)
+
+      expect(target_user.reload).not_to be_disabled
+      expect(appeal.reload).to be_approved
+      expect(strike.reload).to be_overruled
+    end
+
     context 'with an appeal about then-deleted posts marked as sensitive by moderators' do
       let(:target_account) { Fabricate(:account) }
       let(:appeal) { Fabricate(:appeal, strike: strike, account: target_account) }
@@ -21,7 +33,7 @@ RSpec.describe ApproveAppealService do
       let(:strike) { Fabricate(:account_warning, target_account: target_account, action: :mark_statuses_as_sensitive, status_ids: [deleted_media.status.id, kept_media.status.id]) }
 
       before do
-        target_account.unsuspend!
+        AccountLifecycle::Availability.restore!(target_account)
         deleted_media.status.discard!
       end
 

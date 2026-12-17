@@ -1,8 +1,6 @@
 # frozen_string_literal: true
 
 class FollowRecommendationFilter
-  include Redisable
-
   KEYS = %i(
     language
     status
@@ -15,12 +13,23 @@ class FollowRecommendationFilter
     @params   = params
   end
 
-  def results
-    if params['status'] == 'suppressed'
-      Account.includes(:account_stat).joins(:follow_recommendation_suppression).order(FollowRecommendationSuppression.arel_table[:id].desc)
-    else
-      Account.includes(:account_stat).joins(:follow_recommendation).merge(FollowRecommendation.localized(@language).order(rank: :desc))
+  def page(number)
+    limit = Account.default_per_page
+    offset = ([number.to_i, 1].max - 1) * limit
+    rows, total = Account.read do |db|
+      if params['status'] == 'suppressed'
+        [FollowRecommendationQueries::AdminSuppressed.call(db, limit:, offset:), FollowRecommendationQueries::AdminSuppressedCount.call(db)]
+      else
+        [FollowRecommendationQueries::AdminCandidates.call(db, locale: language, limit:, offset:), FollowRecommendationQueries::AdminCandidateCount.call(db)]
+      end
     end
+
+    accounts = rows.map do |row|
+      Account.instantiate(row.account_attributes).tap do |account|
+        account.preload_account_stat(AccountStat.instantiate(row.stat_attributes))
+      end
+    end
+    Kaminari.paginate_array(accounts, total_count: total, limit:, offset:)
   end
 
   private

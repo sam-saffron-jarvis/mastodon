@@ -1,76 +1,63 @@
 # frozen_string_literal: true
 
 class Admin::TagFilter
-  KEYS = %i(
-    status
-    name
-    order
-  ).freeze
-
-  IGNORED_PARAMS = %w(page).freeze
-
-  attr_reader :params
+  KEYS = %i(status name order).freeze
+  STATUSES = %w(reviewed review_requested unreviewed trendable not_trendable usable not_usable).freeze
+  ORDERS = %w(newest oldest).freeze
 
   def initialize(params)
     @params = params.to_h.symbolize_keys
   end
 
   def results
-    scope = Tag.all
+    parts, binds = filters
+    order = sort
+    Admin::ReadSelection.new { load_tags(parts + order, binds) }
+  end
 
-    params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key.to_s)
-
-      scope.merge!(scope_for(key, value)) if value.present?
+  def page(number, per:)
+    parts, binds = filters
+    order = sort
+    total = Tag.read do |db|
+      query = parts.empty? ? TagQueries::AdminCount : TagQueries::AdminCount.variant(*parts)
+      query.call(db, **binds)
     end
-
-    scope
+    offset = ([number.to_i, 1].max - 1) * per
+    records = offset < total ? load_tags(parts + order + [:page], binds.merge(limit: per, offset: offset)) : []
+    Kaminari.paginate_array(records, total_count: total, limit: per, offset: offset)
   end
 
   private
 
-  def scope_for(key, value)
-    case key
-    when :status
-      status_scope(value)
-    when :name
-      Tag.search_for(value, params[:limit], params[:offset], exclude_unlistable: false)
-    when :order
-      order_scope(value)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
-    end
+  def load_tags(parts, binds)
+    Tag.read { |db| TagQueries::AdminList.variant(*parts).call(db, **binds) }.map { |row| Tag.instantiate(row.to_h) }
   end
 
-  def status_scope(value)
-    case value.to_s
-    when 'reviewed'
-      Tag.reviewed
-    when 'review_requested'
-      Tag.pending_review
-    when 'unreviewed'
-      Tag.unreviewed
-    when 'trendable'
-      Tag.trendable
-    when 'not_trendable'
-      Tag.not_trendable
-    when 'usable'
-      Tag.usable
-    when 'not_usable'
-      Tag.not_usable
-    else
-      raise Mastodon::InvalidParameterError, "Unknown status: #{value}"
+  def filters
+    parts = []
+    binds = {}
+    @params.each do |key, value|
+      next if key == :page || value.blank?
+      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}" unless KEYS.include?(key)
+
+      case key
+      when :status
+        status = value.to_s
+        raise Mastodon::InvalidParameterError, "Unknown status: #{value}" unless STATUSES.include?(status)
+
+        parts << (status == 'trendable' && Setting.trendable_by_default ? :trendable_by_default : status.to_sym)
+      when :name
+        parts << :name
+        binds[:pattern] = Tag.search_prefix_for(Tag.normalize_value_for(:name, value))
+      end
     end
+    [parts, binds]
   end
 
-  def order_scope(value)
-    case value.to_s
-    when 'newest'
-      Tag.order(created_at: :desc)
-    when 'oldest'
-      Tag.order(created_at: :asc)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown order: #{value}"
-    end
+  def sort
+    order = @params[:order].presence&.to_s || 'newest'
+    raise Mastodon::InvalidParameterError, "Unknown order: #{order}" unless ORDERS.include?(order)
+
+    [(:by_name if @params[:name].present?), order.to_sym].compact
   end
 end

@@ -12,6 +12,7 @@ RSpec.describe QuotePolicy do
       let(:quote) { Fabricate.build :quote, quoted_account_id: account.id }
 
       it { is_expected.to permit(account, quote) }
+      it { is_expected.to_not permit(nil, quote) }
     end
 
     context 'when quote does not match the revoking account' do

@@ -3,7 +3,7 @@
 # Fetch all replies to a status, querying recursively through
 # ActivityPub replies collections, fetching any statuses that
 # we either don't already have or we haven't checked for new replies
-# in the Status::FETCH_REPLIES_COOLDOWN_MINUTES interval
+# in the FederationReplies::FetchPolicy::COOLDOWN interval
 class ActivityPub::FetchAllRepliesWorker
   include Sidekiq::Worker
   include ExponentialBackoff
@@ -18,14 +18,12 @@ class ActivityPub::FetchAllRepliesWorker
 
   def perform(root_status_id, options = {})
     @batch = WorkerBatch.new(options['batch_id'])
-    @root_status = Status.remote.find_by(id: root_status_id)
+    @root_uri = FederationReplies::FetchPolicy.claim(root_status_id)
+    return unless @root_uri
 
-    return unless @root_status&.should_fetch_replies?
+    Rails.logger.debug { "FetchAllRepliesWorker - #{@root_uri}: Fetching replies for status #{root_status_id}" }
 
-    @root_status.touch(:fetched_replies_at)
-    Rails.logger.debug { "FetchAllRepliesWorker - #{@root_status.uri}: Fetching all replies for status: #{@root_status}" }
-
-    uris_to_fetch, n_pages = get_root_replies(@root_status.uri, options)
+    uris_to_fetch, n_pages = get_root_replies(@root_uri, options)
     return if uris_to_fetch.nil?
 
     fetched_uris = uris_to_fetch.clone.to_set
@@ -34,17 +32,16 @@ class ActivityPub::FetchAllRepliesWorker
       next_reply = uris_to_fetch.pop
       next if next_reply.nil?
 
-      new_reply_uris, new_n_pages = get_replies(next_reply, MAX_PAGES - n_pages, options)
+      bounded_options = { max_items: MAX_REPLIES - fetched_uris.size, excluded_uris: fetched_uris | [@root_uri] }
+      new_reply_uris, new_n_pages = get_replies(next_reply, MAX_PAGES - n_pages, options.merge(bounded_options))
       next if new_reply_uris.nil?
-
-      new_reply_uris = new_reply_uris.reject { |uri| fetched_uris.include?(uri) }
 
       uris_to_fetch.concat(new_reply_uris)
       fetched_uris = fetched_uris.merge(new_reply_uris)
       n_pages += new_n_pages
     end
 
-    Rails.logger.debug { "FetchAllRepliesWorker - #{@root_status.uri}: fetched #{fetched_uris.length} replies" }
+    Rails.logger.debug { "FetchAllRepliesWorker - #{@root_uri}: fetched #{fetched_uris.length} replies" }
 
     # Workers shouldn't be returning anything, but this is used in tests
     fetched_uris
@@ -70,11 +67,11 @@ class ActivityPub::FetchAllRepliesWorker
   #   status URI, or the prefetched body of the Note object
   def get_replies_uri(parent_status)
     resource = parent_status.is_a?(Hash) ? parent_status : fetch_resource(parent_status)
-    resource&.fetch('replies', nil)
-  rescue => e
-    Rails.logger.info { "FetchAllRepliesWorker - #{@root_status.uri}: Caught exception while resolving replies URI #{parent_status}: #{e} - #{e.message}" }
+    resource['replies'] if resource.is_a?(Hash)
+  rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS, Addressable::URI::InvalidURIError => e
+    Rails.logger.info { "FetchAllRepliesWorker - #{@root_uri}: Caught exception while resolving replies URI #{parent_status}: #{e} - #{e.message}" }
     # Raise if we can't get the collection for top-level status to trigger retry
-    raise e if value_or_id(parent_status) == @root_status.uri
+    raise e if value_or_id(parent_status) == @root_uri
 
     nil
   end
@@ -89,6 +86,6 @@ class ActivityPub::FetchAllRepliesWorker
 
     FetchReplyWorker.perform_async(root_status_uri, { **options.deep_stringify_keys.except('batch_id'), 'prefetched_body' => root_status_body })
 
-    get_replies(root_status_body, MAX_PAGES, options)
+    get_replies(root_status_body, MAX_PAGES, options.merge(max_items: MAX_REPLIES, excluded_uris: [root_status_uri]))
   end
 end

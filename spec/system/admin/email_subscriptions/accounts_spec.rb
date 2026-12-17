@@ -3,7 +3,7 @@
 require 'rails_helper'
 
 RSpec.describe 'Admin Email Subscriptions Accounts' do
-  let(:account) { Fabricate :account, user: Fabricate(:user, role:) }
+  let(:account) { Fabricate(:user, role: role).account }
   let(:role) { Fabricate(:user_role, permissions: UserRole::FLAGS[:manage_email_subscriptions]) }
   let(:user) { Fabricate(:admin_user) }
 
@@ -35,7 +35,7 @@ RSpec.describe 'Admin Email Subscriptions Accounts' do
 
         # Delete the subscription
         expect { find('.table-icon-link').click }
-          .to change(account.email_subscriptions, :count).by(-1)
+          .to change { EmailSubscription.count_for_account(account.id) }.by(-1)
       end
     end
   end

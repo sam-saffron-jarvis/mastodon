@@ -55,5 +55,18 @@ RSpec.describe SuspiciousSignInDetector do
         expect(subject).to be true
       end
     end
+
+    context 'when the network only appears in failed attempts or the history of another user' do
+      let(:remote_ip) { '2001:db8:2::42' }
+
+      before do
+        Fabricate(:login_activity, user:, ip: '2001:db8:2::1', success: false)
+        Fabricate(:login_activity, ip: '2001:db8:2::2', success: true)
+      end
+
+      it 'does not recognize the network' do
+        expect(subject).to be true
+      end
+    end
   end
 end

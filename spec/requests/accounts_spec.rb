@@ -50,7 +50,7 @@ RSpec.describe 'Accounts show response' do
 
   context 'with a permanently suspended account' do
     before do
-      account.suspend!
+      AccountLifecycle::Availability.suspend!(account)
       account.deletion_request.destroy
     end
 
@@ -64,7 +64,7 @@ RSpec.describe 'Accounts show response' do
   end
 
   context 'with a temporarily suspended account' do
-    before { account.suspend! }
+    before { AccountLifecycle::Availability.suspend!(account) }
 
     it 'returns appropriate http response code' do
       { html: 403, json: 200, rss: 403 }.each do |format, code|
@@ -77,7 +77,7 @@ RSpec.describe 'Accounts show response' do
 
   describe 'permanently deleted account check' do
     before do
-      account.mark_deleted!
+      AccountLifecycle::Availability.request_deletion!(account)
       account.deletion_request.destroy
     end
 
@@ -91,7 +91,7 @@ RSpec.describe 'Accounts show response' do
   end
 
   describe 'pending deletion account check' do
-    before { account.mark_deleted! }
+    before { AccountLifecycle::Availability.request_deletion!(account) }
 
     it 'returns appropriate http response code' do
       { html: 403, json: 403, rss: 403 }.each do |format, code|
@@ -147,7 +147,7 @@ RSpec.describe 'Accounts show response' do
           let!(:status_tag) { Fabricate(:status, account: account) }
 
           before do
-            status_tag.tags << tag
+            status_tag.add_tag(tag)
             get short_account_tag_path(username: account.username, tag: tag), as: format
           end
 
@@ -263,9 +263,9 @@ RSpec.describe 'Accounts show response' do
         let!(:status_reblog) { Fabricate(:status, account: account, reblog: Fabricate(:status)) }
 
         before do
-          status_media.media_attachments << Fabricate(:media_attachment, account: account, type: :image)
-          account.pinned_statuses << status_pinned
-          account.pinned_statuses << status_private
+          status_media.attach_media(Fabricate(:media_attachment, account: account, type: :image))
+          StatusPins.pin!(account:, status_id: status_pinned.id)
+          StatusPins.pin!(account:, status_id: status_private.id)
         end
 
         context 'with a normal account in an RSS request' do
@@ -289,6 +289,27 @@ RSpec.describe 'Accounts show response' do
           it 'contains media thumbnail' do
             assert_select 'item > media|content[@type="image/jpeg"] > media|thumbnail[@url]', 1
           end
+        end
+
+        it 'applies the RSS limit after excluding hidden, deleted and boosted posts', :aggregate_failures do
+          newest = Fabricate(:status, account: account, visibility: :unlisted)
+          discarded = Fabricate(:status, account: account)
+          StatusFixture.write_row(discarded, deleted_at: Time.current)
+          Fabricate(:status, account: account, visibility: :private)
+          Fabricate(:status, account: account, reblog: Fabricate(:status))
+
+          get short_account_path(username: account.username, format: format, limit: 1)
+
+          expect(response).to have_http_status(200)
+          assert_select 'item', 1
+          expect(response.body).to include(status_tag_for(newest))
+        end
+
+        it 'returns an empty feed for an unknown tag' do
+          get short_account_tag_path(username: account.username, tag: 'unknown', format: format)
+
+          expect(response).to have_http_status(200)
+          assert_select 'item', 0
         end
 
         context 'with replies' do
@@ -336,7 +357,7 @@ RSpec.describe 'Accounts show response' do
           let!(:status_tag) { Fabricate(:status, account: account) }
 
           before do
-            status_tag.tags << tag
+            status_tag.add_tag(tag)
             get short_account_tag_path(username: account.username, tag: tag, format: format)
           end
 

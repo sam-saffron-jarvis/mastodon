@@ -8,8 +8,8 @@ RSpec.describe DeleteAccountService do
 
     let!(:status) { Fabricate(:status, account: account) }
     let!(:reported_status) { Fabricate(:status, account: account) }
-    let!(:mention) { Fabricate(:mention, account: local_follower) }
-    let!(:status_with_mention) { Fabricate(:status, account: account, mentions: [mention]) }
+    let!(:status_with_mention) { Fabricate(:status, account: account) }
+    let!(:mention) { Fabricate(:mention, account: local_follower, status: status_with_mention) }
     let!(:media_attachment) { Fabricate(:media_attachment, account: account) }
     let!(:notification) { Fabricate(:notification, account: account) }
     let!(:favourite) { Fabricate(:favourite, account: account, status: Fabricate(:status, account: local_follower)) }
@@ -28,9 +28,11 @@ RSpec.describe DeleteAccountService do
 
     let!(:account_note) { Fabricate(:account_note, account: account) }
     let!(:generated_annual_report) { Fabricate(:generated_annual_report, account: account) }
+    let!(:scheduled_status) { create_scheduled_status(account: account, scheduled_at: 20.hours.from_now) }
 
     before do
       Fabricate(:report, target_account: account, status_ids: [reported_status.id])
+      create_conversation_mute(account, Fabricate(:conversation))
     end
 
     it 'deletes associated owned and target records and target notifications' do
@@ -47,15 +49,17 @@ RSpec.describe DeleteAccountService do
       expect { status_with_mention.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { mention.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { media_attachment.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { favourite.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(FavouriteRepository.fetch_entry(favourite.id)).to be_nil
       expect { active_relationship.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { passive_relationship.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { poll.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { poll_vote.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(PollVoteRepository.choices(poll_vote.poll_id, poll_vote.account_id)).to be_empty
       expect { account_note.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { collection.reload }.to raise_error(ActiveRecord::RecordNotFound)
       expect { generated_annual_report.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(scheduled_status_row(scheduled_status.id)).to be_nil
+      expect(conversation_mute_ids(account)).to be_empty
     end
 
     def expect_deletion_of_associated_target_records
@@ -63,11 +67,11 @@ RSpec.describe DeleteAccountService do
     end
 
     def expect_deletion_of_associated_target_notifications
-      expect { favourite_notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { follow_notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { mention_notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { poll_notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
-      expect { status_notification.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(favourite_notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(follow_notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(mention_notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(poll_notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
+      expect { Notifications.find(status_notification.id) }.to raise_error(ActiveRecord::RecordNotFound)
     end
   end
 
@@ -116,6 +120,13 @@ RSpec.describe DeleteAccountService do
           expect(a_request(:post, remote_alice.inbox_url)).to have_been_made.once
           expect(a_request(:post, remote_bob.inbox_url)).to have_been_made.once
           expect(a_request(:post, remote_eve.inbox_url)).to_not have_been_made
+        end
+      end
+
+      context 'when keeping the account record' do
+        it 'purges conversation mutes without deleting the account' do
+          expect { subject }.to change { conversation_mute_count(account) }.by(-1)
+          expect(account.reload).to be_present
         end
       end
     end

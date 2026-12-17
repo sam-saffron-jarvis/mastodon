@@ -37,7 +37,7 @@ class Form::AccountBatch < Form::BaseBatch
 
     accounts.each do |target_account|
       FollowService.new.call(current_account, target_account)
-    rescue Mastodon::NotPermittedError, ActiveRecord::RecordNotFound => e
+    rescue Mastodon::NotPermittedError, Mastodon::Persistence::RecordNotFound => e
       error ||= e
     end
 
@@ -59,31 +59,27 @@ class Form::AccountBatch < Form::BaseBatch
   end
 
   def account_domains
-    accounts.group(:domain).pluck(:domain).compact
+    accounts.filter_map(&:domain).uniq
   end
 
   def accounts
-    if select_all_matching?
-      query
-    else
-      Account.where(id: account_ids)
-    end
+    select_all_matching? ? query.each_matching : Account.by_ids(account_ids)
   end
 
   def approve!
-    accounts.includes(:user).find_each do |account|
+    accounts.each do |account|
       approve_account(account)
     end
   end
 
   def reject!
-    accounts.includes(:user).find_each do |account|
+    accounts.each do |account|
       reject_account(account)
     end
   end
 
   def suspend!
-    accounts.find_each do |account|
+    accounts.each do |account|
       if account.user_pending?
         reject_account(account)
       else
@@ -95,7 +91,7 @@ class Form::AccountBatch < Form::BaseBatch
   def suppress_follow_recommendation!
     authorize(:follow_recommendation, :suppress?)
 
-    accounts.find_each do |account|
+    accounts.each do |account|
       FollowRecommendationSuppression.create(account: account)
     end
   end
@@ -103,21 +99,22 @@ class Form::AccountBatch < Form::BaseBatch
   def unsuppress_follow_recommendation!
     authorize(:follow_recommendation, :unsuppress?)
 
-    FollowRecommendationSuppression.where(account_id: account_ids).destroy_all
+    FollowRecommendationSuppression.remove_for_accounts(account_ids)
   end
 
   def reject_account(account)
     authorize(account.user, :reject?)
     log_action(:reject, account.user)
-    account.suspend!(origin: :local)
+    AccountLifecycle::Availability.suspend!(account, origin: :local)
     AccountDeletionWorker.perform_async(account.id, { 'reserve_username' => false })
   end
 
   def suspend_account(account)
     authorize(account, :suspend?)
     log_action(:suspend, account)
-    account.suspend!(origin: :local)
-    account.strikes.create!(
+    AccountLifecycle::Availability.suspend!(account, origin: :local)
+    AccountWarning.create!(
+      target_account: account,
       account: current_account,
       action: :suspend
     )
@@ -126,7 +123,7 @@ class Form::AccountBatch < Form::BaseBatch
 
     # Suspending a single account closes their associated reports, so
     # mass-suspending would be consistent.
-    account.targeted_reports.unresolved.find_each do |report|
+    Report.open_for_target(account.id).each do |report|
       authorize(report, :update?)
       log_action(:resolve, report)
       report.resolve!(current_account)

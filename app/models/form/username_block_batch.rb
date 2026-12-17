@@ -13,7 +13,7 @@ class Form::UsernameBlockBatch < Form::BaseBatch
   private
 
   def username_blocks
-    @username_blocks ||= UsernameBlock.where(id: username_block_ids)
+    @username_blocks ||= UsernameBlock.selected(username_block_ids)
   end
 
   def delete!

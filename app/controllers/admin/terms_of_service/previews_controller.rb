@@ -5,7 +5,7 @@ class Admin::TermsOfService::PreviewsController < Admin::BaseController
 
   def show
     authorize @terms_of_service, :distribute?
-    @user_count = @terms_of_service.scope_for_notification.count
+    @user_count = InstanceTerms::Distribution.recipient_count(@terms_of_service)
   end
 
   private

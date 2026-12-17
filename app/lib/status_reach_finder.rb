@@ -16,8 +16,10 @@ class StatusReachFinder
   private
 
   def reached_account_inboxes
-    scope = Account.where(id: reached_account_ids)
-    inboxes_without_suspended_for(scope)
+    ids = reached_account_ids
+    return [] if ids.empty?
+
+    available_inboxes(AccountReachQueries::InteractionInboxes, [], ids:)
   end
 
   def reached_account_ids
@@ -57,37 +59,49 @@ class StatusReachFinder
   end
 
   def mentioned_account_ids
-    @status.mentions.pluck(:account_id)
+    @status.mentions.map(&:account_id)
   end
 
   # Beware: Quotes can be created without the author having had access to the status
   def quotes_account_ids
-    @status.quotes.pluck(:account_id) if distributable? || unsafe?
+    return unless distributable? || unsafe?
+
+    Status.read do |db|
+      Quotes::Queries::QuoteAccountIdsForQuotedStatus.call(db, quoted_status_id: @status.id).map(&:account_id)
+    end
   end
 
   # Beware: Reblogs can be created without the author having had access to the status
   def reblogs_account_ids
-    @status.reblogs.rewhere(deleted_at: [nil, @status.deleted_at]).pluck(:account_id) if distributable? || unsafe?
+    Reblogs::Removal.author_ids_for(@status) if distributable? || unsafe?
   end
 
   # Beware: Favourites can be created without the author having had access to the status
   def favourites_account_ids
-    @status.favourites.pluck(:account_id) if distributable? || unsafe?
+    FavouriteRepository.account_ids(@status.id) if distributable? || unsafe?
   end
 
   # Beware: Replies can be created without the author having had access to the status
   def replies_account_ids
-    @status.replies.pluck(:account_id) if distributable? || unsafe?
+    @status.reply_account_ids if distributable? || unsafe?
   end
 
   def followers_inboxes
-    scope = followers_scope
-    inboxes_without_suspended_for(scope)
+    return [] if @status.direct_visibility? || @status.limited_visibility?
+
+    parts = []
+    binds = { account_id: @status.account_id }
+    if @status.in_reply_to_local_account? && distributable?
+      parts << :thread
+      binds[:thread_account_id] = @status.thread.account_id
+      binds[:excluded_domains] = @status.account.excluded_from_timeline_domains
+    end
+    available_inboxes(AccountReachQueries::FollowerInboxes, parts, **binds)
   end
 
   def relay_inboxes
     if @status.public_visibility?
-      Relay.enabled.for_account(@status.account_id).pluck(:inbox_url)
+      Relay.delivery_inboxes(@status.account_id)
     else
       []
     end
@@ -101,18 +115,9 @@ class StatusReachFinder
     @options[:unsafe]
   end
 
-  def followers_scope
-    if @status.in_reply_to_local_account? && distributable?
-      @status.account.followers.or(@status.thread.account.followers.not_domain_blocked_by_account(@status.account))
-    elsif @status.direct_visibility? || @status.limited_visibility?
-      Account.none
-    else
-      @status.account.followers
-    end
-  end
-
-  def inboxes_without_suspended_for(scope)
-    scope.merge!(Account.without_suspended) unless unsafe?
-    scope.inboxes
+  def available_inboxes(query, parts, **binds)
+    parts << :safe unless unsafe?
+    urls = Account.read { |db| query.variant(*parts).call(db, **binds) }
+    DeliveryFailureTracker.without_unavailable(urls.reject(&:blank?))
   end
 end

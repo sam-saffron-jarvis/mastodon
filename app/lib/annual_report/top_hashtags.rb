@@ -5,33 +5,16 @@ class AnnualReport::TopHashtags < AnnualReport::Source
   SET_SIZE = 1
 
   def generate
-    {
-      top_hashtags: top_hashtags.map do |(name, count)|
-                      {
-                        name: name,
-                        count: count,
-                      }
-                    end,
-    }
+    { top_hashtags: top_hashtags.map { |row| { name: row.name, count: row.count } } }
   end
 
   def eligible?
-    report_statuses.joins(:tags).exists?
+    !status_query(AnnualReport::Queries::TaggedStatus).nil?
   end
 
   private
 
   def top_hashtags
-    Tag.joins(:statuses).where(statuses: { id: report_statuses.select(:id) }).group(coalesced_tag_names).having(minimum_taggings_count).order(count_all: :desc).limit(SET_SIZE).count
-  end
-
-  def minimum_taggings_count
-    Arel.star.count.gt(MINIMUM_TAGGINGS)
-  end
-
-  def coalesced_tag_names
-    Arel.sql(<<~SQL.squish)
-      COALESCE(tags.display_name, tags.name)
-    SQL
+    status_query(AnnualReport::Queries::TopHashtags, minimum_taggings: MINIMUM_TAGGINGS, limit: SET_SIZE)
   end
 end

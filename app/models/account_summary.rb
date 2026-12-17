@@ -8,68 +8,74 @@
 #  sensitive  :boolean          default(FALSE), not null
 #  account_id :bigint(8)        not null, primary key
 #
-
-class AccountSummary < ApplicationRecord
-  self.primary_key = :account_id
-
+class AccountSummary < Data.define(:account_id, :language, :sensitive)
   # Accounts who haven't posted in this long won't be updated
   MAX_STATUS_AGE = 1.week
 
-  belongs_to :account
-  has_many :follow_recommendation_suppressions, primary_key: :account_id, foreign_key: :account_id, inverse_of: false, dependent: nil
+  UPSERT_LABEL = 'AccountSummaryQueries::Upsert'.freeze
+  REFRESH_DELETE_LABEL = 'AccountSummaryQueries::RefreshDelete'.freeze
+  REFRESH_UPSERT_LABEL = 'AccountSummaryQueries::RefreshUpsert'.freeze
 
-  scope :safe, -> { where(sensitive: false) }
-  scope :localized, ->(locale) { in_order_of(:language, [locale], filter: false) }
-  scope :filtered, -> { where.missing(:follow_recommendation_suppressions) }
-
-  def self.refresh
-    return unless connection.table_exists?(table_name)
-
-    scope = Account.where(suspended_at: nil, requested_deletion_at: nil, silenced_at: nil, moved_to_account_id: nil, discoverable: true, locked: false)
-
-    # Delete any record that is ineligible
-    joins(:account).merge(scope.invert_where).in_batches.delete_all
-
-    # Unless the table is not populated yet, only update accounts who have recently posted
-    scope = scope.joins(:account_stat).where(account_stat: { last_status_at: MAX_STATUS_AGE.ago... }) if exists?
-
-    ids_type = ActiveRecord::ConnectionAdapters::PostgreSQL::OID::Array.new(ActiveModel::Type::BigInteger.new)
-
-    # Update the data in batches
-    scope.in_batches do |accounts|
-      connection.exec_insert(<<~SQL.squish, nil, [ActiveRecord::Relation::QueryAttribute.new('accounts.id', accounts.ids, ids_type)])
-        INSERT INTO account_summaries (account_id, language, sensitive)
-          SELECT
-            accounts.id AS account_id,
-            mode() WITHIN GROUP (ORDER BY language ASC) AS language,
-            mode() WITHIN GROUP (ORDER BY sensitive ASC) AS sensitive
-          FROM accounts
-          CROSS JOIN LATERAL (
-            SELECT
-              s.language,
-              s.sensitive
-            FROM (
-              SELECT
-                statuses.language,
-                statuses.sensitive,
-                statuses.reblog_of_id
-              FROM statuses
-              WHERE statuses.account_id = accounts.id
-                AND statuses.deleted_at IS NULL
-              ORDER BY statuses.id DESC
-              LIMIT 1000
-            ) s
-            WHERE s.reblog_of_id IS NULL
-            LIMIT 20
-          ) t0
-          WHERE accounts.id = ANY($1)
-          GROUP BY accounts.id
-        ON CONFLICT (account_id) DO UPDATE SET language = EXCLUDED.language, sensitive = EXCLUDED.sensitive
-      SQL
+  class << self
+    def read
+      Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
     end
-  end
 
-  def self.readonly?
-    true
+    def write(label)
+      if Mastodon::QsqlRuntime.ar_free?
+        Qsql.source.with(connection_owner: ApplicationRecord, allowed_writes: [label]) { |db| yield db }
+      else
+        Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
+      end
+    end
+
+    def for_account(account_id)
+      id = Account.cast_id(account_id)
+      return unless id
+
+      row = read { |db| AccountSummaryQueries::Find.call(db, account_id: id) }
+      from_row(row) if row
+    end
+
+    def localized(locale)
+      read { |db| AccountSummaryQueries::Localized.call(db, locale: locale&.to_s) }.map { |row| from_row(row) }
+    end
+
+    def upsert(account_id:, language:, sensitive: false)
+      row = write(UPSERT_LABEL) { |db| AccountSummaryQueries::Upsert.call(db, account_id:, language:, sensitive:) }
+      from_row(row)
+    end
+
+    def refresh
+      write(REFRESH_DELETE_LABEL) { |db| AccountSummaryQueries::RefreshDelete.call(db) }
+
+      recent_only = !read { |db| AccountSummaryQueries::AnySummaries.call(db) }.nil?
+      after_id = 0
+      since = MAX_STATUS_AGE.ago
+
+      loop do
+        rows = read do |db|
+          if recent_only
+            AccountSummaryQueries::RefreshIds.variant(:after_id, :recent_only).call(
+              db, after_id:, since:, limit: 1000
+            )
+          else
+            AccountSummaryQueries::RefreshIds.variant(:after_id).call(db, after_id:, limit: 1000)
+          end
+        end
+        break if rows.empty?
+
+        ids = rows.map(&:id).map(&:to_i)
+        write(REFRESH_UPSERT_LABEL) { |db| AccountSummaryQueries::RefreshUpsert.call(db, ids:) }
+        after_id = ids.last
+        break if ids.size < 1000
+      end
+    end
+
+    private
+
+    def from_row(row)
+      new(row.account_id, row.language, row.sensitive)
+    end
   end
 end

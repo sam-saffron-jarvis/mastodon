@@ -4,11 +4,11 @@ module Api::ErrorHandling
   extend ActiveSupport::Concern
 
   included do
-    rescue_from ActiveRecord::RecordInvalid, Mastodon::ValidationError do |e|
+    rescue_from Mastodon::Persistence::RecordInvalid, Mastodon::ValidationError do |e|
       render json: { error: e.to_s }, status: 422
     end
 
-    rescue_from ActiveRecord::RecordNotUnique do
+    rescue_from Mastodon::Persistence::RecordNotUnique do
       render json: { error: 'Duplicate record' }, status: 422
     end
 
@@ -16,7 +16,7 @@ module Api::ErrorHandling
       render json: { error: 'Invalid date supplied' }, status: 422
     end
 
-    rescue_from ActiveRecord::RecordNotFound do
+    rescue_from Mastodon::Persistence::RecordNotFound do
       render json: { error: 'Record not found' }, status: 404
     end
 

@@ -29,11 +29,37 @@ RSpec.describe 'Reports' do
       end
     end
 
+    it 'batches only the selected reports’ evidence and keeps each report’s ordering' do
+      target = Fabricate(:account)
+      older = Fabricate(:status, account: target, visibility: :private)
+      newer = Fabricate(:status, account: target)
+      newer.discard!
+      retired_rule = Fabricate(:rule, deleted_at: 1.day.ago, priority: 2)
+      first_rule = Fabricate(:rule, priority: 1)
+      first = Fabricate(:report, target_account: target, status_ids: [older.id, newer.id, older.id], category: :violation, rule_ids: [retired_rule.id, first_rule.id])
+      second = Fabricate(:report, target_account: target, status_ids: [older.id], category: :violation, rule_ids: [retired_rule.id])
+      unselected = Fabricate(:status, account: target)
+      Fabricate(:report, target_account: target, status_ids: [unselected.id], action_taken_at: 1.day.ago)
+
+      reads = capture_notifications('sql.qsql') { subject }.map { |event| event.payload[:label] }
+
+      expect(response).to have_http_status(200)
+      rows = response.parsed_body.index_by { |row| row.fetch('id') }
+      expect(rows.keys).to match_array([first.id.to_s, second.id.to_s])
+      expect(rows.fetch(first.id.to_s).fetch('statuses').pluck('id')).to eq([newer.id.to_s, older.id.to_s])
+      expect(rows.fetch(second.id.to_s).fetch('statuses').pluck('id')).to eq([older.id.to_s])
+      expect(rows.fetch(first.id.to_s).fetch('rules').pluck('id')).to eq([first_rule.id.to_s, retired_rule.id.to_s])
+      expect(rows.fetch(second.id.to_s).fetch('rules').pluck('id')).to eq([retired_rule.id.to_s])
+      expect(reads.count('ReportQueries::EvidenceForReview')).to eq(1)
+      expect(reads.count('RuleQueries::WithDiscardedByIds')).to eq(1)
+      expect(reads.count('RuleTranslationQueries::ForRules')).to eq(1)
+    end
+
     context 'when there are reports' do
       let!(:reporter) { Fabricate(:account) }
       let!(:spammer)  { Fabricate(:account) }
       let(:expected_response) do
-        scope.map do |report|
+        expected_reports.map do |report|
           hash_including({
             id: report.id.to_s,
             action_taken: report.action_taken?,
@@ -47,15 +73,12 @@ RSpec.describe 'Reports' do
           })
         end
       end
-      let(:scope) { Report.unresolved }
-
-      before do
-        Fabricate(:report)
-        Fabricate(:report, target_account: spammer)
-        Fabricate(:report, account: reporter, target_account: spammer)
-        Fabricate(:report, action_taken_at: 4.days.ago, account: reporter)
-        Fabricate(:report, action_taken_at: 20.days.ago)
-      end
+      let!(:unrelated) { Fabricate(:report) }
+      let!(:for_spammer) { Fabricate(:report, target_account: spammer) }
+      let!(:from_reporter) { Fabricate(:report, account: reporter, target_account: spammer) }
+      let!(:resolved_by_reporter) { Fabricate(:report, action_taken_at: 4.days.ago, account: reporter) }
+      let!(:resolved_unrelated) { Fabricate(:report, action_taken_at: 20.days.ago) }
+      let(:expected_reports) { [unrelated, for_spammer, from_reporter] }
 
       it 'returns all unresolved reports' do
         subject
@@ -70,7 +93,7 @@ RSpec.describe 'Reports' do
 
       context 'with resolved param' do
         let(:params) { { resolved: true } }
-        let(:scope)  { Report.resolved }
+        let(:expected_reports) { [resolved_by_reporter, resolved_unrelated] }
 
         it 'returns only the resolved reports' do
           subject
@@ -81,7 +104,7 @@ RSpec.describe 'Reports' do
 
       context 'with both resolved and unresolved params' do
         let(:params) { { resolved: true, unresolved: true } }
-        let(:scope)  { Report.all }
+        let(:expected_reports) { [unrelated, for_spammer, from_reporter, resolved_by_reporter, resolved_unrelated] }
 
         it 'returns all reports' do
           subject
@@ -92,7 +115,7 @@ RSpec.describe 'Reports' do
 
       context 'with account_id param' do
         let(:params) { { account_id: reporter.id } }
-        let(:scope)  { Report.unresolved.where(account: reporter) }
+        let(:expected_reports) { [from_reporter] }
 
         it 'returns all unresolved reports filed by the specified account' do
           subject
@@ -103,7 +126,7 @@ RSpec.describe 'Reports' do
 
       context 'with target_account_id param' do
         let(:params) { { target_account_id: spammer.id } }
-        let(:scope)  { Report.unresolved.where(target_account: spammer) }
+        let(:expected_reports) { [for_spammer, from_reporter] }
 
         it 'returns all unresolved reports targeting the specified account' do
           subject
@@ -280,5 +303,20 @@ RSpec.describe 'Reports' do
 
   def create_an_action_log
     change(Admin::ActionLog, :count).by(1)
+  end
+
+  describe 'report queue cursors' do
+    it 'takes the closest older-to-newer window for min_id, returning it newest first' do
+      target = Fabricate(:account)
+      lower, first, second = Fabricate.times(3, :report, target_account: target)
+      Fabricate(:report, target_account: target, action_taken_at: 1.day.ago)
+      upper = Fabricate(:report, target_account: target)
+      Fabricate(:report, target_account: target)
+
+      get '/api/v1/admin/reports', headers:, params: { target_account_id: target.id, min_id: lower.id, since_id: upper.id, max_id: upper.id, limit: 2 }
+
+      expect(response).to have_http_status(200)
+      expect(response.parsed_body.pluck(:id)).to eq [second.id.to_s, first.id.to_s]
+    end
   end
 end

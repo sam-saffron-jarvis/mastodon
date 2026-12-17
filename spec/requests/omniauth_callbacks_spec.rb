@@ -29,7 +29,7 @@ RSpec.describe 'OmniAuth callbacks' do
             .by(1)
 
           expect(User.last.email).to eq('user@host.example')
-          expect(Identity.find_by(user: User.last).uid).to eq('123')
+          expect(Identity.first_for_user(User.last.id).uid).to eq('123')
           expect(response).to redirect_to(root_path)
         end
       end
@@ -54,7 +54,7 @@ RSpec.describe 'OmniAuth callbacks' do
               .and change(LoginActivity, :count)
               .by(1)
 
-            expect(Identity.find_by(user: User.last).uid).to eq('123')
+            expect(Identity.first_for_user(User.last.id).uid).to eq('123')
             expect(response).to redirect_to(root_path)
           end
         end
@@ -115,7 +115,7 @@ RSpec.describe 'OmniAuth callbacks' do
 
     context 'when a user cannot be built' do
       before do
-        allow(User).to receive(:find_for_omniauth).and_return(User.new)
+        allow(UserRegistration::ProviderSignIn).to receive(:resolve).and_return(User.new)
       end
 
       it 'redirects to the new user signup page' do

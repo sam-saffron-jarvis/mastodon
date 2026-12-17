@@ -31,7 +31,7 @@ RSpec.describe ActivityPub::Activity::Reject do
 
       context 'when rejecting a pending follow request by target' do
         before do
-          Fabricate(:follow_request, account: recipient, target_account: sender)
+          fabricate_follow_request(account: recipient, target_account: sender)
         end
 
         it 'removes the follow request without creating a follow relationship' do
@@ -43,7 +43,7 @@ RSpec.describe ActivityPub::Activity::Reject do
 
       context 'when rejecting a pending follow request by uri' do
         before do
-          Fabricate(:follow_request, account: recipient, target_account: sender, uri: 'bar')
+          fabricate_follow_request(account: recipient, target_account: sender, uri: 'bar')
         end
 
         it 'removes the follow request without creating a follow relationship' do
@@ -57,7 +57,7 @@ RSpec.describe ActivityPub::Activity::Reject do
         let(:object_json) { 'bar' }
 
         before do
-          Fabricate(:follow_request, account: recipient, target_account: sender, uri: 'bar')
+          fabricate_follow_request(account: recipient, target_account: sender, uri: 'bar')
         end
 
         it 'removes the follow request without creating a follow relationship' do

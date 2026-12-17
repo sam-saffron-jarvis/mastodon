@@ -14,7 +14,7 @@ class PollExpirationNotifyWorker
 
     notify_remote_voters_and_owner! if @poll.local?
     notify_local_voters!
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 
@@ -38,14 +38,26 @@ class PollExpirationNotifyWorker
   end
 
   def notify_remote_voters_and_owner!
-    ActivityPub::DistributePollUpdateWorker.perform_async(@poll.status.id)
+    ActivityPub::DistributePollUpdateWorker.perform_async(expiration_owner_id)
     LocalNotificationWorker.perform_async(@poll.account_id, @poll.id, 'Poll', 'poll')
   end
 
+  def expiration_owner_id
+    # Only for the fresh Poll from #perform, before its status association is read.
+    # Use a kept-scope query without loading a Status for one ID.
+    id = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      PollNotifyQueries::KeptStatusId.call(db, id: @poll.status_id)
+    end
+    return id unless id.nil?
+
+    # Preserve the required owner's `status.id` failure before enqueue.
+    raise NoMethodError.new("undefined method 'id' for nil", :id, [], receiver: nil)
+  end
+
   def notify_local_voters!
-    @poll.voters.merge(Account.local).select(:id).find_in_batches do |accounts|
-      LocalNotificationWorker.push_bulk(accounts) do |account|
-        [account.id, @poll.id, 'Poll', 'poll']
+    PollVoteRepository.each_local_voter_batch(@poll.id) do |account_ids|
+      LocalNotificationWorker.push_bulk(account_ids) do |id|
+        [id, @poll.id, 'Poll', 'poll']
       end
     end
   end

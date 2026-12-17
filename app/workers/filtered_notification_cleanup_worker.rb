@@ -4,6 +4,11 @@ class FilteredNotificationCleanupWorker
   include Sidekiq::Worker
 
   def perform(account_id, from_account_ids)
-    Notification.where(account_id: account_id, from_account_id: from_account_ids, filtered: true).in_batches(order: :desc).delete_all
+    sender_ids = Array(from_account_ids).compact.map(&:to_i)
+    return if sender_ids.empty?
+
+    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      NotificationDelivery::Queries::DeleteFilteredForSenders.call(db, account_id: account_id.to_i, from_account_ids: sender_ids)
+    end
   end
 end

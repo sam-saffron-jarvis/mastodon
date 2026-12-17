@@ -81,36 +81,52 @@ RSpec.describe Appeal do
     end
   end
 
-  describe 'Scopes' do
-    describe '.approved' do
-      let(:approved_appeal) { Fabricate(:appeal, approved_at: 10.days.ago) }
-      let(:not_approved_appeal) { Fabricate(:appeal, approved_at: nil) }
+  describe 'appeal status filters' do
+    let!(:approved) { Fabricate(:appeal, approved_at: 10.days.ago) }
+    let!(:rejected) { Fabricate(:appeal, rejected_at: 10.days.ago) }
+    let!(:pending) { Fabricate(:appeal) }
 
-      it 'finds the correct records' do
-        results = described_class.approved
-        expect(results).to eq([approved_appeal])
-      end
+    it 'returns only approved appeals on the approved page' do
+      expect(Admin::AppealFilter.new(status: 'approved').page(1)).to eq([approved])
     end
 
-    describe '.rejected' do
-      let(:rejected_appeal) { Fabricate(:appeal, rejected_at: 10.days.ago) }
-      let(:not_rejected_appeal) { Fabricate(:appeal, rejected_at: nil) }
-
-      it 'finds the correct records' do
-        results = described_class.rejected
-        expect(results).to eq([rejected_appeal])
-      end
+    it 'returns only rejected appeals on the rejected page' do
+      expect(Admin::AppealFilter.new(status: 'rejected').page(1)).to eq([rejected])
     end
 
-    describe '.pending' do
-      let(:approved_appeal) { Fabricate(:appeal, approved_at: 10.days.ago) }
-      let(:rejected_appeal) { Fabricate(:appeal, rejected_at: 10.days.ago) }
-      let(:pending_appeal) { Fabricate(:appeal, rejected_at: nil, approved_at: nil) }
+    it 'excludes both decisions from the pending page' do
+      expect(Admin::AppealFilter.new(status: 'pending').page(1)).to eq([pending])
+    end
+  end
 
-      it 'finds the correct records' do
-        results = described_class.pending
-        expect(results).to eq([pending_appeal])
-      end
+  describe 'moderation review pages' do
+    it 'counts and pages only the requested state, loading the strike and its moderator' do
+      oldest = Fabricate(:appeal)
+      newest = Fabricate(:appeal)
+      Fabricate(:appeal, approved_at: 1.day.ago)
+      Fabricate(:appeal, rejected_at: 1.day.ago)
+      allow(Kaminari.config).to receive(:default_per_page).and_return(1)
+
+      filter = Admin::AppealFilter.new(status: 'pending')
+      page = filter.page(1)
+
+      expect(described_class.pending_count).to eq 2
+      expect(page).to have_attributes(total_count: 2, to_a: [newest])
+      expect(page.first.strike.account).to eq newest.strike.account
+      expect(filter.page(2).to_a).to eq [oldest]
+    end
+  end
+
+  describe 'competing moderation decisions' do
+    it 'does not let a stale moderator reject an already approved appeal' do
+      appeal = Fabricate(:appeal)
+      stale = described_class.find(appeal.id)
+      approver = Fabricate(:account)
+
+      appeal.approve!(approver)
+
+      expect { stale.reject!(Fabricate(:account)) }.to raise_error(Mastodon::NotPermittedError)
+      expect(appeal.reload).to have_attributes(approved_by_account_id: approver.id, rejected_at: nil)
     end
   end
 end

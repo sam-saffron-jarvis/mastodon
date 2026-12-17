@@ -11,9 +11,20 @@ RSpec.describe Admin::Accounts::ModerationActionsController do
     sign_in user, scope: :user
   end
 
+  describe 'GET #new' do
+    it 'does not load warning presets for a remote account' do
+      account = Fabricate(:remote_account)
+      expect(AccountWarningPresetQueries::All).not_to receive(:call)
+
+      get :new, params: { account_id: account.id }
+
+      expect(response).to have_http_status(:ok)
+    end
+  end
+
   describe 'POST #preview' do
     let(:report) { Fabricate(:report) }
-    let(:account_id) { report.account.id }
+    let(:account_id) { report.target_account_id }
     let(:action) { '' }
 
     before do

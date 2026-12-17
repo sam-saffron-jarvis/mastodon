@@ -127,7 +127,7 @@ class Form::AdminSettings
       return instance_variable_get(:"@#{key}") if instance_variable_defined?(:"@#{key}")
 
       stored_value = if UPLOAD_KEYS.include?(key)
-                       SiteUpload.where(var: key).first_or_initialize(var: key)
+                       SiteUpload.for_slot(key) || SiteUpload.new(var: key)
                      else
                        Setting.public_send(key)
                      end
@@ -163,7 +163,7 @@ class Form::AdminSettings
       if UPLOAD_KEYS.include?(key)
         public_send(key).save
       else
-        setting = Setting.where(var: key).first_or_initialize(var: key)
+        setting = Setting.record_for_editing(key)
         setting.update(value: typecast_value(key, instance_variable_get(:"@#{key}")))
       end
     end

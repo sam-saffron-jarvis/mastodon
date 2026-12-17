@@ -99,14 +99,17 @@ RSpec.describe AdminMailer do
     let(:mail) { described_class.with(recipient: recipient).new_trends([link], [tag, other_tag], [status]) }
     let(:other_tag_trend) { Fabricate(:tag_trend, tag: other_tag) }
 
+    let!(:status_trend) { Fabricate(:status_trend, status: status, account: Fabricate(:account)) }
+    let!(:tag_trend) { Fabricate(:tag_trend, tag: tag) }
+    let!(:link_trend) { Fabricate(:preview_card_trend, preview_card: link) }
+
     before do
       recipient.user.update(locale: :en)
-      Fabricate(:status_trend, status: status, account: Fabricate(:account))
-      Fabricate(:tag_trend, tag: tag)
-      Fabricate(:preview_card_trend, preview_card: link)
     end
 
     it 'renders the email' do
+      Fabricate(:tag_trend, tag: tag, language: 'fr')
+
       expect { mail.deliver }
         .to send_email(
           to: recipient.user_email,
@@ -130,8 +133,9 @@ RSpec.describe AdminMailer do
         expect(mail.deliver_later!)
           .to be_successfully_enqueued
 
-        TagTrend.delete_all
-        StatusTrend.delete_all
+        other_tag_trend.destroy
+        tag_trend.destroy
+        StatusTrend.write { |db| RankedTrendQueries::DeleteStatuses.call(db, ids: [status_trend.status_id]) }
         expect { mail.deliver }
           .to send_email(
             to: recipient.user_email,
@@ -149,9 +153,9 @@ RSpec.describe AdminMailer do
         expect(mail.deliver_later!)
           .to be_successfully_enqueued
 
-        TagTrend.delete_all
-        StatusTrend.delete_all
-        PreviewCardTrend.delete_all
+        tag_trend.destroy
+        StatusTrend.write { |db| RankedTrendQueries::DeleteStatuses.call(db, ids: [status_trend.status_id]) }
+        link_trend.destroy
 
         expect { mail.deliver }
           .to_not send_email

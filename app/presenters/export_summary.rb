@@ -3,37 +3,25 @@
 class ExportSummary
   attr_reader :account, :counts
 
-  delegate(
-    :blocking,
-    :bookmarks,
-    :custom_filters,
-    :domain_blocks,
-    :owned_lists,
-    :media_attachments,
-    :muting,
-    to: :account,
-    prefix: true
-  )
-
   def initialize(account)
     @account = account
     @counts = populate_counts
   end
 
   def total_blocks
-    counts[:blocks].value
+    counts[:blocks]
   end
 
   def total_bookmarks
-    counts[:bookmarks].value
+    counts[:bookmarks]
   end
 
   def total_custom_filters
-    counts[:custom_filters].value
+    counts[:custom_filters]
   end
 
   def total_domain_blocks
-    counts[:domain_blocks].value
+    counts[:domain_blocks]
   end
 
   def total_followers
@@ -45,11 +33,11 @@ class ExportSummary
   end
 
   def total_lists
-    counts[:owned_lists].value
+    counts[:owned_lists]
   end
 
   def total_mutes
-    counts[:muting].value
+    counts[:muting]
   end
 
   def total_statuses
@@ -57,20 +45,21 @@ class ExportSummary
   end
 
   def total_storage
-    counts[:storage].value
+    counts[:storage]
   end
 
   private
 
   def populate_counts
+    totals = Qsql.with { |db| ExportSummaryQueries::Totals.call(db, account_id: account.id) }
     {
-      blocks: account_blocking.async_count,
-      bookmarks: account_bookmarks.async_count,
-      custom_filters: account_custom_filters.async_count,
-      domain_blocks: account_domain_blocks.async_count,
-      owned_lists: account_owned_lists.async_count,
-      muting: account_muting.async_count,
-      storage: account_media_attachments.async_sum(:file_file_size),
+      blocks: totals.blocks,
+      bookmarks: BookmarkRepository.count_for_account(account.id),
+      custom_filters: FilterRepository.new(account).count,
+      domain_blocks: totals.domain_blocks,
+      owned_lists: Lists::List.owned_count(account.id),
+      muting: totals.muting,
+      storage: totals.storage,
     }
   end
 end

@@ -17,7 +17,7 @@ class ActivityPub::DistributePollUpdateWorker
     end
 
     relay! if relayable?
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 
@@ -30,13 +30,25 @@ class ActivityPub::DistributePollUpdateWorker
   def inboxes
     return @inboxes if defined?(@inboxes)
 
-    @inboxes = [@status.mentions, @status.reblogs, @status.preloadable_poll.votes].flat_map do |relation|
-      relation.includes(:account).map do |record|
-        record.account.preferred_inbox_url if !record.account.local? && record.account.activitypub?
-      end
+    @inboxes = []
+    @status.mentions.each do |mention|
+      account = mention.account
+      @inboxes << account.preferred_inbox_url if account && !account.local? && account.activitypub?
+    end
+    @inboxes.concat(Reblogs::Audience.remote_inboxes(@status.id))
+
+    vote_accounts = PollVoteRepository.run(PollVoteQueries::VoterAccounts, poll_id: @status.preloadable_poll.id)
+    accounts = Account.by_ids(vote_accounts.uniq).index_by(&:id)
+    vote_accounts.each do |id|
+      account = accounts[id]
+      @inboxes << account.preferred_inbox_url if account && !account.local? && account.activitypub?
     end
 
-    @inboxes.concat(@account.followers.inboxes) unless @status.direct_visibility?
+    unless @status.direct_visibility?
+      @inboxes.concat(Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+        PollNotifyQueries::FollowerInboxes.call(db, account_id: @account.id)
+      end)
+    end
     @inboxes.uniq!
     @inboxes.compact!
     @inboxes
@@ -47,7 +59,7 @@ class ActivityPub::DistributePollUpdateWorker
   end
 
   def relay!
-    ActivityPub::DeliveryWorker.push_bulk(Relay.enabled.for_account(@account.id).pluck(:inbox_url)) do |inbox_url|
+    ActivityPub::DeliveryWorker.push_bulk(Relay.delivery_inboxes(@account.id)) do |inbox_url|
       [payload, @account.id, inbox_url]
     end
   end

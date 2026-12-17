@@ -5,14 +5,17 @@ class Settings::RelayPreferencesController < Settings::BaseController
   before_action :set_relays
 
   def show
-    @batch = Form::RelayPreferencesBatch.new(relay_ids: RelayPreference.where(account: @account, enabled: true).pluck(:relay_id), current_account: @account)
+    enabled_ids = RelayPreference.enabled_relay_ids(@account.id)
+    @batch = Form::RelayPreferencesBatch.new(relay_ids: enabled_ids, current_account: @account)
   end
 
   def update
     @batch = Form::RelayPreferencesBatch.new(resource_params.merge(current_account: @account))
-    @batch.save
-  ensure
-    redirect_to settings_relay_preferences_path
+    if @batch.save
+      redirect_to settings_relay_preferences_path
+    else
+      render :show, status: 422
+    end
   end
 
   private
@@ -22,7 +25,7 @@ class Settings::RelayPreferencesController < Settings::BaseController
   end
 
   def set_relays
-    @relays = Relay.enabled.where(requires_opt_in: true).includes(:account)
+    @relays = Relay.opt_in_settings_relays
   end
 
   def resource_params

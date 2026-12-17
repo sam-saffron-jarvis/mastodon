@@ -18,10 +18,9 @@ module Mastodon::CLI
     def rotate(username = nil)
       if options[:all]
         delay     = 0
-        scope     = Account.local.without_suspended
-        progress  = create_progress_bar(scope.count)
+        progress  = create_progress_bar(AccountMaintenance.active_local_count)
 
-        scope.find_in_batches do |accounts|
+        AccountMaintenance.active_local_batches.each do |accounts|
           accounts.each do |account|
             rotate_keys_for_account(account, delay)
             progress.increment
@@ -103,7 +102,14 @@ module Mastodon::CLI
       account.requested_deletion_at = nil
       user.account = account
 
-      if user.save
+      existing_account = account.persisted?
+      saved = User.transaction do
+        next false unless user.save
+
+        account.save! if existing_account && account.changed?
+        true
+      end
+      if saved
         if options[:confirmed]
           user.confirmed_at = nil
           user.mark_email_as_confirmed!
@@ -179,14 +185,14 @@ module Mastodon::CLI
       user.disabled = false if options[:enable]
       user.disabled = true if options[:disable]
       user.approved = true if options[:approve]
-      user.disable_two_factor! if options[:disable_2fa]
-      user.disable_sign_in_token! if options[:disable_sign_in_token]
-      user.enable_sign_in_token! if options[:enable_sign_in_token]
+      UserSecurity::TwoFactorSettings.disable_all!(user) if options[:disable_2fa]
+      UserSecurity::SignInChallenge.disable!(user) if options[:disable_sign_in_token]
+      UserSecurity::SignInChallenge.enable!(user) if options[:enable_sign_in_token]
 
       # Password changes are a little different, as we also need to ensure
       # sessions, subscriptions, and access tokens are revoked after changing:
       password = SecureRandom.hex if options[:reset_password]
-      user.change_password!(password) if options[:reset_password]
+      UserSecurity::PasswordChange.replace!(user, password) if options[:reset_password]
 
       if user.save
         user.confirm if options[:confirm]
@@ -220,7 +226,7 @@ module Mastodon::CLI
         account = Account.find_local(username)
         fail_with_message 'No user with such username' if account.nil?
       else
-        account = Account.left_joins(:user).find_by(user: { email: options[:email] })
+        account = Account.find_by_owner_email(options[:email])
         fail_with_message 'No user with such email' if account.nil?
       end
 
@@ -258,8 +264,7 @@ module Mastodon::CLI
         ERROR
       end
 
-      to_account.merge_with!(from_account)
-      from_account.destroy
+      AccountMerge::Consolidate.call(from: from_account, into: to_account)
 
       say('OK', :green)
     end
@@ -277,7 +282,7 @@ module Mastodon::CLI
 
       fail_with_message 'No user with such username' if account.nil?
 
-      backup = account.user.backups.create!
+      backup = Backup.create!(user_id: account.user.id)
       BackupWorker.perform_async(backup.id)
       say('OK', :green)
     end
@@ -297,10 +302,10 @@ module Mastodon::CLI
       skip_threshold = 7.days.ago
       skip_domains   = Concurrent::Set.new
 
-      query = Account.remote.activitypub
-      query = query.where(domain: domains) unless domains.empty?
-
-      processed, culled = parallelize_with_progress(query.partitioned) do |account|
+      ids = AccountMaintenance.cull_ids(domains)
+      processed, culled = parallelize_batches_with_progress(
+        count: -> { ids.size }, batches: AccountMaintenance.cull_batches(ids, domains)
+      ) do |account|
         next if account.updated_at >= skip_threshold || (account.last_webfingered_at.present? && account.last_webfingered_at >= skip_threshold) || skip_domains.include?(account.domain)
 
         code = 0
@@ -346,14 +351,14 @@ module Mastodon::CLI
     LONG_DESC
     def refresh(*usernames)
       if options[:domain] || options[:all]
-        scope  = Account.remote
-        scope  = scope.where(domain: options[:domain]) if options[:domain]
-
-        processed, = parallelize_with_progress(scope) do |account|
+        domain = options[:domain]
+        processed, = parallelize_batches_with_progress(
+          count: -> { AccountMaintenance.remote_count(domain:) }, batches: AccountMaintenance.remote_batches(domain:)
+        ) do |account|
           next if dry_run?
 
-          account.reset_avatar!
-          account.reset_header!
+          AccountProfiles::Media.download(account, :avatar)
+          AccountProfiles::Media.download(account, :header)
           account.save
         end
 
@@ -368,8 +373,8 @@ module Mastodon::CLI
           next if dry_run?
 
           begin
-            account.reset_avatar!
-            account.reset_header!
+            AccountProfiles::Media.download(account, :avatar)
+            AccountProfiles::Media.download(account, :header)
             account.save
           rescue Mastodon::UnexpectedResponseError
             say("Account failed: #{user}@#{domain}", :red)
@@ -390,7 +395,7 @@ module Mastodon::CLI
 
       fail_with_message 'No such account' if target_account.nil?
 
-      processed, = parallelize_with_progress(Account.local.without_suspended) do |account|
+      processed, = parallelize_batches_with_progress(count: AccountMaintenance.method(:active_local_count), batches: AccountMaintenance.active_local_batches) do |account|
         FollowService.new.call(account, target_account, bypass_limit: true)
       end
 
@@ -406,7 +411,11 @@ module Mastodon::CLI
 
       fail_with_message 'No such account' if target_account.nil?
 
-      processed, = parallelize_with_progress(target_account.followers.local) do |account|
+      audience = Relationships::Follows::Audience
+      processed, = parallelize_batches_with_progress(
+        count: -> { audience.follower_count(target_account.id, local: true) },
+        batches: audience.follower_batches(target_account.id, local: true)
+      ) do |account|
         UnfollowService.new.call(account, target_account)
       end
 
@@ -432,12 +441,12 @@ module Mastodon::CLI
       fail_with_message 'No such account' if account.nil?
 
       total     = 0
-      total    += account.following.reorder(nil).count if options[:follows]
-      total    += account.followers.reorder(nil).count if options[:followers]
+      total    += Relationships::Follows::Audience.following_count(account.id) if options[:follows]
+      total    += Relationships::Follows::Audience.follower_count(account.id) if options[:followers]
       progress  = create_progress_bar(total)
 
       if options[:follows]
-        account.following.reorder(nil).find_each do |target_account|
+        Relationships::Follows::Audience.following_batches(account.id).lazy.flat_map(&:itself).each do |target_account|
           UnfollowService.new.call(account, target_account)
         rescue => e
           progress.log pastel.red("Error processing #{target_account.id}: #{e}")
@@ -449,7 +458,7 @@ module Mastodon::CLI
       end
 
       if options[:followers]
-        account.followers.reorder(nil).find_each do |target_account|
+        Relationships::Follows::Audience.follower_batches(account.id).lazy.flat_map(&:itself).each do |target_account|
           UnfollowService.new.call(target_account, account)
         rescue => e
           progress.log pastel.red("Error processing #{target_account.id}: #{e}")
@@ -475,10 +484,10 @@ module Mastodon::CLI
       fail_with_message 'Number must be positive' if options[:number]&.negative?
 
       if options[:all]
-        User.pending.find_each(&:approve!)
+        UserRegistration::ReviewQueue.each_pending(&:approve!)
         say('OK', :green)
       elsif options[:number]&.positive?
-        User.pending.order(created_at: :asc).limit(options[:number]).each(&:approve!)
+        UserRegistration::ReviewQueue.oldest_pending(limit: options[:number].to_i).each(&:approve!)
         say('OK', :green)
       elsif username.present?
         account = Account.find_local(username)
@@ -503,8 +512,8 @@ module Mastodon::CLI
       - not muted/blocked by us
     LONG_DESC
     def prune
-      _, deleted = parallelize_with_progress(prunable_accounts) do |account|
-        account.destroy unless dry_run?
+      _, deleted = parallelize_batches_with_progress(count: AccountMaintenance.method(:prunable_count), batches: AccountMaintenance.prunable_batches) do |account|
+        AccountLifecycle::Remove.call(account) unless dry_run?
         1
       end
 
@@ -537,7 +546,7 @@ module Mastodon::CLI
       migration = nil
 
       if options[:replay]
-        migration = account.migrations.last
+        migration = AccountMigration.latest_for_account(account.id)
         fail_with_message 'The specified account has not performed any migration' if migration.nil?
 
         fail_with_message 'The specified account is not redirecting to its last migration target. Use --force if you want to replay the migration anyway' unless options[:force] || migration.target_account_id == account.moved_to_account_id
@@ -551,8 +560,8 @@ module Mastodon::CLI
         fail_with_message 'The specified account is redirecting to a different target account. Use --force if you want to change the migration target' unless options[:force] || account.moved_to_account_id.nil? || account.moved_to_account_id == target_account.id
 
         begin
-          migration = account.migrations.create!(acct: target_account.acct)
-        rescue ActiveRecord::RecordInvalid => e
+          migration = AccountMigration.record_operator_move!(account:, acct: target_account.acct)
+        rescue Mastodon::Persistence::RecordInvalid => e
           fail_with_message "Error: #{e.message}"
         end
       end
@@ -563,34 +572,6 @@ module Mastodon::CLI
     end
 
     private
-
-    def prunable_accounts
-      Account
-        .remote
-        .non_automated
-        .without_suspended
-        .without_silenced
-        .where.not(actor_type: 'Group')
-        .where.not(referencing_account(Mention, :account_id))
-        .where.not(referencing_account(Favourite, :account_id))
-        .where.not(referencing_account(Status, :account_id))
-        .where.not(referencing_account(Follow, :account_id))
-        .where.not(referencing_account(Follow, :target_account_id))
-        .where.not(referencing_account(Block, :account_id))
-        .where.not(referencing_account(Block, :target_account_id))
-        .where.not(referencing_account(Mute, :target_account_id))
-        .where.not(referencing_account(Report, :target_account_id))
-        .where.not(referencing_account(FollowRequest, :account_id))
-        .where.not(referencing_account(FollowRequest, :target_account_id))
-    end
-
-    def referencing_account(model, attribute)
-      model
-        .where(model.arel_table[attribute].eq Account.arel_table[:id])
-        .select(1)
-        .arel
-        .exists
-    end
 
     def report_errors(errors)
       message = errors.map do |error|
@@ -609,7 +590,7 @@ module Mastodon::CLI
       old_key = account.keypair
       new_key = OpenSSL::PKey::RSA.new(2048)
 
-      account.update(public_key: '', keypairs: [account.keypairs.build(local_fragment: '#main-key', type: :rsa, public_key: new_key.public_key.to_pem, private_key: new_key.to_pem)])
+      account.update(public_key: '', keypairs: [Keypair.new(account_id: account.id, local_fragment: '#main-key', type: :rsa, public_key: new_key.public_key.to_pem, private_key: new_key.to_pem)])
 
       ActivityPub::UpdateDistributionWorker.perform_in(
         delay,

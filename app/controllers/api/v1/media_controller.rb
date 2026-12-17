@@ -11,7 +11,7 @@ class Api::V1::MediaController < Api::BaseController
   end
 
   def create
-    @media_attachment = current_account.media_attachments.create!(media_attachment_params)
+    @media_attachment = MediaAttachment.create!(media_attachment_params.merge(account_id: current_account.id))
     render json: @media_attachment, serializer: REST::MediaAttachmentSerializer
   rescue Paperclip::Errors::NotIdentifiedByImageMagickError
     render json: file_type_error, status: 422
@@ -21,16 +21,13 @@ class Api::V1::MediaController < Api::BaseController
   end
 
   def update
-    @media_attachment.update!(updateable_media_attachment_params)
+    @media_attachment = MediaUploads.edit!(@media_attachment, updateable_media_attachment_params)
     render json: @media_attachment, serializer: REST::MediaAttachmentSerializer, status: status_code_for_media_attachment
   end
 
   def destroy
-    @media_attachment = current_account.media_attachments.find(params[:id])
+    return render json: in_usage_error, status: 422 unless MediaUploads.remove_unposted!(current_account.id, params[:id])
 
-    return render json: in_usage_error, status: 422 unless @media_attachment.status_id.nil?
-
-    @media_attachment.destroy
     render_empty
   end
 
@@ -41,7 +38,7 @@ class Api::V1::MediaController < Api::BaseController
   end
 
   def set_media_attachment
-    @media_attachment = current_account.media_attachments.where(status_id: nil).find(params[:id])
+    @media_attachment = MediaAttachment.find_owned!(current_account.id, params[:id], not_posted: true)
   end
 
   def check_processing

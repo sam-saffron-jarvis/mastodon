@@ -34,8 +34,7 @@ RSpec.describe AccountStatusesCleanupService do
           expect(account_policy.last_inspected)
             .to eq [old_status.id, another_old_status.id].max
 
-          expect(Status.find_by(id: [very_old_status.id, old_status.id, another_old_status.id]))
-            .to be_nil
+          expect(Status.by_ids([very_old_status.id, old_status.id, another_old_status.id])).to be_empty
           expect { recent_status.reload }
             .to_not raise_error
           expect { unrelated_status.reload }
@@ -54,8 +53,7 @@ RSpec.describe AccountStatusesCleanupService do
 
           expect(subject.call(account_policy, 2))
             .to eq(1)
-          expect(Status.find_by(id: [very_old_status.id, old_status.id, another_old_status.id]))
-            .to be_nil
+          expect(Status.by_ids([very_old_status.id, old_status.id, another_old_status.id])).to be_empty
         end
       end
 
@@ -67,7 +65,7 @@ RSpec.describe AccountStatusesCleanupService do
           expect(subject.call(account_policy, 20)).to eq 3
           expect(Status.find_by(id: self_faved.id)).to_not be_nil
           expect(subject.call(account_policy, 20)).to eq 0
-          favourite.destroy!
+          FavouriteRepository.destroy(favourite)
           expect(subject.call(account_policy, 20)).to eq 1
           expect(Status.find_by(id: self_faved.id)).to be_nil
         end

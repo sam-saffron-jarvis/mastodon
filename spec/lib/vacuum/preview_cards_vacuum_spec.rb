@@ -11,10 +11,10 @@ RSpec.describe Vacuum::PreviewCardsVacuum do
     let!(:orphaned_preview_card) { Fabricate(:preview_card, created_at: 2.days.ago) }
     let!(:old_preview_card) { Fabricate(:preview_card, updated_at: (retention_period + 1.day).ago) }
     let!(:new_preview_card) { Fabricate(:preview_card) }
+    let!(:retained_link) { PreviewCardsStatus.attach!(preview_card: new_preview_card, status: Fabricate(:status)) }
 
     before do
-      old_preview_card.statuses << Fabricate(:status)
-      new_preview_card.statuses << Fabricate(:status)
+      PreviewCardsStatus.attach!(preview_card: old_preview_card, status: Fabricate(:status))
     end
 
     it 'handles preview card cleanup' do
@@ -28,6 +28,7 @@ RSpec.describe Vacuum::PreviewCardsVacuum do
 
       expect(new_preview_card.reload) # Keep attached preview cards
         .to be_persisted
+      expect(PreviewCardsStatus.for_status(retained_link.status_id).preview_card).to eq(new_preview_card)
 
       expect(orphaned_preview_card.reload) # keep orphaned cards in the retention period
         .to be_persisted

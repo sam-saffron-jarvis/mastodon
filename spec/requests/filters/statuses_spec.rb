@@ -30,6 +30,19 @@ RSpec.describe 'Filters Statuses' do
     end
 
     context 'with a signed in user' do
+      it 'renders a stored status rule with the filter title', :aggregate_failures do
+        owner = Fabricate(:user)
+        owned_filter = Fabricate(:custom_filter, account: owner.account)
+        status = Fabricate(:status, text: 'Visible in the filter settings')
+        FilterRepository.new(owner.account).create_status_rule!(owned_filter.id, status_id: status.id)
+        sign_in owner
+
+        get filter_statuses_path(owned_filter)
+
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to include(owned_filter.title, status.text)
+      end
+
       context 'with another user signed in' do
         before { sign_in(Fabricate(:user)) }
 

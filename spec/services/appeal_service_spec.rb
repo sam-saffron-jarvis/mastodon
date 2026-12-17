@@ -37,4 +37,11 @@ RSpec.describe AppealService, :inline_jobs do
       end
     end
   end
+
+  it 'rejects a submission after the strike appeal window without persisting an appeal' do
+    strike = Fabricate(:account_warning, created_at: (AccountWarning::APPEAL_WINDOW + 1.day).ago)
+
+    expect { subject.call(strike, 'Please reconsider') }.to raise_error(Mastodon::Persistence::RecordInvalid)
+    expect(Appeal.for_strike(strike.id)).to be_nil
+  end
 end

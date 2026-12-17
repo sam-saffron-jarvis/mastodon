@@ -2,7 +2,19 @@
 
 class AccountSuggestions::GlobalSource < AccountSuggestions::Source
   def get(account, limit: DEFAULT_LIMIT)
-    FollowRecommendation.localized(content_locale).joins(:account).merge(base_account_scope(account)).order(rank: :desc).limit(limit).pluck(:account_id, :reason)
+    excluded_ids = excluded_account_ids(account)
+    excluded_domains = excluded_domains(account)
+    rows = with_db do |db|
+      AccountSuggestions::Queries::Global.call(
+        db,
+        account_id: account.id,
+        excluded_ids: excluded_ids,
+        excluded_domains: excluded_domains,
+        locale: content_locale,
+        limit: limit
+      )
+    end
+    rows.map { |row| [row.id, row.reason] }
   end
 
   private

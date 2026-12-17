@@ -4,25 +4,20 @@ class FavouriteService < BaseService
   include Authorization
   include Payloadable
 
-  # Favourite a status and notify remote user
-  # @param [Account] account
-  # @param [Status] status
-  # @return [Favourite]
+  # Favourite a status and notify its author.
   def call(account, status)
     authorize_with account, status, :favourite?
 
-    favourite = Favourite.find_by(account: account, status: status)
+    # A hit is keyed to the requested status. Creation normalizes a boost
+    # to its original; a pre-existing original is then a validation error.
+    favourite = FavouriteRepository.find(account_id: account.id, status_id: status.id)
+    return favourite if favourite
 
-    return favourite unless favourite.nil?
-
-    favourite = Favourite.create!(account: account, status: status)
-
-    Trends.statuses.register(status)
-
-    create_notification(favourite)
-    increment_statistics
-
-    favourite
+    FavouriteRepository.create!(account:, status:) do |created|
+      Trends.statuses.register(status)
+      create_notification(created)
+      ActivityTracker.increment('activity:interactions')
+    end
   end
 
   private
@@ -31,14 +26,10 @@ class FavouriteService < BaseService
     status = favourite.status
 
     if status.account.local?
-      LocalNotificationWorker.perform_async(status.account_id, favourite.id, 'Favourite', 'favourite')
+      LocalNotificationWorker.perform_async(status.account_id, favourite.id, FavouriteEntry::ACTIVITY_TYPE, 'favourite')
     elsif status.account.activitypub?
       ActivityPub::DeliveryWorker.perform_async(build_json(favourite), favourite.account_id, status.account.inbox_url)
     end
-  end
-
-  def increment_statistics
-    ActivityTracker.increment('activity:interactions')
   end
 
   def build_json(favourite)

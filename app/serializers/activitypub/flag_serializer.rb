@@ -35,6 +35,6 @@ class ActivityPub::FlagSerializer < ActivityPub::Serializer
   end
 
   def collection_uris
-    object.collections.map { |c| ActivityPub::TagManager.instance.uri_for(c) }
+    object.reported_collections.map { |c| ActivityPub::TagManager.instance.uri_for(c) }
   end
 end

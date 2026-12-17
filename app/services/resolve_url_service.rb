@@ -45,16 +45,15 @@ class ResolveURLService < BaseService
 
     # It may happen that the resource is a private toot, and thus not fetchable,
     # but we can return the toot if we already know about it.
-    scope = Status.where(uri: @url)
-
     # We don't have an index on `url`, so try guessing the `uri` from `url`
     parsed_url = Addressable::URI.parse(@url)
+    alt_uri = nil
     parsed_url.path.match(USERNAME_STATUS_RE) do |matched|
       parsed_url.path = "/users/#{matched[:username]}/statuses/#{matched[:status_id]}"
-      scope = scope.or(Status.where(uri: parsed_url.to_s, url: @url))
+      alt_uri = parsed_url.to_s
     end
 
-    status = scope.first
+    status = Posting::FederatedUri.find_for_url(@url, alternate_uri: alt_uri)
 
     authorize_with @on_behalf_of, status, :show? unless status.nil?
     status

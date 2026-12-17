@@ -24,15 +24,17 @@ class ActivityPub::Forwarder
   end
 
   def reblogged_by_account_ids
-    @reblogged_by_account_ids ||= @status.reblogs.includes(:account).references(:account).merge(Account.local).pluck(:account_id)
+    @reblogged_by_account_ids ||= Reblogs::Audience.local_author_ids(@status.id)
   end
 
   def quoted_by_account_ids
-    @quoted_by_account_ids ||= @status.quotes.includes(:account).references(:account).merge(Account.local).pluck(:account_id)
+    @quoted_by_account_ids ||= Status.read do |db|
+      Quotes::Queries::LocalQuoteAccountIdsForQuotedStatus.call(db, quoted_status_id: @status.id).map(&:account_id)
+    end
   end
 
   def shared_by_account_ids
-    reblogged_by_account_ids.concat(quoted_by_account_ids)
+    reblogged_by_account_ids + quoted_by_account_ids
   end
 
   def signature_account_id
@@ -54,11 +56,20 @@ class ActivityPub::Forwarder
   end
 
   def inboxes_for_followers_of_shared_by_accounts
-    Account.where(id: ::Follow.where(target_account_id: shared_by_account_ids).select(:account_id)).inboxes
+    follower_inboxes(shared_by_account_ids)
   end
 
   def inboxes_for_followers_of_replied_to_account
-    in_reply_to.account.followers.inboxes
+    follower_inboxes([in_reply_to.account_id])
+  end
+
+  def follower_inboxes(target_account_ids)
+    return [] if target_account_ids.empty?
+
+    urls = Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      Posting::Federation::Queries::FollowerInboxes.call(db, target_account_ids:)
+    end
+    DeliveryFailureTracker.without_unavailable(urls)
   end
 
   def in_reply_to

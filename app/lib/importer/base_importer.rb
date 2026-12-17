@@ -1,6 +1,15 @@
 # frozen_string_literal: true
 
 class Importer::BaseImporter
+  SOURCES = {
+    'InstancesIndex' => ['instances', SearchIndexQueries::ExistingInstances],
+    'AccountsIndex' => ['accounts', SearchIndexQueries::ExistingAccounts],
+    'TagsIndex' => ['tags', SearchIndexQueries::ExistingTags],
+    'PublicStatusesIndex' => ['statuses', SearchIndexQueries::ExistingStatuses],
+    'StatusesIndex' => ['statuses', SearchIndexQueries::ExistingStatuses],
+  }.freeze
+  private_constant :SOURCES
+
   # @param [Integer] batch_size
   # @param [Concurrent::ThreadPoolExecutor] executor
   def initialize(batch_size:, executor:)
@@ -34,9 +43,8 @@ class Importer::BaseImporter
   # Estimate the amount of documents that would be indexed. Not exact!
   # @returns [Integer]
   def estimate!
-    reltuples = ActiveRecord::Base.connection_pool.with_connection { |connection| connection.select_one("SELECT reltuples FROM pg_class WHERE relname = '#{index.adapter.target.table_name}'")['reltuples'].to_i }
-    # If the table has never yet been vacuumed or analyzed, reltuples contains -1
-    [reltuples, 0].max
+    table, = SOURCES.fetch(index.name)
+    with_source { |db| SearchIndexQueries::EstimatedRows.call(db, relation: table) }.to_i
   end
 
   # Import data from the database into the index
@@ -47,17 +55,15 @@ class Importer::BaseImporter
   # Remove documents from the index that no longer exist in the database
   def clean_up!
     index.scroll_batches do |documents|
-      primary_key = index.adapter.target.primary_key
-      raise ActiveRecord::UnknownPrimaryKey, index.adapter.target if primary_key.nil?
+      ids = documents.pluck('_id')
+      next if ids.empty?
 
-      ids           = documents.pluck('_id')
-      existence_map = index.adapter.target.where(primary_key => ids).pluck(primary_key).to_h { |id| [id.to_s, true] }
-      tmp           = ids.reject { |id| existence_map[id] }
+      existing = existing_ids(ids)
+      missing_ids = ids.reject { |id| existing.include?(id.to_s) }
+      next if missing_ids.empty?
 
-      next if tmp.empty?
-
-      in_work_unit(tmp) do |deleted_ids|
-        bulk = Chewy::Index::Import::BulkBuilder.new(index, delete: deleted_ids).bulk_body
+      in_work_unit(missing_ids) do |deleted_ids|
+        bulk = deleted_ids.map { |id| { delete: { _id: id } } }
 
         Chewy::Index::Import::BulkRequest.new(index).perform(bulk)
 
@@ -92,6 +98,22 @@ class Importer::BaseImporter
 
   def wait!
     Concurrent::Promises.zip(*@wait_for).wait
+  end
+
+  def existing_ids(ids)
+    table, query = SOURCES.fetch(index.name)
+    requested_ids = if table == 'instances'
+                      ids
+                    else
+                      ids.filter_map { |id| Integer(id.to_s, 10, exception: false) }.select { |id| id.between?(1, (2**63) - 1) }
+                    end
+    return Set.new if requested_ids.empty?
+
+    with_source { |db| query.call(db, ids: requested_ids) }.to_set(&:to_s)
+  end
+
+  def with_source(&block)
+    Qsql.source.with(connection_owner: ApplicationRecord, &block)
   end
 
   def index

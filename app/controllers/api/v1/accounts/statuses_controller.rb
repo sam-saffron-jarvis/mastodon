@@ -8,24 +8,26 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
 
   def index
     cache_if_unauthenticated!
-    @statuses = load_statuses
-    render json: @statuses, each_serializer: REST::StatusSerializer, relationships: StatusRelationshipsPresenter.new(@statuses, current_user&.account_id)
+    render_reads = !replica_enabled?
+    filter = AccountStatusesFilter.new(@account, current_account, params)
+    cursors = params_slice(:max_id, :since_id, :min_id).to_h.symbolize_keys
+    limit = limit_param(DEFAULT_STATUSES_LIMIT)
+    @statuses = if render_reads
+                  HomeStatusPage.project(filter.page_rows(limit, **cursors), render_media: true)
+                else
+                  HomeStatusPage.preload(filter.page(limit, **cursors))
+                end
+    HomeStatusPage.preload_quote_targets(@statuses)
+    HomeStatusPage.preload_render_quote_accounts(@statuses)
+    relationships = StatusRelationshipsPresenter.new(@statuses, current_user&.account_id, batch_flags: true)
+    page = REST::Timeline.new(current_user, relationships, home_render_media: render_reads,
+                              poll_read_source: (GroupedNotificationPollReads if render_reads),
+                              emoji_read_source: (HomeStatusRenderReads if render_reads),
+                              everyone_role_loader: -> { @account_status_everyone_role ||= NativeApiAuth.everyone_role })
+    render json: ActiveSupport::JSON.encode(page.posts(@statuses), escape: false)
   end
 
   private
-
-  def load_statuses
-    @account.unavailable? ? [] : preloaded_account_statuses
-  end
-
-  def preloaded_account_statuses
-    preload_collection_paginated_by_id(
-      AccountStatusesFilter.new(@account, current_account, params).results,
-      Status,
-      limit_param(DEFAULT_STATUSES_LIMIT),
-      params_slice(:max_id, :since_id, :min_id)
-    )
-  end
 
   def pagination_params(core_params)
     params.slice(:limit, *AccountStatusesFilter::KEYS).permit(:limit, *AccountStatusesFilter::KEYS).merge(core_params)
@@ -40,7 +42,7 @@ class Api::V1::Accounts::StatusesController < Api::V1::Accounts::BaseController
   end
 
   def records_continue?
-    @statuses.size == limit_param(DEFAULT_STATUSES_LIMIT)
+    @statuses.any? && @statuses.size == limit_param(DEFAULT_STATUSES_LIMIT)
   end
 
   def pagination_collection

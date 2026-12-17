@@ -4,25 +4,23 @@ class ProcessMentionsService < BaseService
   include Payloadable
 
   # Scan status for mentions and fetch remote mentioned users,
-  # and create local mention pointers
-  # @param [Status] status
+  # and create local mention pointers.
   def call(status)
     @status = status
-
     return unless @status.local?
 
-    @previous_mentions = @status.mentions.includes(:account).to_a
-    @current_mentions  = []
+    @previous_mentions = @status.mentions.to_a.dup.compact
+    @current_mentions = []
 
-    Status.transaction do
-      scan_text!
-      assign_mentions!
+    Status.write do |db, transaction|
+      scan_text!(db, transaction)
+      Posting::Mentions.reconcile_scan(@status, previous: @previous_mentions, current: @current_mentions)
     end
   end
 
   private
 
-  def scan_text!
+  def scan_text!(db = nil, transaction = nil)
     @status.text = @status.text.gsub(Account::MENTION_RE) do |match|
       username, domain = Regexp.last_match(1).split('@')
 
@@ -34,11 +32,8 @@ class ProcessMentionsService < BaseService
 
       mentioned_account = Account.find_remote(username, domain)
 
-      # Unapproved and unconfirmed accounts should not be mentionable
       next match if mentioned_account&.local? && !(mentioned_account.user_confirmed? && mentioned_account.user_approved?)
 
-      # If the account cannot be found or isn't the right protocol,
-      # first try to resolve it
       if mention_undeliverable?(mentioned_account)
         begin
           mentioned_account = ResolveAccountService.new.call(Regexp.last_match(1))
@@ -47,48 +42,23 @@ class ProcessMentionsService < BaseService
         end
       end
 
-      # If after resolving it still isn't found or isn't the right
-      # protocol, then give up
       next match if mention_undeliverable?(mentioned_account) || mentioned_account&.unavailable?
 
-      mention   = @previous_mentions.find { |x| x.account_id == mentioned_account.id }
-      mention ||= @current_mentions.find  { |x| x.account_id == mentioned_account.id }
-      mention ||= @status.mentions.new(account: mentioned_account)
+      mention = @previous_mentions.find { |x| x.account_id == mentioned_account.id }
+      mention ||= @current_mentions.find { |x| x.account_id == mentioned_account.id }
+      mention ||= build_mention(mentioned_account)
 
       mention.silent = false
-
       @current_mentions << mention
 
       "@#{mentioned_account.acct}"
     end
 
-    @status.save! if @status.persisted?
+    Posting::Mentions.commit_scan!(@status, db:, transaction:) if @status.persisted?
   end
 
-  def assign_mentions!
-    # Make sure we never mention blocked accounts
-    unless @current_mentions.empty?
-      mentioned_domains = @current_mentions.filter_map { |m| m.account.domain }.uniq
-      blocked_domains   = Set.new(mentioned_domains.empty? ? [] : AccountDomainBlock.where(account_id: @status.account_id, domain: mentioned_domains).pluck(:domain))
-      mentioned_account_ids = @current_mentions.map(&:account_id)
-      blocked_account_ids = Set.new(@status.account.block_relationships.where(target_account_id: mentioned_account_ids).pluck(:target_account_id))
-
-      dropped_mentions, @current_mentions = @current_mentions.partition { |mention| blocked_account_ids.include?(mention.account_id) || blocked_domains.include?(mention.account.domain) }
-      dropped_mentions.each(&:destroy)
-    end
-
-    return unless @status.persisted?
-
-    @current_mentions.each do |mention|
-      mention.save if mention.new_record? || mention.silent_changed?
-    end
-
-    # If previous mentions are no longer contained in the text, convert them
-    # to silent mentions, since withdrawing access from someone who already
-    # received a notification might be more confusing
-    removed_mentions = @previous_mentions - @current_mentions
-
-    Mention.where(id: removed_mentions.map(&:id), silent: false).update_all(silent: true) unless removed_mentions.empty?
+  def build_mention(mentioned_account)
+    @status.build_mention(account: mentioned_account, silent: false)
   end
 
   def mention_undeliverable?(mentioned_account)

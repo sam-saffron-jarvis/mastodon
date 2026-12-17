@@ -18,7 +18,7 @@ class FetchLinkCardService < BaseService
     end
 
     attach_card if @card&.persisted?
-  rescue *Mastodon::HTTP_CONNECTION_ERRORS, Addressable::URI::InvalidURIError, Mastodon::HostValidationError, Mastodon::LengthValidationError, Encoding::UndefinedConversionError, ActiveRecord::RecordInvalid => e
+  rescue *Mastodon::HTTP_CONNECTION_ERRORS, Addressable::URI::InvalidURIError, Mastodon::HostValidationError, Mastodon::LengthValidationError, Encoding::UndefinedConversionError, Mastodon::Persistence::RecordInvalid => e
     Rails.logger.debug { "Error fetching link #{@original_url}: #{e}" }
     nil
   end
@@ -59,7 +59,7 @@ class FetchLinkCardService < BaseService
     with_redis_lock("attach_card:#{@status.id}") do
       return if @status.with_preview_card?
 
-      PreviewCardsStatus.create(status: @status, preview_card: @card, url: @original_url)
+      PreviewCardsStatus.attach!(status: @status, preview_card: @card, url: @original_url)
       Rails.cache.delete(@status)
       Trends.links.register(@status)
     end
@@ -155,10 +155,11 @@ class FetchLinkCardService < BaseService
     @card.assign_attributes(link_details_extractor.to_preview_card_attributes)
 
     if linked_account.present?
+      attribution_permitted = AccountProfiles::Attribution.permits?(linked_account.attribution_domains, domain)
       # There is an overlap in the two conditions when `provider` is trendable. This is on purpose to give users
       # a heads-up before we remove the `provider&.trendable?` condition.
-      @card.author_account = linked_account if linked_account.can_be_attributed_from?(domain) || provider&.trendable?
-      @card.unverified_author_account = linked_account if linked_account.local? && !linked_account.can_be_attributed_from?(domain)
+      @card.author_account = linked_account if attribution_permitted || provider&.trendable?
+      @card.unverified_author_account = linked_account if linked_account.local? && !attribution_permitted
     end
 
     @card.save_with_optional_image! unless @card.title.blank? && @card.html.blank?

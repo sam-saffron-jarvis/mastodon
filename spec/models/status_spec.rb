@@ -9,6 +9,276 @@ RSpec.describe Status do
   let(:bob)   { Fabricate(:account, username: 'bob') }
   let(:other) { Fabricate(:status, account: bob, text: 'Skulls for the skull god! The enemy\'s gates are sideways!') }
 
+  describe 'persisted timestamps' do
+    let(:timestamp) { Time.utc(2025, 1, 3, 5, 17, 43, 123_456) }
+
+    it 'reads a PostgreSQL JSON timestamp as UTC without losing microseconds', :aggregate_failures do
+      Time.use_zone('Pacific/Auckland') do
+        status = described_class.instantiate(created_at: '2025-01-03T05:17:43.123456')
+
+        expect(status.created_at).to eq(timestamp)
+        expect(status.created_at).to be_utc
+        expect(status.created_at.usec).to eq(123_456)
+      end
+    end
+
+    it 'normalizes typed times and explicit offsets without mutating the input', :aggregate_failures do
+      offset_time = timestamp.getlocal('+08:00')
+      status = described_class.instantiate(created_at: offset_time, updated_at: '2025-01-03T13:17:43.123456+08:00')
+
+      expect(status).to have_attributes(created_at: timestamp, updated_at: timestamp)
+      expect(status.created_at).to be_utc
+      expect(status.updated_at).to be_utc
+      expect(offset_time.utc_offset).to eq(8.hours)
+    end
+  end
+
+  describe '.find_many' do
+    it 'loads distinct matching records in a single query' do
+      ids = [subject.id, other.id, subject.id, -1]
+      events = capture_notifications('sql.qsql') do
+        expect(described_class.find_many(ids)).to contain_exactly(subject, other)
+      end
+
+      expect(events.map { |event| event.payload[:label] }).to eq(['StatusGraphQueries::FindStatuses'])
+    end
+  end
+
+  describe 'federated post identity' do
+    it 'projects only IDs for federation presence checks and import references', :aggregate_failures do
+      remote = Fabricate(:remote_account)
+      older, newer, discarded = Fabricate.times(3, :status, account: remote)
+      discarded.discard!
+      expect(Status).not_to receive(:instantiate)
+
+      expect(Posting::FederatedUri.exists_for_author?(remote.id, older.uri)).to be(true)
+      expect(Posting::FederatedUri.exists_for_author?(remote.id, discarded.uri)).to be(false)
+      expect(Posting::FederatedUri.exists_for_author?(alice.id, older.uri)).to be(false)
+      expect(Posting::FederatedUri.ids_for_uris([older.uri, nil, newer.uri, discarded.uri, older.uri])).to eq([newer.id, older.id])
+    end
+
+    it 'matches only the author and ignores discarded statuses', :aggregate_failures do
+      remote = Fabricate(:remote_account)
+      status = Fabricate(:status, account: remote)
+      expect(Posting::FederatedUri.find_by_author(remote.id, status.uri)).to eq(status)
+      expect(Posting::FederatedUri.find_by_author(alice.id, status.uri)).to be_nil
+
+      StatusFixture.write_row(status, deleted_at: Time.current)
+      expect(Posting::FederatedUri.find_by_author(remote.id, status.uri)).to be_nil
+    end
+  end
+
+  describe '.find_for_account!' do
+    it 'finds only kept statuses owned by the requested account', :aggregate_failures do
+      expect(described_class.find_for_account!(alice.id, subject.id.to_s)).to eq(subject)
+      expect { described_class.find_for_account!(bob.id, subject.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+
+      StatusFixture.write_row(subject, deleted_at: Time.current)
+      expect { described_class.find_for_account!(alice.id, subject.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(described_class.find_including_discarded!(subject.id)).to eq(subject)
+    end
+  end
+
+  describe '.account_has_statuses?' do
+    it 'ignores discarded statuses and statuses from another account', :aggregate_failures do
+      expect(described_class.account_has_statuses?(subject.account_id)).to be(true)
+      other
+      StatusFixture.write_row(subject, deleted_at: Time.current)
+      expect(described_class.account_has_statuses?(subject.account_id)).to be(false)
+    end
+  end
+
+  describe '.purge_ids' do
+    it 'purges only selected ids even when already discarded', :aggregate_failures do
+      StatusFixture.write_row(subject, deleted_at: Time.current)
+      unrelated = other
+
+      expect(described_class.purge_ids([subject.id])).to eq(1)
+      expect(described_class.find_including_discarded(subject.id)).to be_nil
+      expect(described_class.find(unrelated.id)).to eq(unrelated)
+    end
+  end
+
+  describe '#add_tag' do
+    it 'persists one link without changing the tags on another status', :aggregate_failures do
+      tag = Fabricate.build(:tag)
+      expect(subject.tags).to be_empty
+      subject.add_tag(tag)
+      subject.add_tag(tag)
+
+      expect(subject.tags).to eq([tag])
+      expect(described_class.find(subject.id).tags).to eq([tag])
+      expect(other.tags).to be_empty
+    end
+  end
+
+  describe '#attach_media' do
+    it 'keeps a loaded attachment list and the stored owner in sync', :aggregate_failures do
+      media = Fabricate(:media_attachment, account: alice)
+      expect(subject.media_attachments).to be_empty
+      expect(subject.attach_media(media).status).to equal(subject)
+
+      expect(subject.media_attachments).to eq([media])
+      expect(described_class.find(subject.id).media_attachments).to eq([media])
+      expect(media.reload.status_id).to eq(subject.id)
+    end
+  end
+
+  describe '#build_mention' do
+    it 'keeps drafts and inverse references without treating silent mentions as active', :aggregate_failures do
+      status = Fabricate.build(:status, account: alice)
+      silent = status.build_mention(account: bob, silent: true)
+
+      expect(status.mentions).to eq([silent])
+      expect(status.active_mentions).to be_empty
+      expect(silent.status).to equal(status)
+      expect(silent).not_to be_persisted
+
+      status.save!
+      expect(described_class.find(status.id).mentions).to eq([silent])
+    end
+  end
+
+  describe '#edits' do
+    it 'reads new revisions in order without including edits for another status', :aggregate_failures do
+      first = Fabricate(:status_edit, status: subject, account: alice, text: 'First')
+      expect(subject.edits).to eq([first])
+
+      Fabricate(:status_edit, status: other, account: bob, text: 'Unrelated')
+      second = Fabricate(:status_edit, status: subject, account: alice, text: 'Second')
+
+      edits = subject.edits
+      expect(edits).to eq([first, second])
+      expect(edits.first.status).to equal(subject)
+    end
+  end
+
+  describe 'writing a post row' do
+    it 'updates only dirty columns from a stale status instance', :aggregate_failures do
+      original = subject
+      stale = described_class.find(original.id)
+      original.spoiler_text = 'Other editor’s warning'
+      Posting::Revision.commit!(original)
+
+      expect(stale.changed?).to be(false)
+      stale.text = 'Changed text'
+      expect(stale.changed?).to be(true)
+      Posting::Revision.commit!(stale)
+
+      expect(stale).to have_attributes(text: 'Changed text', spoiler_text: 'Other editor’s warning', changed?: false)
+      expect(original.reload).to have_attributes(text: 'Changed text', spoiler_text: 'Other editor’s warning')
+    end
+
+    it 'commits a revision inside the caller transaction without opening a nested write transaction', :aggregate_failures do
+      subject.text = 'Joined revision'
+      expect(Status).to receive(:write).once.and_call_original
+
+      Status.write { |db, transaction| Posting::Revision.commit_in!(db, transaction, subject) }
+
+      expect(subject.reload.text).to eq('Joined revision')
+    end
+
+    it 'does not relink hashtags removed after the post was read' do
+      tag = Fabricate(:tag)
+      subject.tags = [tag]
+      described_class.find(subject.id).tags = []
+
+      subject.text = 'Revision without the removed hashtag'
+      Posting::Revision.commit!(subject)
+
+      expect(subject.reload.tags).to be_empty
+    end
+
+    it 'cannot edit a post that changed hands or was discarded after lookup', :aggregate_failures do
+      stale = described_class.find(subject.id)
+      StatusFixture.write_row(subject, account_id: bob.id)
+      stale.text = 'Stale edit'
+      expect { Posting::Revision.commit!(stale) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(subject.reload.text).not_to eq('Stale edit')
+
+      stale = described_class.find(other.id)
+      other.discard!
+      stale.text = 'Too late'
+      expect { Posting::Revision.commit!(stale) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(other.reload.text).not_to eq('Too late')
+    end
+
+    it 'cannot redirect an edit by assigning another post ID' do
+      original_text = other.text
+      subject.id = other.id
+      subject.text = 'Wrong row'
+
+      expect { Posting::Revision.commit!(subject) }.to raise_error(ArgumentError)
+      expect(other.reload.text).to eq(original_text)
+    end
+
+    it 'refuses to lock a different post even by the same author' do
+      target = Fabricate(:status, account: alice)
+      subject.id = target.id
+      expect { Posting::Edit.call(subject, editor_id: alice.id, options: { text: 'Wrong post' }) }
+        .to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(target.reload.text).not_to eq('Wrong post')
+    end
+
+    it 'does not remove a transferred post on behalf of the old author' do
+      stale = described_class.find(subject.id)
+      StatusFixture.write_row(subject, account_id: bob.id)
+      expect { stale.discard }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { stale.destroy }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      stale.delete
+      expect(subject.reload).to be_kept
+    end
+
+    it 'silently drops only the original row, even with a synthetic response ID' do
+      original = subject.id
+      subject.id = other.id
+      subject.delete
+      expect(described_class.find_by(id: original)).to be_nil
+      expect(other.reload).to be_kept
+    end
+
+    it 'does not overwrite the winning reply parent after a late fetch' do
+      stale = described_class.find(subject.id)
+      winner = Fabricate(:status)
+      expect(Posting::ReplyParent.resolve!(subject, winner)).to be(true)
+      expect(Posting::ReplyParent.resolve!(stale, other)).to be(false)
+      expect(subject.reload.in_reply_to_id).to eq(winner.id)
+    end
+
+    it 'distinguishes a cleared nullable field from an omitted field', :aggregate_failures do
+      post = Fabricate(:status, language: 'en', edited_at: 1.hour.ago, sensitive: true, ordered_media_attachment_ids: [11, 12])
+      stale = described_class.find(post.id)
+      post.ordered_media_attachment_ids = [12, 11]
+      Posting::Revision.commit!(post)
+      stale.edited_at = nil
+      stale.language = nil
+      stale.sensitive = false
+      Posting::Revision.commit!(stale)
+
+      expect(stale).to have_attributes(language: nil, edited_at: nil, sensitive: false, ordered_media_attachment_ids: [12, 11])
+      expect(post.reload).to have_attributes(language: nil, edited_at: nil, sensitive: false, ordered_media_attachment_ids: [12, 11])
+    end
+
+    it 'drops both poll caches when a concurrent edit detaches the poll' do
+      post = Fabricate(:status, account: alice, poll_attributes: { options: %w(Yes No), expires_at: 1.day.from_now })
+      stale = described_class.find(post.id)
+      expect(stale.poll).to be_present
+      Posting::Edit.call(post, editor_id: alice.id, options: { poll: nil })
+      stale.text = 'Just text now'
+      Posting::Revision.commit!(stale)
+      expect(stale.poll_id).to be_nil
+      expect(stale.preloadable_poll).to be_nil
+      expect(stale.poll).to be_nil
+    end
+
+    it 'rejects raw updates to non-writable fields without a statement' do
+      original = subject
+      expect(Posting::Queries::ReviseContent).not_to receive(:call)
+      original.created_at = 1.day.ago
+      expect { Posting::Revision.commit!(original) }.to raise_error(ArgumentError, /created_at/)
+    end
+  end
+
   describe '#local?' do
     it 'returns true when no remote URI is set' do
       expect(subject.local?).to be true
@@ -16,13 +286,36 @@ RSpec.describe Status do
 
     it 'returns false if a remote URI is set' do
       alice.update(domain: 'example.com')
-      subject.save
+      Posting::Revision.commit!(subject)
       expect(subject.local?).to be false
     end
 
     it 'returns true if a URI is set and `local` is true' do
-      subject.update(uri: 'example.com', local: true)
+      StatusFixture.write_row(subject, uri: 'example.com')
       expect(subject.local?).to be true
+    end
+  end
+
+  describe 'discarding a post and its boosts' do
+    it 'refreshes only boosts that were kept or shared the previous discard time', :aggregate_failures do
+      original = subject
+      shared = Fabricate(:status, reblog: original)
+      independent = Fabricate(:status, reblog: original)
+      start = Time.current.change(usec: 123_456)
+
+      travel_to(start, with_usec: true) { Posting::Discard.call(independent) }
+      first_discard = start + 1.second
+      travel_to(first_discard, with_usec: true) { Posting::Discard.call(original) }
+
+      second_discard = first_discard + 1.second
+      travel_to(second_discard, with_usec: true) do
+        expect(Posting::Discard.call(original)).to be(false)
+        expect(Posting::Discard.call(original, include_already_discarded: true)).to be(true)
+      end
+
+      expect(original).to have_attributes(deleted_at: second_discard, updated_at: second_discard, changed?: false)
+      expect(shared.reload.deleted_at).to eq(second_discard)
+      expect(independent.reload.deleted_at).to eq(start)
     end
   end
 
@@ -48,10 +341,31 @@ RSpec.describe Status do
     end
   end
 
+  describe 'destroying a complete post graph' do
+    it 'rolls back the post, dependent interactions, and counters on a late failure', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+      favourite = Fabricate(:favourite, status: subject)
+      bookmark = Fabricate(:bookmark, status: subject)
+      author = subject.account
+      author_count = author.reload.statuses_count
+      allow(Posting::Queries::DecrementAuthorStatusCount).to receive(:call).with(anything, account_id: author.id).and_wrap_original do |decrement, db, **binds|
+        decrement.call(db, **binds)
+        raise 'failed after status and dependent deletion'
+      end
+
+      expect { Posting::Destroy.call(subject) }.to raise_error('failed after status and dependent deletion')
+      expect(subject).not_to be_destroyed
+      expect(described_class.find(subject.id)).to eq(subject)
+      expect(FavouriteRepository.fetch_entry(favourite.id)).to be_present
+      expect(BookmarkRepository.find(account_id: bookmark.account_id, status_id: subject.id)).to be_present
+      expect(subject.reload.favourites_count).to eq(1)
+      expect(author.reload.statuses_count).to eq(author_count)
+    end
+  end
+
   describe '#verb' do
     context 'when destroyed?' do
       it 'returns :delete' do
-        subject.destroy!
+        subject.destroy
         expect(subject.verb).to be :delete
       end
     end
@@ -139,9 +453,9 @@ RSpec.describe Status do
       alice.update(domain: 'example.com')
       subject.status_stat.tap do |status_stat|
         status_stat.untrusted_reblogs_count = 0
-        status_stat.save
+        StatusFixture.counts(status_stat)
       end
-      subject.save
+      Posting::Revision.commit!(subject)
     end
 
     it 'is incremented by the number of reblogs' do
@@ -184,21 +498,20 @@ RSpec.describe Status do
     it 'is decremented when favourite is removed' do
       favourite = Fabricate(:favourite, account: bob, status: subject)
       expect(subject.favourites_count).to eq 1
-      favourite.destroy
+      FavouriteRepository.destroy(favourite)
       expect(subject.favourites_count).to eq 0
     end
   end
 
-  describe '.not_replying_to_account' do
+  describe '#in_reply_to_account' do
     let(:account) { Fabricate :account }
     let!(:status_from_account) { Fabricate :status, account: account }
     let!(:reply_to_account_status) { Fabricate :status, thread: status_from_account }
     let!(:reply_to_other) { Fabricate :status, thread: Fabricate(:status) }
 
-    it 'returns records not in reply to provided account' do
-      expect(described_class.not_replying_to_account(account))
-        .to not_include(reply_to_account_status)
-        .and include(reply_to_other)
+    it 'distinguishes replies by the account they reply to', :aggregate_failures do
+      expect(reply_to_account_status.in_reply_to_account).to eq(account)
+      expect(reply_to_other.in_reply_to_account).not_to eq(account)
     end
   end
 
@@ -207,9 +520,9 @@ RSpec.describe Status do
       alice.update(domain: 'example.com')
       subject.status_stat.tap do |status_stat|
         status_stat.untrusted_favourites_count = 0
-        status_stat.save
+        StatusFixture.counts(status_stat)
       end
-      subject.save
+      Posting::Revision.commit!(subject)
     end
 
     it 'is incremented by favorites' do
@@ -222,7 +535,7 @@ RSpec.describe Status do
     it 'is decremented when favourite is removed' do
       favourite = Fabricate(:favourite, account: bob, status: subject)
       expect(subject.untrusted_favourites_count).to eq 1
-      favourite.destroy
+      FavouriteRepository.destroy(favourite)
       expect(subject.untrusted_favourites_count).to eq 0
     end
   end
@@ -240,8 +553,14 @@ RSpec.describe Status do
 
   describe '#reported?' do
     context 'when the status is not reported' do
-      it 'returns false' do
-        expect(subject.reported?).to be false
+      it 'does not match evidence for a different author and uses one query', :aggregate_failures do
+        status = subject
+        other = Fabricate(:account)
+        Fabricate(:report, target_account: other, status_ids: [status.id])
+        Fabricate(:account_warning, target_account: other, status_ids: [status.id])
+
+        events = capture_notifications('sql.qsql') { expect(status.reported?).to be false }
+        expect(events.map { |event| event.payload[:label] }).to eq(['ReportQueries::HasRetainedStatusEvidence'])
       end
     end
 
@@ -292,10 +611,10 @@ RSpec.describe Status do
       stub_const('Status::MEDIA_ATTACHMENTS_LIMIT', 3)
 
       # Add attachments out of order
-      status.media_attachments << second_attachment
-      status.media_attachments << last_attachment
-      status.media_attachments << extra_attachment
-      status.media_attachments << first_attachment
+      status.attach_media(second_attachment)
+      status.attach_media(last_attachment)
+      status.attach_media(extra_attachment)
+      status.attach_media(first_attachment)
     end
 
     context 'when ordered_media_attachment_ids is not set' do
@@ -306,7 +625,8 @@ RSpec.describe Status do
 
     context 'when ordered_media_attachment_ids is set' do
       before do
-        status.update!(ordered_media_attachment_ids: [first_attachment.id, second_attachment.id, last_attachment.id, extra_attachment.id])
+        status.ordered_media_attachment_ids = [first_attachment.id, second_attachment.id, last_attachment.id, extra_attachment.id]
+        Posting::Revision.commit!(status)
       end
 
       it 'returns up to MEDIA_ATTACHMENTS_LIMIT attachments in the expected order' do
@@ -315,88 +635,34 @@ RSpec.describe Status do
     end
   end
 
-  describe '.mutes_map' do
-    subject { described_class.mutes_map([status.conversation.id], account) }
+  describe '#reblogs' do
+    let!(:original) { Fabricate(:status) }
+    let!(:reblog) { Fabricate(:status, reblog: original) }
 
-    let(:status)  { Fabricate(:status) }
-    let(:account) { Fabricate(:account) }
+    it 'returns only kept boosts of the status', :aggregate_failures do
+      Fabricate(:status, reblog: Fabricate(:status))
+      discarded = Fabricate(:status, reblog: original)
+      StatusFixture.write_row(discarded, deleted_at: Time.current)
 
-    it 'returns a hash' do
-      expect(subject).to be_a Hash
-    end
-
-    it 'contains true value' do
-      account.mute_conversation!(status.conversation)
-      expect(subject[status.conversation.id]).to be true
+      expect(original.reblogs).to contain_exactly(reblog)
+      expect(reblog.reblogs).to be_empty
     end
   end
 
-  describe '.favourites_map' do
-    subject { described_class.favourites_map([status], account) }
+  describe '#with_poll?' do
+    let!(:poll_status) { Fabricate(:status, poll: Fabricate(:poll)) }
+    let!(:no_poll_status) { Fabricate(:status) }
 
-    let(:status)  { Fabricate(:status) }
-    let(:account) { Fabricate(:account) }
-
-    it 'returns a hash' do
-      expect(subject).to be_a Hash
+    it 'identifies the statuses with a poll' do
+      expect([poll_status, no_poll_status].select(&:with_poll?)).to eq([poll_status])
     end
 
-    it 'contains true value' do
-      Fabricate(:favourite, status: status, account: account)
-      expect(subject[status.id]).to be true
+    it 'identifies the statuses without a poll' do
+      expect([poll_status, no_poll_status].reject(&:with_poll?)).to eq([no_poll_status])
     end
   end
 
-  describe '.reblogs_map' do
-    subject { described_class.reblogs_map([status], account) }
-
-    let(:status)  { Fabricate(:status) }
-    let(:account) { Fabricate(:account) }
-
-    it 'returns a hash' do
-      expect(subject).to be_a Hash
-    end
-
-    it 'contains true value' do
-      Fabricate(:status, account: account, reblog: status)
-      expect(subject[status.id]).to be true
-    end
-  end
-
-  describe '.only_reblogs' do
-    let!(:status) { Fabricate :status }
-    let!(:reblog) { Fabricate :status, reblog: Fabricate(:status) }
-
-    it 'returns the expected statuses' do
-      expect(described_class.only_reblogs)
-        .to include(reblog)
-        .and not_include(status)
-    end
-  end
-
-  describe '.only_polls' do
-    let!(:poll_status) { Fabricate :status, poll: Fabricate(:poll) }
-    let!(:no_poll_status) { Fabricate :status }
-
-    it 'returns the expected statuses' do
-      expect(described_class.only_polls)
-        .to include(poll_status)
-        .and not_include(no_poll_status)
-    end
-  end
-
-  describe '.without_polls' do
-    let!(:poll_status) { Fabricate :status, poll: Fabricate(:poll) }
-    let!(:no_poll_status) { Fabricate :status }
-
-    it 'returns the expected statuses' do
-      expect(described_class.without_polls)
-        .to not_include(poll_status)
-        .and include(no_poll_status)
-    end
-  end
-
-  describe '.tagged_with' do
+  describe 'Tag feed matches on any tag' do
     let(:tag_cats) { Fabricate(:tag, name: 'cats') }
     let(:tag_dogs) { Fabricate(:tag, name: 'dogs') }
     let(:tag_zebras) { Fabricate(:tag, name: 'zebras') }
@@ -408,13 +674,13 @@ RSpec.describe Status do
 
     context 'when given one tag' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with([tag_cats.id]))
+        expect(TagFeed.new(tag_cats, nil).get(20))
           .to include(status_with_tag_cats, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with([tag_dogs.id]))
+        expect(TagFeed.new(tag_dogs, nil).get(20))
           .to include(status_with_tag_dogs, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with([tag_zebras.id]))
+        expect(TagFeed.new(tag_zebras, nil).get(20))
           .to include(status_tagged_with_zebras, status_with_all_tags)
           .and not_include(status_without_tags)
       end
@@ -422,20 +688,20 @@ RSpec.describe Status do
 
     context 'when given multiple tags' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with([tag_cats.id, tag_dogs.id]))
+        expect(TagFeed.new(tag_cats, nil, any: [tag_dogs.name]).get(20))
           .to include(status_with_tag_cats, status_with_tag_dogs, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with([tag_cats.id, tag_zebras.id]))
+        expect(TagFeed.new(tag_cats, nil, any: [tag_zebras.name]).get(20))
           .to include(status_with_tag_cats, status_tagged_with_zebras, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with([tag_dogs.id, tag_zebras.id]))
+        expect(TagFeed.new(tag_dogs, nil, any: [tag_zebras.name]).get(20))
           .to include(status_with_tag_dogs, status_tagged_with_zebras, status_with_all_tags)
           .and not_include(status_without_tags)
       end
     end
   end
 
-  describe '.tagged_with_all' do
+  describe 'Tag feed matches on all tags' do
     let(:tag_cats) { Fabricate(:tag, name: 'cats') }
     let(:tag_dogs) { Fabricate(:tag, name: 'dogs') }
     let(:tag_zebras) { Fabricate(:tag, name: 'zebras') }
@@ -447,13 +713,13 @@ RSpec.describe Status do
 
     context 'when given one tag' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with_all([tag_cats.id]))
+        expect(TagFeed.new(tag_cats, nil).get(20))
           .to include(status_with_tag_cats, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with_all([tag_dogs.id]))
+        expect(TagFeed.new(tag_dogs, nil).get(20))
           .to include(status_with_tag_dogs, status_with_all_tags)
           .and not_include(status_without_tags)
-        expect(described_class.tagged_with_all([tag_zebras.id]))
+        expect(TagFeed.new(tag_zebras, nil).get(20))
           .to include(status_tagged_with_zebras)
           .and not_include(status_without_tags)
       end
@@ -461,50 +727,51 @@ RSpec.describe Status do
 
     context 'when given multiple tags' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with_all([tag_cats.id, tag_dogs.id]))
+        expect(TagFeed.new(tag_cats, nil, all: [tag_dogs.name]).get(20))
           .to include(status_with_all_tags)
-        expect(described_class.tagged_with_all([tag_cats.id, tag_zebras.id]))
+        expect(TagFeed.new(tag_cats, nil, all: [tag_zebras.name]).get(20))
           .to eq []
-        expect(described_class.tagged_with_all([tag_dogs.id, tag_zebras.id]))
+        expect(TagFeed.new(tag_dogs, nil, all: [tag_zebras.name]).get(20))
           .to eq []
       end
     end
   end
 
-  describe '.tagged_with_none' do
+  describe 'Tag feed excludes matching tags' do
+    let(:candidate_tag) { Fabricate(:tag, name: 'candidates') }
     let(:tag_cats) { Fabricate(:tag, name: 'cats') }
     let(:tag_dogs) { Fabricate(:tag, name: 'dogs') }
     let(:tag_zebras) { Fabricate(:tag, name: 'zebras') }
-    let!(:status_with_tag_cats) { Fabricate(:status, tags: [tag_cats]) }
-    let!(:status_with_tag_dogs) { Fabricate(:status, tags: [tag_dogs]) }
-    let!(:status_tagged_with_zebras) { Fabricate(:status, tags: [tag_zebras]) }
-    let!(:status_without_tags) { Fabricate(:status, tags: []) }
-    let!(:status_with_all_tags) { Fabricate(:status, tags: [tag_cats, tag_dogs, tag_zebras]) }
+    let!(:status_with_tag_cats) { Fabricate(:status, tags: [candidate_tag, tag_cats]) }
+    let!(:status_with_tag_dogs) { Fabricate(:status, tags: [candidate_tag, tag_dogs]) }
+    let!(:status_tagged_with_zebras) { Fabricate(:status, tags: [candidate_tag, tag_zebras]) }
+    let!(:status_without_excluded_tags) { Fabricate(:status, tags: [candidate_tag]) }
+    let!(:status_with_all_tags) { Fabricate(:status, tags: [candidate_tag, tag_cats, tag_dogs, tag_zebras]) }
 
     context 'when given one tag' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with_none([tag_cats.id]))
-          .to include(status_with_tag_dogs, status_tagged_with_zebras, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_cats.name]).get(20))
+          .to include(status_with_tag_dogs, status_tagged_with_zebras, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
-        expect(described_class.tagged_with_none([tag_dogs.id]))
-          .to include(status_with_tag_cats, status_tagged_with_zebras, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_dogs.name]).get(20))
+          .to include(status_with_tag_cats, status_tagged_with_zebras, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
-        expect(described_class.tagged_with_none([tag_zebras.id]))
-          .to include(status_with_tag_cats, status_with_tag_dogs, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_zebras.name]).get(20))
+          .to include(status_with_tag_cats, status_with_tag_dogs, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
       end
     end
 
     context 'when given multiple tags' do
       it 'returns the expected statuses' do
-        expect(described_class.tagged_with_none([tag_cats.id, tag_dogs.id]))
-          .to include(status_tagged_with_zebras, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_cats.name, tag_dogs.name]).get(20))
+          .to include(status_tagged_with_zebras, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
-        expect(described_class.tagged_with_none([tag_cats.id, tag_zebras.id]))
-          .to include(status_with_tag_dogs, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_cats.name, tag_zebras.name]).get(20))
+          .to include(status_with_tag_dogs, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
-        expect(described_class.tagged_with_none([tag_dogs.id, tag_zebras.id]))
-          .to include(status_with_tag_cats, status_without_tags)
+        expect(TagFeed.new(candidate_tag, nil, none: [tag_dogs.name, tag_zebras.name]).get(20))
+          .to include(status_with_tag_cats, status_without_excluded_tags)
           .and not_include(status_with_all_tags)
       end
     end
@@ -517,6 +784,19 @@ RSpec.describe Status do
       let(:remote_account) { Fabricate :account, domain: 'example.com' }
 
       it { is_expected.to_not allow_value('').for(:uri) }
+
+      it 'rejects another kept post with the same URI without loading its row', :aggregate_failures do
+        existing = Fabricate(:status, account: remote_account, uri: 'https://example.com/statuses/same')
+        subject.uri = existing.uri
+        expect(Posting::Queries::KeptStatusByUri).not_to receive(:call)
+
+        expect(subject).not_to be_valid
+        expect(subject.errors.details[:uri]).to include(error: :taken)
+        expect(existing).to be_valid
+
+        existing.discard!
+        expect(subject).to be_valid
+      end
     end
   end
 
@@ -568,10 +848,27 @@ RSpec.describe Status do
         expect(final.in_reply_to_account_id).to eq bob.id
       end
 
+      it 'uses the supplied draft conversation rather than inserting a second root' do
+        root = Conversation.new(uri: 'https://example.org/conversation/1')
+        post = described_class.new(account: alice, conversation: root, text: 'First')
+        expect { post.save! }.to change(Conversation, :count).by(1)
+        expect(post.conversation).to equal(root)
+        expect(root.reload.parent_status_id).to eq(post.id)
+      end
+
+      it 'does not keep a provisional conversation when a draft becomes a reply' do
+        parent = Fabricate(:status)
+        post = described_class.new(account: alice, text: 'Actually a reply')
+        expect(post).to be_valid
+        post.thread = parent
+        expect { post.save! }.not_to change(Conversation, :count)
+        expect(post.conversation_id).to eq(parent.conversation_id)
+      end
+
       it 'creates new conversation for stand-alone status' do
         new_status = nil
         expect do
-          new_status = described_class.create(account: alice, text: 'First')
+          new_status = described_class.new(account: alice, text: 'First').tap(&:save!)
         end.to change(Conversation, :count).by(1)
 
         expect(new_status.conversation_id).to_not be_nil
@@ -580,24 +877,33 @@ RSpec.describe Status do
 
       it 'keeps conversation of parent node' do
         parent = Fabricate(:status, text: 'First')
-        expect(described_class.create(account: alice, thread: parent, text: 'Response').conversation_id).to eq parent.conversation_id
+        expect(described_class.new(account: alice, thread: parent, text: 'Response').tap(&:save!).conversation_id).to eq parent.conversation_id
+      end
+
+      it 'joins the original conversation when replying to a boost', :aggregate_failures do
+        original = Fabricate(:status, account: bob)
+        boost = ReblogService.new.call(alice, original)
+        reply = described_class.new(account: alice, thread: boost, text: 'Reply to the original').tap(&:save!)
+
+        expect(reply.reload).to have_attributes(in_reply_to_id: original.id, in_reply_to_account_id: bob.id,
+                                                conversation_id: original.conversation_id, reply: true)
       end
     end
 
     describe 'Setting the `local` flag correctly' do
       it 'sets `local` to true for status by local account' do
-        expect(described_class.create(account: alice, text: 'foo').local).to be true
+        expect(described_class.new(account: alice, text: 'foo').tap(&:save!).local).to be true
       end
 
       it 'sets `local` to false for status by remote account' do
         alice.update(domain: 'example.com')
-        expect(described_class.create(account: alice, text: 'foo').local).to be false
+        expect(described_class.new(account: alice, text: 'foo').tap(&:save!).local).to be false
       end
     end
 
     describe 'after_create' do
       it 'saves ActivityPub uri as uri for local status' do
-        status = described_class.create(account: alice, text: 'foo')
+        status = described_class.new(account: alice, text: 'foo').tap(&:save!)
         status.reload
         expect(status.uri).to start_with('https://')
       end

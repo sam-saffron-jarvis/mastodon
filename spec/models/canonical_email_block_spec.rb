@@ -3,8 +3,15 @@
 require 'rails_helper'
 
 RSpec.describe CanonicalEmailBlock do
-  describe 'Associations' do
-    it { is_expected.to belong_to(:reference_account).class_name('Account').optional }
+  describe 'Reference account' do
+    it 'persists with or without a reference account' do
+      account = Fabricate(:account)
+      referenced = Fabricate(:canonical_email_block, reference_account: account)
+      unreferenced = Fabricate(:canonical_email_block)
+
+      expect(described_class.find(referenced.id).reference_account).to eq(account)
+      expect(described_class.find(unreferenced.id).reference_account).to be_nil
+    end
   end
 
   describe 'Normalizations' do
@@ -82,6 +89,23 @@ RSpec.describe CanonicalEmailBlock do
 
     it 'returns false for different email' do
       expect(described_class.block?('hoge@bar.com')).to be false
+    end
+  end
+
+  describe 'canonical email moderation' do
+    it 'returns the nearest newer page descending and observes the upper bound' do
+      a, b, c, d = Fabricate.times(4, :canonical_email_block)
+      expect(CanonicalEmailBlocks::Page.fetch(limit: 2, min_id: a.id)).to eq([c, b])
+      expect(CanonicalEmailBlocks::Page.fetch(limit: 2, min_id: a.id, max_id: c.id)).to eq([b])
+      expect(CanonicalEmailBlocks::Page.fetch(limit: 2, since_id: a.id)).to eq([d, c])
+    end
+
+    it 'removes the canonical match once, without affecting other hashes' do
+      Fabricate(:canonical_email_block, email: 'test@example.org')
+      Fabricate(:canonical_email_block, email: 'else@example.org')
+      expect(described_class.unblock_email('te.st+more@EXAMPLE.org')).to eq(1)
+      expect(described_class.unblock_email('test@example.org')).to eq(0)
+      expect(described_class.block?('else@example.org')).to be(true)
     end
   end
 end

@@ -7,7 +7,8 @@ module Admin
     def index
       authorize :user_role, :index?
 
-      @roles = UserRole.order(position: :desc).page(params[:page])
+      @roles = Kaminari.paginate_array(UserRole.by_descending_position).page(params[:page])
+      @assigned_user_counts = UserRoleAssignments::Counts.for_roles(@roles.reject(&:everyone?).map(&:id))
     end
 
     def new

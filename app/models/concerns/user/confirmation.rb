@@ -3,12 +3,11 @@
 module User::Confirmation
   extend ActiveSupport::Concern
 
-  included do
-    scope :confirmed, -> { where.not(confirmed_at: nil) }
-    scope :unconfirmed, -> { where(confirmed_at: nil) }
+  class_methods do
+    def each_by_confirmation(confirmed:)
+      return enum_for(__method__, confirmed:) unless block_given?
 
-    def confirm
-      wrap_email_confirmation { super }
+      each_user_batch(UserQueries::ByConfirmationBatch, confirmed:) { |row| yield instantiate(row.user_attributes) }
     end
   end
 

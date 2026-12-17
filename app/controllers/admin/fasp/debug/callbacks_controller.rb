@@ -4,9 +4,7 @@ class Admin::Fasp::Debug::CallbacksController < Admin::BaseController
   def index
     authorize [:admin, :fasp, :provider], :update?
 
-    @callbacks = Fasp::DebugCallback
-      .includes(:fasp_provider)
-      .order(created_at: :desc)
+    @callbacks = Fasp::DebugCallback.admin_list
   end
 
   def destroy

@@ -25,7 +25,7 @@ RSpec.describe MoveWorker do
     blocking_account.block!(source_account)
     muting_account.mute!(source_account)
 
-    list.accounts << source_account
+    list.add_members!(source_account)
 
     allow(BlockService).to receive(:new).and_return(block_service)
     allow(block_service).to receive(:call)
@@ -98,8 +98,8 @@ RSpec.describe MoveWorker do
     it 'updates the source and target account followers counts' do
       subject.perform(source_account.id, target_account.id)
 
-      expect(source_account.reload.followers_count).to eq(source_account.passive_relationships.count)
-      expect(target_account.reload.followers_count).to eq(target_account.passive_relationships.count)
+      expect(source_account.reload.followers_count).to eq(Follow.incoming_count(source_account.id))
+      expect(target_account.reload.followers_count).to eq(Follow.incoming_count(target_account.id))
     end
   end
 
@@ -107,8 +107,8 @@ RSpec.describe MoveWorker do
     it 'puts the new account on the list and makes valid lists', :inline_jobs do
       subject.perform(source_account.id, target_account.id)
 
-      expect(list.accounts.include?(target_account)).to be true
-      expect(ListAccount.all).to all be_valid
+      expect(Lists::Membership.exists?(list_id: list.id, account_id: target_account.id)).to be true
+      expect(Lists::Membership.all).to all(be_valid)
     end
   end
 
@@ -130,7 +130,7 @@ RSpec.describe MoveWorker do
 
       context 'when the local user already has the target in a list' do
         before do
-          list.accounts << target_account
+          list.add_members!(target_account)
         end
 
         it_behaves_like 'lists handling'
@@ -149,7 +149,7 @@ RSpec.describe MoveWorker do
 
       context 'when the local user already has the target in a list' do
         before do
-          list.accounts << target_account
+          list.add_members!(target_account)
         end
 
         it_behaves_like 'lists handling'

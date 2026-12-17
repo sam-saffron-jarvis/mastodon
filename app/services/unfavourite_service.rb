@@ -4,10 +4,10 @@ class UnfavouriteService < BaseService
   include Payloadable
 
   def call(account, status)
-    favourite = Favourite.find_by!(account: account, status: status)
-    favourite.destroy!
-    create_notification(favourite) if !status.account.local? && status.account.activitypub?
-    favourite
+    removed = FavouriteRepository.remove_for_pair(account, status) do |entry|
+      create_notification(entry) if !status.account.local? && status.account.activitypub?
+    end
+    removed || raise(Mastodon::Persistence::RecordNotFound)
   end
 
   private

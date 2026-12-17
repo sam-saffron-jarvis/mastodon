@@ -7,8 +7,9 @@ module Admin
     def create
       authorize :report_note, :create?
 
-      @report_note = current_account.report_notes.new(resource_params)
-      @report      = @report_note.report
+      attributes = resource_params
+      @report = Report.find(attributes.require(:report_id))
+      @report_note = ReportNote.new(content: attributes[:content], report: @report, account: current_account)
 
       if @report_note.save
         if params[:create_and_resolve]
@@ -21,11 +22,11 @@ module Admin
 
         redirect_to after_create_redirect_path, notice: I18n.t('admin.report_notes.created_msg')
       else
-        @report_notes = @report.notes.chronological.includes(:account)
-        @action_logs  = @report.history.includes(:target)
+        @report_notes = ReportNote.for_report_review(@report.id)
+        @action_logs  = @report.history
         @form         = Admin::StatusBatchAction.new
-        @statuses     = @report.statuses.with_includes
-        @collections  = @report.collections
+        @statuses     = @report.statuses_for_review
+        @collections  = @report.reported_collections
         @collection_form = Admin::CollectionBatchAction.new
 
         render 'admin/reports/show'

@@ -10,7 +10,7 @@ RSpec.describe Form::AccountBatch do
 
     let(:account)     { Fabricate(:admin_user).account }
     let(:account_ids) { [] }
-    let(:query)       { Account.none }
+    let(:query)       { nil }
     let(:select_all_matching) { false }
 
     before do
@@ -23,11 +23,29 @@ RSpec.describe Form::AccountBatch do
       )
     end
 
+    context 'when restoring follow recommendations' do
+      let(:action) { 'unsuppress_follow_recommendation' }
+      let!(:selected) { FollowRecommendationSuppression.create!(account: Fabricate(:account)) }
+      let!(:unrelated) { FollowRecommendationSuppression.create!(account: Fabricate(:account)) }
+
+      it 'leaves all suppressions intact for an empty selection' do
+        subject
+        expect(selected.reload).to be_persisted
+        expect(unrelated.reload).to be_persisted
+      end
+
+      it 'removes only the selected accounts, including string form values' do
+        account_batch.account_ids = [selected.account_id.to_s, '']
+        expect { subject }.to change { FollowRecommendationSuppression.for_account(selected.account_id) }.from(selected).to(nil)
+        expect(unrelated.reload).to be_persisted
+      end
+    end
+
     context 'when action is "suspend"' do
       let(:action) { 'suspend' }
 
-      let(:target_account)  { Fabricate(:account) }
-      let(:target_account2) { Fabricate(:account) }
+      let(:target_account)  { Fabricate(:account, username: 'batch_one') }
+      let(:target_account2) { Fabricate(:account, username: 'batch_two') }
 
       before do
         Fabricate(:report, target_account: target_account)
@@ -47,7 +65,7 @@ RSpec.describe Form::AccountBatch do
 
       context 'when accounts are passed as a query' do
         let(:select_all_matching) { '1' }
-        let(:query)               { Account.where(id: [target_account.id, target_account2.id]) }
+        let(:query)               { AccountFilter.new(username: 'batch_') }
 
         it 'suspends the expected users and closes open reports' do
           expect { subject }
@@ -65,13 +83,13 @@ RSpec.describe Form::AccountBatch do
       end
 
       def change_open_reports_for_accounts
-        change(relevant_account_unresolved_reports, :count)
+        change { relevant_account_unresolved_report_count }
           .from(2)
           .to(0)
       end
 
-      def relevant_account_unresolved_reports
-        Report.unresolved.where(target_account: [target_account, target_account2])
+      def relevant_account_unresolved_report_count
+        [target_account, target_account2].sum { |account| Report.open_for_target(account.id).size }
       end
 
       def relevant_account_suspension_statuses

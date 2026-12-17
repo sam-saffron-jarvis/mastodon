@@ -9,65 +9,48 @@ class Export
 
   def to_bookmarks_csv
     CSV.generate do |csv|
-      account.bookmarks.includes(:status).reorder(id: :desc).each do |bookmark|
-        csv << [ActivityPub::TagManager.instance.uri_for(bookmark.status)] if bookmark.status.present?
+      BookmarkRepository.each_export_status(account.id) do |status|
+        csv << [ActivityPub::TagManager.instance.uri_for(status)]
       end
     end
   end
 
   def to_blocked_accounts_csv
-    to_csv account.blocking.select(:username, :domain)
+    to_csv account.blocking
   end
 
   def to_muted_accounts_csv
     CSV.generate(headers: ['Account address', 'Hide notifications'], write_headers: true) do |csv|
-      account.mute_relationships.includes(:target_account).reorder(id: :desc).each do |mute|
-        csv << [acct(mute.target_account), mute.hide_notifications]
+      NativeMute.exported_targets(account.id).each do |target_account, hide_notifications|
+        csv << [acct(target_account), hide_notifications]
       end
     end
   end
 
   def to_following_accounts_csv
     CSV.generate(headers: ['Account address', 'Show boosts', 'Notify on new posts', 'Languages'], write_headers: true) do |csv|
-      account.active_relationships.includes(:target_account).reorder(id: :desc).each do |follow|
-        csv << [acct(follow.target_account), follow.show_reblogs, follow.notify, follow.languages&.join(', ')]
+      follows = Follow.read { |db| Relationships::Follows::Queries::Export.call(db, account_id: account.id) }
+      follows.each do |follow|
+        address = "#{follow.username}@#{follow.domain || Rails.configuration.x.local_domain}"
+        csv << [address, follow.show_reblogs, follow.notify, Follow::ArrayType.new.cast(follow.languages)&.join(', ')]
       end
     end
   end
 
   def to_lists_csv
-    CSV.generate do |csv|
-      account.owned_lists.select(:title, :id).each do |list|
-        list.accounts.select(:username, :domain).each do |account|
-          csv << [list.title, acct(account)]
-        end
-      end
-    end
+    Lists::Export.csv(account.id)
   end
 
   def to_blocked_domains_csv
     CSV.generate do |csv|
-      account.domain_blocks.pluck(:domain).each do |domain|
+      AccountDomainBlock.domains_for_account(account.id).each do |domain|
         csv << [domain]
       end
     end
   end
 
   def to_custom_filters_json
-    data_collection = { custom_filters: [] }
-    account.custom_filters.includes(:keywords, :statuses).order(:phrase).each do |filter|
-      keywords_attributes = filter.keywords.map { |k| { keyword: k.keyword, whole_word: k.whole_word } }
-
-      data_collection[:custom_filters] << {
-        title: filter.title,
-        expires_at: filter.expires_at,
-        context: filter.context,
-        action: filter.action,
-        keywords_attributes: keywords_attributes,
-        statuses: filter.statuses.map { |s| ActivityPub::TagManager.instance.uri_for(s.status) },
-      }
-    end
-    JSON.generate(data_collection)
+    Filters::Export.json(account)
   end
 
   private

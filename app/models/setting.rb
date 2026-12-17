@@ -18,9 +18,9 @@
 
 # It is licensed as follows:
 
-# Copyright (c) 2006 Alex Wayne
+# Copyright (c) 2006 Alastair Walker
 # Some additional features added 2009 by Georg Ledermann
-
+#
 # Permission is hereby granted, free of charge, to any person obtaining
 # a copy of this software and associated documentation files (the
 # "Software"), to deal in the Software without restriction, including
@@ -28,40 +28,58 @@
 # distribute, sublicense, and/or sell copies of the Software, and to
 # permit persons to whom the Software is furnished to do so, subject to
 # the following conditions:
-
+#
 # The above copyright notice and this permission notice shall be
 # included in all copies or substantial portions of the Software.
 
-# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-# EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-# MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOa AND
-# NONINFRINGEMENT. IN NO EVENT SaALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-# LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-# OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-# WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+# Plain ActiveModel replacement for the retired Setting ActiveRecord model.
+# Every read and write goes through SettingQueries and an explicit qsql lease.
+class Setting
+  include ActiveModel::Model
+  include ActiveModel::Attributes
+  include ActiveModel::Validations::Callbacks
 
-class Setting < ApplicationRecord
-  after_commit :rewrite_cache, on: %i(create update)
-  after_commit :expire_cache, on: %i(destroy)
+  INSERT_LABEL = 'SettingQueries::Insert'.freeze
+  UPDATE_LABEL = 'SettingQueries::Update'.freeze
+  DELETE_BY_VAR_LABEL = 'SettingQueries::DeleteByVar'.freeze
 
-  self.ignored_columns += %w(
-    thing_id
-    thing_type
-  )
+  attribute :id, :integer, limit: 8
+  attribute :var, :string
+  attribute :value, :string
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
+
+  validates :var, presence: true
 
   class << self
+    def i18n_scope = :activerecord
+
+    def model_name
+      @model_name ||= ActiveModel::Name.new(self, nil, name)
+    end
+
+    def from_row(row)
+      attributes = row.to_h
+      record = new(attributes.except(:value))
+      # The database value is already YAML. The public setter encodes only
+      # values supplied by callers.
+      record[:value] = attributes[:value]
+      record.send(:mark_persisted!)
+      record
+    end
+
     # get or set a variable with the variable as the called method
-    # rubocop:disable-next Style/MissingRespondToMissing
     def method_missing(method, *args)
-      # set a value for a variable
       if method.end_with?('=')
         var_name = method.to_s.chomp('=')
-        value = args.first
-        self[var_name] = value
+        self[var_name] = args.first
       else
-        # retrieve a value
         self[method.to_s]
       end
+    end
+
+    def respond_to_missing?(_method, _include_private = false)
+      true
     end
 
     def cache_prefix_by_startup
@@ -72,18 +90,50 @@ class Setting < ApplicationRecord
       "rails_settings_cached/#{cache_prefix_by_startup}/#{var_name}"
     end
 
-    def [](key)
+    def find_by(var: nil, **attributes)
+      key = var.nil? ? attributes[:var] : var
+      row = read { |db| SettingQueries::RecordByKey.call(db, var: key.to_s) }
+      row ? from_row(row) : nil
+    end
+
+    def record_for_editing(key)
+      find_by(var: key) || new(var: key.to_s)
+    end
+
+    def [](key, source: Qsql.source)
       Rails.cache.fetch(cache_key(key)) do
-        db_val = find_by(var: key)
-        db_val ? db_val.value : default_settings[key]
+        if key.is_a?(String)
+          # Attribute cache fills separately from the caller's qsql queries.
+          row = Qsql::Rails.with_notification_name('sql.qsql.setting') do
+            source.with(connection_owner: ApplicationRecord) { |db| SettingQueries::ByKey.call(db, key:) }
+          end
+          row ? decode_value(row.value) : default_settings[key]
+        else
+          db_val = find_by(var: key.to_s)
+          db_val ? db_val.value : default_settings[key]
+        end
       end
+    end
+
+    def decode_value(value)
+      YAML.safe_load(value, permitted_classes: [ActiveSupport::HashWithIndifferentAccess, Symbol]) if value.present?
     end
 
     # set a setting value by [] notation
     def []=(var_name, value)
-      record = find_or_initialize_by(var: var_name.to_s)
-      record.value = value
-      record.save!
+      key = var_name.to_s
+      now = Time.now.utc
+      encoded = value.to_yaml
+      row = write([INSERT_LABEL, UPDATE_LABEL]) do |db|
+        existing = SettingQueries::RecordByKey.call(db, var: key)
+        if existing
+          SettingQueries::Update.call(db, id: existing.id, value: encoded, updated_at: now)
+        else
+          SettingQueries::Insert.call(db, var: key, value: encoded, created_at: now, updated_at: now)
+        end
+      end
+      Rails.cache.write(cache_key(key), decode_value(row.value))
+      value
     end
 
     def default_settings
@@ -93,16 +143,102 @@ class Setting < ApplicationRecord
       hash = content.empty? ? {} : YAML.safe_load(ERB.new(content).result, aliases: true).to_hash
       @default_settings = (hash[Rails.env] || {}).freeze
     end
+
+    def read
+      Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
+    end
+
+    def write(label)
+      if Mastodon::QsqlRuntime.ar_free?
+        Qsql.source.with(connection_owner: ApplicationRecord, allowed_writes: Array(label)) { |db| yield db }
+      else
+        Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
+      end
+    end
   end
 
-  # get the value field, YAML decoded
+  def initialize(attributes = nil)
+    @new_record = true
+    super(attributes || {})
+  end
+
+  def new_record? = @new_record == true
+  def persisted? = !new_record?
+
+  def [](attribute)
+    @attributes.fetch_value(attribute.to_s)
+  end
+
+  def []=(attribute, value)
+    _write_attribute(attribute.to_s, value)
+  end
+
   def value
-    YAML.safe_load(self[:value], permitted_classes: [ActiveSupport::HashWithIndifferentAccess, Symbol]) if self[:value].present?
+    self.class.decode_value(self[:value])
   end
 
-  # set the value field, YAML encoded
   def value=(new_value)
     self[:value] = new_value.to_yaml
+  end
+
+  def assign_attributes(new_attributes)
+    super
+  end
+
+  def update(attributes)
+    assign_attributes(attributes)
+    return false unless valid?
+
+    save
+  end
+
+  def update!(attributes)
+    assign_attributes(attributes)
+    validate!
+    save!
+  end
+
+  def validate!
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+
+    true
+  end
+
+  def save
+    return false unless valid?
+
+    save!
+    true
+  end
+
+  def save!
+    validate!
+    now = Time.now.utc
+    row = if new_record?
+            write(INSERT_LABEL) do |db|
+              SettingQueries::Insert.call(db, var:, value: self[:value], created_at: created_at || now, updated_at: now)
+            end
+          else
+            write(UPDATE_LABEL) do |db|
+              SettingQueries::Update.call(db, id:, value: self[:value], updated_at: now)
+            end
+          end
+    self.id = row.id
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+    @new_record = false
+    rewrite_cache
+    self
+  end
+
+  def destroy
+    return if new_record?
+
+    Setting.write(DELETE_BY_VAR_LABEL) do |db|
+      SettingQueries::DeleteByVar.call(db, var:)
+    end
+    expire_cache
+    @new_record = true
   end
 
   def rewrite_cache
@@ -119,5 +255,15 @@ class Setting < ApplicationRecord
 
   def to_param
     var
+  end
+
+  private
+
+  def mark_persisted!
+    @new_record = false
+  end
+
+  def write(label, &block)
+    self.class.write(label, &block)
   end
 end

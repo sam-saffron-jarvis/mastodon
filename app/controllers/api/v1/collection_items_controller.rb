@@ -47,10 +47,10 @@ class Api::V1::CollectionItemsController < Api::BaseController
   def set_account
     return render(json: { error: '`account_id` parameter is missing' }, status: 422) if params[:account_id].blank?
 
-    @account = Account.without_requested_deletion.find(params[:account_id])
+    @account = Account.find_not_deleted!(params[:account_id])
   end
 
   def set_collection_item
-    @collection_item = @collection.collection_items.find(params[:id])
+    @collection_item = @collection.collection_items.fetch!(params[:id])
   end
 end

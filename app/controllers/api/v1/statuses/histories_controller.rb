@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::Statuses::HistoriesController < Api::V1::Statuses::BaseController
+  include Api::StatusDetailAuth
+
   before_action -> { authorize_if_got_token! :read, :'read:statuses' }
 
   def show
@@ -11,6 +13,8 @@ class Api::V1::Statuses::HistoriesController < Api::V1::Statuses::BaseController
   private
 
   def status_edits
-    @status.edits.ordered.includes(:account, status: [:account]).to_a.presence || [@status.build_snapshot(at_time: @status.edited_at || @status.created_at)]
+    edits = @status.edits.to_a
+    edits = edits.each { |edit| edit.preload_status(@status) }
+    edits.presence || [Posting::History.capture(@status, at_time: @status.edited_at || @status.created_at)]
   end
 end

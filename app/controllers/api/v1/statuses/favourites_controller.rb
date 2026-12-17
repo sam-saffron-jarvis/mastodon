@@ -11,10 +11,14 @@ class Api::V1::Statuses::FavouritesController < Api::V1::Statuses::BaseControlle
   end
 
   def destroy
-    fav = current_account.favourites.find_by(status_id: params[:status_id])
+    # A hit represents an interaction owned by this requester, even if they
+    # can no longer see the status. The worker owns the removal transaction.
+    favourite = FavouriteRepository.find(account_id: current_account.id, status_id: params[:status_id])
 
-    if fav
-      @status = fav.status
+    if favourite
+      @status = favourite.status
+      raise Mastodon::Persistence::RecordNotFound unless @status
+
       count = [@status.favourites_count - 1, 0].max
       UnfavouriteWorker.perform_async(current_account.id, @status.id)
     else
@@ -25,7 +29,7 @@ class Api::V1::Statuses::FavouritesController < Api::V1::Statuses::BaseControlle
 
     relationships = StatusRelationshipsPresenter.new([@status], current_account.id, favourites_map: { @status.id => false }, attributes_map: { @status.id => { favourites_count: count } })
     render json: @status, serializer: REST::StatusSerializer, relationships: relationships
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 end

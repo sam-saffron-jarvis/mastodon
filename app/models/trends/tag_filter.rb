@@ -1,12 +1,7 @@
 # frozen_string_literal: true
 
 class Trends::TagFilter
-  KEYS = %i(
-    trending
-    status
-  ).freeze
-
-  IGNORED_PARAMS = %w(page).freeze
+  KEYS = %i(trending status).freeze
 
   attr_reader :params
 
@@ -14,57 +9,44 @@ class Trends::TagFilter
     @params = params
   end
 
-  def results
-    scope = initial_scope
+  def review_count
+    binds = review_binds
+    Tag.read { |db| RankedTrendQueries::CountTagReview.call(db, **binds) }
+  end
 
-    params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key.to_s)
-
-      scope.merge!(scope_for(key, value.to_s.strip)) if value.present?
+  def review_page(number)
+    binds = review_binds
+    limit = Tag.default_per_page
+    offset = ([number.to_i, 1].max - 1) * limit
+    rows, total = Tag.read do |db|
+      count = RankedTrendQueries::CountTagReview.call(db, **binds)
+      page = offset < count ? RankedTrendQueries::PageTagReview.call(db, **binds, limit:, offset:) : []
+      [page, count]
     end
-
-    scope
+    Kaminari.paginate_array(rows.map { |row| hydrate(row) }, total_count: total, limit:, offset:)
   end
 
   private
 
-  def initial_scope
-    Tag.select(Tag.arel_table[Arel.star])
-      .joins(:trend)
-      .eager_load(:trend)
-      .reorder(score: :desc)
+  def review_binds
+    filters = {}
+    params.each do |key, value|
+      next if key.to_s == 'page' || value.blank?
+      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}" unless KEYS.include?(key.to_s.to_sym)
+
+      filters[key.to_s] = value.to_s.strip
+    end
+    review_status = filters['status']
+    if review_status && !%w(approved rejected pending_review).include?(review_status)
+      raise Mastodon::InvalidParameterError, "Unknown status: #{review_status}"
+    end
+
+    { allowed_only: filters['trending'] == 'allowed', review_status: review_status, trendable_by_default: Setting.trendable_by_default }
   end
 
-  def scope_for(key, value)
-    case key.to_s
-    when 'status'
-      status_scope(value)
-    when 'trending'
-      trending_scope(value)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
-    end
-  end
-
-  def status_scope(value)
-    case value.to_s
-    when 'approved'
-      Tag.trendable
-    when 'rejected'
-      Tag.not_trendable
-    when 'pending_review'
-      Tag.pending_review
-    else
-      raise Mastodon::InvalidParameterError, "Unknown status: #{value}"
-    end
-  end
-
-  def trending_scope(value)
-    case value
-    when 'allowed'
-      TagTrend.allowed
-    else
-      TagTrend.all
-    end
+  def hydrate(row)
+    tag = Tag.instantiate(row.to_h.except(:trend_data))
+    tag.preload_trend(TagTrend.instantiate(row.trend_data))
+    tag
   end
 end

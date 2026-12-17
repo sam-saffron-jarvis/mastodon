@@ -15,11 +15,10 @@ class ThreadResolveWorker
 
     return if parent_status.nil?
 
-    child_status.thread = parent_status
-    child_status.save!
+    return unless Posting::ReplyParent.resolve!(child_status, parent_status)
 
     DistributionWorker.perform_async(child_status_id, { 'skip_notifications' => true }) if child_status.within_realtime_window?
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

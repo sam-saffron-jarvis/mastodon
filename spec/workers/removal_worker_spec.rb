@@ -4,25 +4,34 @@ require 'rails_helper'
 
 RSpec.describe RemovalWorker do
   let(:worker) { described_class.new }
-  let(:service) { instance_double(RemoveStatusService, call: true) }
+  let(:account) { Fabricate(:account) }
+  let(:status) { Fabricate(:status, account:) }
 
-  describe '#perform' do
-    before do
-      allow(RemoveStatusService).to receive(:new).and_return(service)
-    end
+  it 'removes an already discarded status and its discarded boost once', :aggregate_failures do
+    media = Fabricate(:media_attachment, account:, status:)
+    booster = Fabricate(:account)
+    boost = ReblogService.new.call(booster, status)
+    Posting::Discard.call(status, include_already_discarded: true)
 
-    let(:status) { Fabricate(:status) }
+    2.times { worker.perform(status.id, { 'redraft' => true }) }
 
-    it 'sends the status to the service' do
-      worker.perform(status.id)
+    expect(Status.find_including_discarded(status.id)).to be_nil
+    expect(Status.find_including_discarded(boost.id)).to be_nil
+    expect(MediaAttachment.find(media.id)).to have_attributes(account_id: account.id, status_id: nil)
+    expect(account.reload.statuses_count).to eq(0)
+    expect(booster.reload.statuses_count).to eq(0)
+  end
 
-      expect(service).to have_received(:call).with(status)
-    end
+  it 'deletes attachments when the caller requested permanent media removal' do
+    media = Fabricate(:media_attachment, account:, status:)
+    Posting::Discard.call(status, include_already_discarded: true)
 
-    it 'returns true for non-existent record' do
-      result = worker.perform(123_123_123)
+    worker.perform(status.id, { 'redraft' => false })
 
-      expect(result).to be(true)
-    end
+    expect { MediaAttachment.find(media.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+  end
+
+  it 'returns true for a non-existent record' do
+    expect(worker.perform(123_123_123)).to be(true)
   end
 end

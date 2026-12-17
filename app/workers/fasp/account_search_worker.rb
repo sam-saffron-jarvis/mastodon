@@ -17,7 +17,7 @@ class Fasp::AccountSearchWorker < Fasp::BaseWorker
     account_search_providers.each do |provider|
       with_provider(provider) do
         Fasp::Request.new(provider).get("/account_search/v0/search?#{params}").each do |uri|
-          next if Account.where(uri:).any?
+          next if Account.known_uri?(uri)
 
           account = fetch_service.call(uri)
           async_refresh.increment_result_count(by: 1) if account.present?

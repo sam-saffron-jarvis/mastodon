@@ -52,10 +52,19 @@ RSpec.describe BatchedRemoveStatusService, :inline_jobs do
       .to have_been_made.at_least_once
   end
 
+  it 'includes kept boosts in the batch removal plan' do
+    boost = Status.new(account: jeff, reblog: status_alice_other, visibility: :public).tap(&:save!)
+    expect(Reblogs::Queries::KeptBoosts).to receive(:call).with(anything, status_id: status_alice_other.id).once.and_call_original
+
+    subject.call([status_alice_other], skip_side_effects: true)
+
+    expect(Status.find_including_discarded(boost.id)).to be_nil
+  end
+
   def feed_ids_for(account)
     HomeFeed
       .new(account)
-      .get(10)
-      .pluck(:id)
+      .kept_rows(10)
+      .map(&:id)
   end
 end

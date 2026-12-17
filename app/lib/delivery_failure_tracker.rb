@@ -20,7 +20,7 @@ class DeliveryFailureTracker
 
   def track_success!
     redis.del(exhausted_deliveries_key)
-    UnavailableDomain.find_by(domain: @host)&.destroy
+    UnavailableDomain.for_domain(@host)&.destroy
   end
 
   def clear_failures!
@@ -38,7 +38,7 @@ class DeliveryFailureTracker
   end
 
   def available?
-    !UnavailableDomain.exists?(domain: @host)
+    !UnavailableDomain.unavailable?(@host)
   end
 
   def exhausted_deliveries_days
@@ -51,7 +51,7 @@ class DeliveryFailureTracker
     include Redisable
 
     def without_unavailable(urls)
-      unavailable_domains_map = Rails.cache.fetch('unavailable_domains') { UnavailableDomain.pluck(:domain).index_with(true) }
+      unavailable_domains_map = Rails.cache.fetch('unavailable_domains') { UnavailableDomain.domains.index_with(true) }
 
       urls.reject do |url|
         host = Addressable::URI.parse(url).normalized_host
@@ -74,14 +74,14 @@ class DeliveryFailureTracker
         key.delete_prefix(exhausted_deliveries_key_by(''))
       end
 
-      domains - UnavailableDomain.pluck(:domain)
+      domains - UnavailableDomain.matching_domains(domains)
     end
 
     def warning_domains_map(domains = nil)
       if domains.nil?
         warning_domains.index_with { |domain| redis.scard(exhausted_deliveries_key_by(domain)) }
       else
-        domains -= UnavailableDomain.where(domain: domains).pluck(:domain)
+        domains -= UnavailableDomain.matching_domains(domains)
         domains.index_with { |domain| redis.scard(exhausted_deliveries_key_by(domain)) }.filter { |_, days| days.positive? }
       end
     end

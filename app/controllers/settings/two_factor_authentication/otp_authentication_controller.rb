@@ -22,12 +22,8 @@ module Settings
       end
 
       def destroy
-        if current_user.webauthn_enabled?
-          current_user.disable_otp_login!
-        else
-          current_user.disable_two_factor!
-          UserMailer.two_factor_disabled(current_user).deliver_later!
-        end
+        event = UserSecurity::TwoFactorSettings.disable_otp!(current_user)
+        UserMailer.two_factor_disabled(current_user).deliver_later! if event == :two_factor_disabled
 
         redirect_to settings_two_factor_authentication_methods_path
       end

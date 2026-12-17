@@ -12,8 +12,13 @@ module Admin
     def index
       authorize :custom_emoji, :index?
 
-      @custom_emojis = filtered_custom_emojis.eager_load(:local_counterpart).page(params[:page])
-      @form          = Form::CustomEmojiBatch.new
+      @custom_emojis = CustomEmojiFilter.new(filter_params).page(params[:page])
+      CustomEmoji.preload_local_counterparts(@custom_emojis)
+      if params[:local] == '1'
+        @custom_emoji_categories = CustomEmojiCategory.alphabetic
+        CustomEmojiCategory.preload(@custom_emojis.to_a, source: @custom_emoji_categories)
+      end
+      @form = Form::CustomEmojiBatch.new
     end
 
     def new
@@ -73,10 +78,6 @@ module Admin
     def resource_params
       params
         .expect(custom_emoji: [:shortcode, :image, :visible_in_picker])
-    end
-
-    def filtered_custom_emojis
-      CustomEmojiFilter.new(filter_params).results
     end
 
     def filter_params

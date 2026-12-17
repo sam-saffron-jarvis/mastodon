@@ -15,26 +15,23 @@ class Admin::StatusFilter
     @params  = params
   end
 
-  def results
-    scope = @account.statuses.distributable_visibility
-
+  def page(number, per:)
     params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key.to_s)
+      next if value.blank? || IGNORED_PARAMS.include?(key.to_s) || key.to_s == 'media'
 
-      scope.merge!(scope_for(key, value.to_s.strip)) if value.present?
-    end
-
-    scope
-  end
-
-  private
-
-  def scope_for(key, _value)
-    case key.to_s
-    when 'media'
-      Status.joins(:media_attachments).merge(@account.media_attachments).group(:id).recent
-    else
       raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
     end
+
+    offset = ([number.to_i, 1].max - 1) * per
+    filters = { account_id: @account.id, media: (params[:media] || params['media']).present? }
+    total, rows = Status.read do |db|
+      count = AdminStatusQueries::Count.call(db, **filters)
+      page = offset < count ? AdminStatusQueries::Page.call(db, **filters, limit: per, offset:) : []
+      [count, page]
+    end
+    statuses = rows.map do |row|
+      Status.instantiate(row.to_h.stringify_keys).tap { |status| status.preload_account(@account) }
+    end
+    Kaminari.paginate_array(statuses, total_count: total, limit: per, offset:)
   end
 end

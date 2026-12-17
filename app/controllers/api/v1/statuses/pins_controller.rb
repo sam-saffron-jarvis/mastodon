@@ -5,23 +5,29 @@ class Api::V1::Statuses::PinsController < Api::V1::Statuses::BaseController
   before_action :require_user!
 
   def create
-    StatusPin.create!(account: current_account, status: @status)
+    # Preserve StatusPinValidator's combined errors (including the pin limit)
+    # and the uniqueness error before serializing or distributing an Add.
+    StatusPins.pin!(account: current_account, status_id: @status.id)
     distribute_add_activity!
     render json: @status, serializer: REST::StatusSerializer
   end
 
   def destroy
-    pin = StatusPin.find_by(account: current_account, status: @status)
-
-    if pin
-      pin.destroy!
+    # Unpin can rewind the author's cleanup cursor before Remove is sent.
+    if StatusPins.unpin(account_id: current_account.id, status_id: @status.id)
       distribute_remove_activity!
     end
 
     render json: @status, serializer: REST::StatusSerializer
   end
 
+  include Api::RequestTokenSnapshot
+
   private
+
+  def request_snapshot_allowed?
+    NativeApiAuth.status_pin_request?(request)
+  end
 
   def distribute_add_activity!
     json = ActiveModelSerializers::SerializableResource.new(

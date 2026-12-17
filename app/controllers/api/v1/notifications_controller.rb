@@ -21,51 +21,41 @@ class Api::V1::NotificationsController < Api::BaseController
 
   def unread_count
     limit = limit_param(DEFAULT_NOTIFICATIONS_COUNT_LIMIT, MAX_NOTIFICATIONS_COUNT_LIMIT)
-
     with_read_replica do
-      render json: { count: browserable_account_notifications.paginate_by_min_id(limit, notification_marker&.last_read_id).count }
+      count = NotificationInbox.unread_count(current_user, limit:, filters: browserable_params, include_filtered: truthy_param?(:include_filtered), grouped: false)
+      render json: { count: count }
     end
   end
 
   def show
-    @notification = current_account.notifications.without_suspended.find(params[:id])
+    @notification = NotificationInbox.find_visible!(current_account.id, params[:id])
     render json: @notification, serializer: REST::NotificationSerializer, supported_notification_types: params[:supported_types]
   end
 
   def clear
-    current_account.notifications.delete_all
+    NotificationInbox.clear(current_account.id)
     render_empty
   end
 
   def dismiss
-    current_account.notifications.find(params[:id]).destroy!
+    NotificationInbox.dismiss(current_account.id, params[:id])
     render_empty
   end
 
   private
 
   def load_notifications
-    notifications = browserable_account_notifications.includes(from_account: [:account_stat, :user]).to_a_paginated_by_id(
-      limit_param(DEFAULT_NOTIFICATIONS_LIMIT),
-      params_slice(:max_id, :since_id, :min_id)
+    notifications = NotificationInbox.page(
+      current_account.id,
+      limit: limit_param(DEFAULT_NOTIFICATIONS_LIMIT),
+      filters: browserable_params,
+      cursors: params_slice(:max_id, :since_id, :min_id),
+      include_filtered: truthy_param?(:include_filtered)
     )
 
     Notification.preload_cache_collection_target_statuses(notifications) do |target_statuses|
       preload_collection(target_statuses, Status)
     end
-  end
-
-  def browserable_account_notifications
-    current_account.notifications.without_suspended.browserable(
-      types: Array(browserable_params[:types]),
-      exclude_types: Array(browserable_params[:exclude_types]),
-      from_account_id: browserable_params[:account_id],
-      include_filtered: truthy_param?(:include_filtered)
-    )
-  end
-
-  def notification_marker
-    current_user.markers.find_by(timeline: 'notifications')
   end
 
   def target_statuses_from_notifications

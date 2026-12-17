@@ -16,35 +16,32 @@ class AdminMailer < ApplicationMailer
   default to: -> { @me.user_email }
 
   def new_report(report)
-    @report = report
+    @report = report.is_a?(Report) ? report : Report.find(report)
 
     mail subject: default_i18n_subject(instance: @instance, id: @report.id)
   end
 
   def new_appeal(appeal)
-    @appeal = appeal
+    @appeal = appeal.is_a?(Appeal) ? appeal : Appeal.find(appeal)
 
     mail subject: default_i18n_subject(instance: @instance, username: @appeal.account.username)
   end
 
   def new_pending_account(user)
+    user = user.is_a?(User) ? user : User.find(user)
     @account = user.account
 
     mail subject: default_i18n_subject(instance: @instance, username: @account.username)
   end
 
   def new_pending_accounts(accounts)
-    @accounts = accounts
+    @accounts = accounts.map { |account| account.is_a?(Account) ? account : Account.find(account) }
 
     mail subject: default_i18n_subject(instance: @instance)
   end
 
   def new_trends(links, tags, statuses)
-    ActiveRecord::Associations::Preloader.new(records: [*links, *tags, *statuses], associations: [:trend]).call
-
-    @links                  = links.filter { |link| link.trend.present? }
-    @tags                   = tags.filter { |tag| tag.trend.present? }
-    @statuses               = statuses.filter { |status| status.trend.present? }
+    @links, @tags, @statuses = TrendReview.for_email(links, tags, statuses)
 
     return unless @links.any? || @tags.any? || @statuses.any?
 
@@ -58,7 +55,7 @@ class AdminMailer < ApplicationMailer
   end
 
   def new_critical_software_updates
-    @software_updates = SoftwareUpdate.urgent.by_version
+    @software_updates = SoftwareUpdate.urgent_by_version
 
     mail subject: default_i18n_subject(instance: @instance)
   end
@@ -92,7 +89,7 @@ class AdminMailer < ApplicationMailer
   private
 
   def process_params
-    @me = params[:recipient]
+    @me = params[:recipient] || Account.find(params[:recipient_id])
   end
 
   def set_instance

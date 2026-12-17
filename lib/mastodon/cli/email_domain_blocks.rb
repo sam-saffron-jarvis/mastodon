@@ -23,21 +23,17 @@ module Mastodon::CLI
     def list
       fail_with_message 'Cannot specify both --only-blocked and --only-with-approval' if options[:only_blocked] && options[:only_with_approval]
 
-      base_query = EmailDomainBlock.parents
+      allow_with_approval = if options[:only_blocked]
+                              false
+                            elsif options[:only_with_approval]
+                              true
+                            end
 
-      if options[:only_blocked]
-        base_query = base_query.where(allow_with_approval: false)
-      elsif options[:only_with_approval]
-        base_query = base_query.where(allow_with_approval: true)
-      end
-
-      base_query.find_each do |parent|
+      EmailDomainBlock.each_parent_with_children(allow_with_approval:) do |parent|
         say(parent.domain.to_s, :white)
 
         shell.indent do
-          EmailDomainBlock.where(parent_id: parent.id).find_each do |child|
-            say(child.domain, :cyan)
-          end
+          parent.children.each { |child| say(child.domain, :cyan) }
         end
       end
     end
@@ -66,7 +62,7 @@ module Mastodon::CLI
       processed = 0
 
       domains.each do |domain|
-        if EmailDomainBlock.exists?(domain: domain)
+        if EmailDomainBlock.domain_blocked?(domain)
           say("#{domain} is already blocked.", :yellow)
           skipped += 1
           next
@@ -80,7 +76,7 @@ module Mastodon::CLI
         processed += 1
 
         (email_domain_block.other_domains || []).uniq.each do |hostname|
-          if EmailDomainBlock.exists?(domain: hostname)
+          if EmailDomainBlock.domain_blocked?(hostname)
             say("#{hostname} is already blocked.", :yellow)
             skipped += 1
             next
@@ -104,7 +100,7 @@ module Mastodon::CLI
       failed = 0
 
       domains.each do |domain|
-        entry = EmailDomainBlock.find_by(domain: domain)
+        entry = EmailDomainBlock.lookup_domain(domain)
 
         if entry.nil?
           say("#{domain} is not yet blocked.", :yellow)
@@ -112,7 +108,7 @@ module Mastodon::CLI
           next
         end
 
-        children_count = EmailDomainBlock.where(parent_id: entry.id).count
+        children_count = EmailDomainBlock.direct_child_count(entry.id)
         result = entry.destroy
 
         if result

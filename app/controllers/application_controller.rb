@@ -107,7 +107,7 @@ class ApplicationController < ActionController::Base
   end
 
   def single_user_mode?
-    @single_user_mode ||= Rails.configuration.x.single_user_mode && Account.without_internal.exists?
+    @single_user_mode ||= Rails.configuration.x.single_user_mode && Account.any_non_internal?
   end
 
   def use_seamless_external_login?
@@ -127,7 +127,7 @@ class ApplicationController < ActionController::Base
   def current_session
     return @current_session if defined?(@current_session)
 
-    @current_session = SessionActivation.find_by(session_id: cookies.signed['_session_id']) if cookies.signed['_session_id'].present?
+    @current_session = SessionActivation.for_cookie(cookies.signed['_session_id'])
   end
 
   def check_self_destruct!

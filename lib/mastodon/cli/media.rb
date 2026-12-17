@@ -44,8 +44,9 @@ module Mastodon::CLI
       time_ago = options[:days].days.ago
 
       if options[:prune_profiles] || options[:remove_headers]
-        processed, aggregate = parallelize_with_progress(Account.remote.where({ last_webfingered_at: ..time_ago, updated_at: ..time_ago })) do |account|
-          next if !options[:include_follows] && Follow.where(account: account).or(Follow.where(target_account: account)).exists?
+        profiles = MediaMaintenance::ProfileCandidates.new(time_ago)
+        processed, aggregate = parallelize_batches_with_progress(count: profiles.method(:count), batches: profiles.each_batch) do |account|
+          next if !options[:include_follows] && MediaMaintenance::ProfileCandidates.follows?(account)
           next if account.avatar.blank? && account.header.blank?
           next if options[:remove_headers] && account.header.blank?
 
@@ -65,11 +66,8 @@ module Mastodon::CLI
       end
 
       unless options[:prune_profiles] || options[:remove_headers]
-        attachment_scope = MediaAttachment.cached.remote.where(created_at: ..time_ago)
-
-        attachment_scope = attachment_scope.without_local_interaction if options[:keep_interacted]
-
-        processed, aggregate = parallelize_with_progress(attachment_scope) do |media_attachment|
+        count, batches = MediaMaintenance.cached_prune_candidates(before: time_ago, keep_interacted: options[:keep_interacted])
+        processed, aggregate = parallelize_batches_with_progress(count:, batches:) do |media_attachment|
           next if media_attachment.file.blank?
 
           size = (media_attachment.file_file_size || 0) + (media_attachment.thumbnail_file_size || 0)
@@ -226,34 +224,30 @@ module Mastodon::CLI
       not be re-downloaded. To force re-download of every URL, use --force.
     DESC
     def refresh
-      if options[:status]
-        scope = MediaAttachment.where(status_id: options[:status])
-      elsif options[:account]
-        username, domain = options[:account].split('@')
-        account = Account.find_remote(username, domain)
+      source = if options[:status]
+                 { status_id: options[:status] }
+               elsif options[:account]
+                 username, domain = options[:account].split('@')
+                 account = Account.find_remote(username, domain)
+                 fail_with_message 'No such account' if account.nil?
 
-        fail_with_message 'No such account' if account.nil?
+                 { account_id: account.id }
+               elsif options[:domain]
+                 { domain: options[:domain] }
+               elsif options[:days].present?
+                 {}
+               else
+                 fail_with_message 'Specify the source of media attachments'
+               end
 
-        scope = MediaAttachment.where(account_id: account.id)
-      elsif options[:domain]
-        scope = MediaAttachment.joins(:account).merge(Account.by_domain_and_subdomains(options[:domain]))
-      elsif options[:days].present?
-        scope = MediaAttachment.remote
-      else
-        fail_with_message 'Specify the source of media attachments'
-      end
-
-      scope = scope.where('media_attachments.id > ?', Mastodon::Snowflake.id_at(options[:days].days.ago, with_random: false)) if options[:days].present?
-
-      processed, aggregate = parallelize_with_progress(scope) do |media_attachment|
+      since_id = Mastodon::Snowflake.id_at(options[:days].days.ago, with_random: false) if options[:days].present?
+      count, batches = MediaMaintenance.refresh_candidates(since_id:, **source)
+      processed, aggregate = parallelize_batches_with_progress(count:, batches:) do |media_attachment|
         next if media_attachment.remote_url.blank? || (!options[:force] && media_attachment.file_file_name.present?)
-        next if DomainBlock.reject_media?(media_attachment.account.domain)
+        owner = media_attachment.account
+        next if owner.nil? || DomainBlock.reject_media?(owner.domain)
 
-        unless dry_run?
-          media_attachment.reset_file!
-          media_attachment.reset_thumbnail!
-          media_attachment.save
-        end
+        MediaMaintenance::Refresh.call(media_attachment) unless dry_run?
 
         (media_attachment.file_file_size || 0) + (media_attachment.thumbnail_file_size || 0)
       end
@@ -310,19 +304,18 @@ module Mastodon::CLI
     private
 
     def object_storage_summary
+      media = MediaMaintenance.storage_usage
+      profiles = MediaMaintenance.profile_usage
+      emojis = CustomEmoji.read { |db| EmojiMaintenanceQueries::StorageUsage.call(db) }
       [
-        [:attachments, MediaAttachment.sum(combined_media_sum), MediaAttachment.where(account: Account.local).sum(combined_media_sum)],
-        [:custom_emoji, CustomEmoji.sum(:image_file_size), CustomEmoji.local.sum(:image_file_size)],
-        [:avatars, Account.sum(:avatar_file_size), Account.local.sum(:avatar_file_size)],
-        [:headers, Account.sum(:header_file_size), Account.local.sum(:header_file_size)],
-        [:preview_cards, PreviewCard.sum(:image_file_size), nil],
-        [:backups, Backup.sum(:dump_file_size), nil],
-        [:settings, SiteUpload.sum(:file_file_size), nil],
+        [:attachments, media.total, media.local],
+        [:custom_emoji, emojis.total, emojis.local],
+        [:avatars, profiles.avatars, profiles.local_avatars],
+        [:headers, profiles.headers, profiles.local_headers],
+        [:preview_cards, PreviewCard.storage_bytes, nil],
+        [:backups, Backup.storage_bytes, nil],
+        [:settings, SiteUpload.storage_bytes, nil],
       ].map { |label, total, local| [label.to_s.titleize, number_to_human_size(total), local.present? ? number_to_human_size(local) : nil] }
-    end
-
-    def combined_media_sum
-      MediaAttachment.combined_media_file_size
     end
 
     def preload_records_from_mixed_objects(objects)
@@ -343,7 +336,13 @@ module Mastodon::CLI
       end
 
       preload_map.each_with_object({}) do |(model_name, record_ids), model_map|
-        model_map[model_name] = model_name.constantize.where(id: record_ids).index_by(&:id)
+        records = case model_name
+                  when 'MediaAttachment' then MediaAttachment.by_ids(record_ids)
+                  when 'PreviewCard' then PreviewCard.find_many(record_ids)
+                  when 'SiteUpload' then SiteUpload.by_ids(record_ids)
+                  else model_name.constantize.where(id: record_ids)
+                  end
+        model_map[model_name] = records.index_by(&:id)
       end
     end
 
@@ -359,7 +358,13 @@ module Mastodon::CLI
 
       raise UnrecognizedOrphanType unless PRELOADED_MODELS.include?(model_name)
 
-      record     = record_map.present? ? record_map.dig(model_name, record_id) : model_name.constantize.find_by(id: record_id)
+      record = if record_map.present?
+                 record_map.dig(model_name, record_id)
+               elsif model_name == 'SiteUpload'
+                 SiteUpload.lookup(record_id)
+               else
+                 model_name.constantize.find_by(id: record_id)
+               end
       attachment = record&.public_send(attachment_name)
 
       attachment.blank? || !attachment.variant?(file_name)

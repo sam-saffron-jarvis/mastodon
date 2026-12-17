@@ -12,7 +12,7 @@ class Api::V1::Instances::PeersController < Api::V1::Instances::BaseController
 
   def index
     cache_even_if_authenticated!
-    render_with_cache(expires_in: 1.day) { Instance.searchable.pluck(:domain) }
+    render_with_cache(expires_in: 1.day) { Instance.public_peer_domains }
   end
 
   private

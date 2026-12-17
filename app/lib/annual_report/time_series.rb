@@ -6,7 +6,7 @@ class AnnualReport::TimeSeries < AnnualReport::Source
       time_series: [
         {
           month: 12,
-          statuses: statuses_this_year,
+          statuses: status_counts.total,
           followers: followers_this_year,
         },
       ],
@@ -15,17 +15,7 @@ class AnnualReport::TimeSeries < AnnualReport::Source
 
   private
 
-  def statuses_this_year
-    @statuses_this_year ||= report_statuses.count
-  end
-
   def followers_this_year
-    @followers_this_year ||= @account.passive_relationships.where(created_in_year, @year).count
-  end
-
-  def created_in_year
-    Arel.sql(<<~SQL.squish)
-      DATE_PART('year', created_at) = ?
-    SQL
+    query(AnnualReport::Queries::FollowerCount, starts_at: year_start, ends_at: year_start.next_year)
   end
 end

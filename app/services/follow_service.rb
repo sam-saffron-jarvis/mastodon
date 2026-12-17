@@ -21,11 +21,11 @@ class FollowService < BaseService
     @target_account = target_account
     @options        = { bypass_locked: false, bypass_limit: false, with_rate_limit: false }.merge(options)
 
-    raise ActiveRecord::RecordNotFound if following_not_possible?
+    raise Mastodon::Persistence::RecordNotFound if following_not_possible?
     raise Mastodon::NotPermittedError  if following_not_allowed?
 
-    if @source_account.following?(@target_account)
-      return change_follow_options!
+    if (follow = Follow.find_pair(@source_account, @target_account))
+      return change_follow_options!(follow)
     elsif @source_account.requested?(@target_account)
       return change_follow_request_options!
     end
@@ -56,11 +56,15 @@ class FollowService < BaseService
   end
 
   def following_not_allowed?
-    domain_not_allowed?(@target_account.domain) || @target_account.blocking?(@source_account) || @source_account.blocking?(@target_account) || @target_account.moved? || (!@target_account.local? && @target_account.ostatus?) || @source_account.domain_blocking?(@target_account.domain)
+    domain_not_allowed?(@target_account.domain) ||
+      @target_account.blocking?(@source_account) ||
+      @source_account.blocking?(@target_account) ||
+      @target_account.moved? || (!@target_account.local? && @target_account.ostatus?) ||
+      @source_account.domain_blocking?(@target_account.domain)
   end
 
-  def change_follow_options!
-    @source_account.follow!(@target_account, **follow_options)
+  def change_follow_options!(follow)
+    Relationships::Follows::Write.update_options!(follow, **follow_options)
   end
 
   def change_follow_request_options!
@@ -68,27 +72,34 @@ class FollowService < BaseService
   end
 
   def request_follow!
-    follow_request = @source_account.request_follow!(@target_account, **follow_options.merge(rate_limit: @options[:with_rate_limit], bypass_limit: @options[:bypass_limit]))
+    source_id = @source_account.id
+    target_id = @target_account.id
+    local = @target_account.local?
+    activitypub = @target_account.activitypub?
+    inbox_url = @target_account.inbox_url
+    options = follow_options.merge(rate_limit: @options[:with_rate_limit], bypass_limit: @options[:bypass_limit])
 
-    if @target_account.local?
-      LocalNotificationWorker.perform_async(@target_account.id, follow_request.id, follow_request.class.name, 'follow_request')
-    elsif @target_account.activitypub?
-      ActivityPub::DeliveryWorker.perform_async(build_json(follow_request), @source_account.id, @target_account.inbox_url, { 'bypass_availability' => true })
+    @source_account.request_follow!(@target_account, **options) do |created|
+      if local
+        LocalNotificationWorker.perform_async(target_id, created.id, FollowRequests::ACTIVITY_TYPE, 'follow_request')
+      elsif activitypub
+        ActivityPub::DeliveryWorker.perform_async(build_json(created), source_id, inbox_url, { 'bypass_availability' => true })
+      end
     end
-
-    follow_request
   end
 
   def direct_follow!
-    follow = @source_account.follow!(@target_account, **follow_options.merge(rate_limit: @options[:with_rate_limit], bypass_limit: @options[:bypass_limit]))
+    source_id = @source_account.id
+    target_id = @target_account.id
+    options = follow_options.merge(rate_limit: @options[:with_rate_limit], bypass_limit: @options[:bypass_limit])
 
-    LocalNotificationWorker.perform_async(@target_account.id, follow.id, follow.class.name, 'follow')
-    MergeWorker.perform_async(@target_account.id, @source_account.id, 'home')
-    MergeWorker.push_bulk(@source_account.owned_lists.with_list_account(@target_account).pluck(:id)) do |list_id|
-      [@target_account.id, list_id, 'list']
+    Relationships::Follows::Write.call(@source_account, @target_account, **options) do |created|
+      LocalNotificationWorker.perform_async(target_id, created.id, 'Follow', 'follow')
+      MergeWorker.perform_async(target_id, source_id, 'home')
+      MergeWorker.push_bulk(Lists::List.owned_ids_with_member(source_id, target_id)) do |list_id|
+        [target_id, list_id, 'list']
+      end
     end
-
-    follow
   end
 
   def build_json(follow_request)

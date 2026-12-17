@@ -12,15 +12,16 @@ RSpec.describe Mastodon::CLI::Accounts do
 
   it_behaves_like 'CLI Command'
 
-  # `parallelize_with_progress` cannot run in transactions, so instead,
+  # `parallelize_batches_with_progress` cannot run in transactions, so instead,
   # stub it with an alternative implementation that runs sequentially
   # and can run in transactions.
-  def stub_parallelize_with_progress!
-    allow(cli).to receive(:parallelize_with_progress) do |scope, &block|
+  def stub_parallelize_batches_with_progress!
+    allow(cli).to receive(:parallelize_batches_with_progress) do |count:, batches:, &block|
+      count.call
       aggregate = 0
       total = 0
 
-      scope.reorder(nil).find_each do |record|
+      batches.lazy.flat_map(&:itself).each do |record|
         value = block.call(record)
         aggregate += value if value.is_a?(Integer)
         total += 1
@@ -382,12 +383,12 @@ RSpec.describe Mastodon::CLI::Accounts do
         it 'returns a new password for the user' do
           allow(SecureRandom).to receive(:hex).and_return(new_password)
           allow(Account).to receive(:find_local).and_return(user.account)
-          allow(user).to receive(:change_password!).and_call_original
+          allow(UserSecurity::PasswordChange).to receive(:replace!).and_call_original
 
           expect { subject }
             .to output_results(new_password)
 
-          expect(user).to have_received(:change_password!).with(new_password)
+          expect(UserSecurity::PasswordChange).to have_received(:replace!).with(user, new_password)
           expect(user.reload).to_not be_valid_password(original_password)
         end
       end
@@ -410,7 +411,7 @@ RSpec.describe Mastodon::CLI::Accounts do
         it 'disables the sign in token for the user' do
           expect { subject }
             .to output_results('OK')
-            .and change { user.reload.suspicious_inactive_sign_in? }.from(true).to(false)
+            .and change { UserSecurity::SignInChallenge.required?(user.reload) }.from(true).to(false)
         end
       end
 
@@ -418,12 +419,12 @@ RSpec.describe Mastodon::CLI::Accounts do
         let(:user) { Fabricate(:user, current_sign_in_at: 8.months.ago) }
         let(:options) { { enable_sign_in_token: true } }
 
-        before { user.disable_sign_in_token! }
+        before { UserSecurity::SignInChallenge.disable!(user) }
 
         it 'enables the sign in token for the user' do
           expect { subject }
             .to output_results('OK')
-            .and change { user.reload.suspicious_inactive_sign_in? }.from(false).to(true)
+            .and change { UserSecurity::SignInChallenge.required?(user.reload) }.from(false).to(true)
         end
       end
 
@@ -533,7 +534,7 @@ RSpec.describe Mastodon::CLI::Accounts do
     let(:action) { :approve }
     let(:total_users) { 4 }
 
-    before do
+    let!(:registrations) do
       Form::AdminSettings.new(registrations_mode: 'approved').save
       Fabricate.times(total_users, :user)
     end
@@ -545,7 +546,7 @@ RSpec.describe Mastodon::CLI::Accounts do
         expect { subject }
           .to output_results('OK')
 
-        expect(User.pluck(:approved).all?(true)).to be(true)
+        expect(registrations.map(&:reload)).to all(be_approved)
       end
     end
 
@@ -562,11 +563,11 @@ RSpec.describe Mastodon::CLI::Accounts do
         end
 
         def n_earliest_pending_registrations
-          User.order(created_at: :asc).first(options[:number])
+          registrations.sort_by { |user| [user.created_at, user.id] }.first(options[:number]).map(&:reload)
         end
 
         def pending_registrations
-          User.order(created_at: :asc).last(total_users - options[:number])
+          registrations.sort_by { |user| [user.created_at, user.id] }.drop(options[:number]).map(&:reload)
         end
       end
 
@@ -585,7 +586,7 @@ RSpec.describe Mastodon::CLI::Accounts do
         it 'approves all users and does not raise any error' do
           expect { subject }
             .to output_results('OK')
-          expect(User.pluck(:approved).all?(true)).to be(true)
+          expect(registrations.map(&:reload)).to all(be_approved)
         end
       end
     end
@@ -636,12 +637,12 @@ RSpec.describe Mastodon::CLI::Accounts do
 
       before do
         allow(FollowService).to receive(:new).and_return(follow_service)
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
       end
 
       it 'displays a successful message and makes all local accounts follow the target account' do
         expect { subject }
-          .to output_results("OK, followed target from #{Account.local.count} accounts")
+          .to output_results("OK, followed target from #{AccountMaintenance.active_local_count} accounts")
         expect(follow_service).to have_received(:call).with(follower_bob, target_account, any_args).once
         expect(follow_service).to have_received(:call).with(follower_rony, target_account, any_args).once
         expect(follow_service).to have_received(:call).with(follower_charles, target_account, any_args).once
@@ -673,7 +674,7 @@ RSpec.describe Mastodon::CLI::Accounts do
         accounts = [follower_chris, follower_rambo, follower_ana]
         accounts.each { |account| account.follow!(target_account) }
         allow(UnfollowService).to receive(:new).and_return(unfollow_service)
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
       end
 
       it 'displays a successful message and makes all local accounts unfollow the target account' do
@@ -707,13 +708,13 @@ RSpec.describe Mastodon::CLI::Accounts do
 
       it 'creates a new backup and backup job for the specified user and outputs success message' do
         expect { subject }
-          .to change { user.backups.count }.by(1)
+          .to change { Backup.count_for_user(user.id) }.by(1)
           .and output_results('OK')
         expect(BackupWorker).to have_received(:perform_async).with(latest_backup.id).once
       end
 
       def latest_backup
-        user.backups.last
+        Backup.latest_for_user(user.id)
       end
     end
   end
@@ -730,10 +731,9 @@ RSpec.describe Mastodon::CLI::Accounts do
       let(:remote_net_avatar_url) { 'https://example.host/avatar/net' }
       let(:remote_net_header_url) { 'https://example.host/header/net' }
       let(:account_example_net) { Fabricate(:account, domain: 'example.net', avatar_remote_url: remote_net_avatar_url, header_remote_url: remote_net_header_url) }
-      let(:scope) { Account.remote }
 
       before do
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
 
         stub_request(:get, remote_com_avatar_url)
           .to_return request_fixture('avatar.txt')
@@ -793,56 +793,55 @@ RSpec.describe Mastodon::CLI::Accounts do
       let(:arguments)              { [account_example_com_a.acct, account_example_com_b.acct] }
 
       before do
-        # NOTE: `Account.find_remote` is stubbed so that `Account#reset_avatar!`
-        # can be stubbed on the individual accounts.
+        allow(AccountProfiles::Media).to receive(:download).and_call_original
         allow(Account).to receive(:find_remote).with(account_example_com_a.username, account_example_com_a.domain).and_return(account_example_com_a)
         allow(Account).to receive(:find_remote).with(account_example_com_b.username, account_example_com_b.domain).and_return(account_example_com_b)
         allow(Account).to receive(:find_remote).with(account_example_net.username, account_example_net.domain).and_return(account_example_net)
       end
 
       it 'resets the avatar for the specified accounts' do
-        allow(account_example_com_a).to receive(:reset_avatar!)
-        allow(account_example_com_b).to receive(:reset_avatar!)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_com_a, :avatar)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_com_b, :avatar)
 
         expect { subject }
           .to output_results('OK')
 
-        expect(account_example_com_a).to have_received(:reset_avatar!).once
-        expect(account_example_com_b).to have_received(:reset_avatar!).once
+        expect(AccountProfiles::Media).to have_received(:download).with(account_example_com_a, :avatar).once
+        expect(AccountProfiles::Media).to have_received(:download).with(account_example_com_b, :avatar).once
       end
 
       it 'does not reset the avatar for unspecified accounts' do
-        allow(account_example_net).to receive(:reset_avatar!)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_net, :avatar)
 
         expect { subject }
           .to output_results('OK')
 
-        expect(account_example_net).to_not have_received(:reset_avatar!)
+        expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_net, :avatar)
       end
 
       it 'resets the header for the specified accounts' do
-        allow(account_example_com_a).to receive(:reset_header!)
-        allow(account_example_com_b).to receive(:reset_header!)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_com_a, :header)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_com_b, :header)
 
         expect { subject }
           .to output_results('OK')
 
-        expect(account_example_com_a).to have_received(:reset_header!).once
-        expect(account_example_com_b).to have_received(:reset_header!).once
+        expect(AccountProfiles::Media).to have_received(:download).with(account_example_com_a, :header).once
+        expect(AccountProfiles::Media).to have_received(:download).with(account_example_com_b, :header).once
       end
 
       it 'does not reset the header for unspecified accounts' do
-        allow(account_example_net).to receive(:reset_header!)
+        allow(AccountProfiles::Media).to receive(:download).with(account_example_net, :header)
 
         expect { subject }
           .to output_results('OK')
 
-        expect(account_example_net).to_not have_received(:reset_header!)
+        expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_net, :header)
       end
 
       context 'when an UnexpectedResponseError is raised' do
         it 'displays a failure message' do
-          allow(account_example_com_a).to receive(:reset_avatar!).and_raise(Mastodon::UnexpectedResponseError)
+          allow(AccountProfiles::Media).to receive(:download).with(account_example_com_a, :avatar).and_raise(Mastodon::UnexpectedResponseError)
 
           expect { subject }
             .to output_results("Account failed: #{account_example_com_a.username}@#{account_example_com_a.domain}")
@@ -862,25 +861,25 @@ RSpec.describe Mastodon::CLI::Accounts do
         let(:options) { { dry_run: true } }
 
         it 'does not refresh the avatar for any account' do
-          allow(account_example_com_a).to receive(:reset_avatar!)
-          allow(account_example_com_b).to receive(:reset_avatar!)
+          allow(AccountProfiles::Media).to receive(:download).with(account_example_com_a, :avatar)
+          allow(AccountProfiles::Media).to receive(:download).with(account_example_com_b, :avatar)
 
           expect { subject }
             .to output_results('OK (DRY RUN)')
 
-          expect(account_example_com_a).to_not have_received(:reset_avatar!)
-          expect(account_example_com_b).to_not have_received(:reset_avatar!)
+          expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_com_a, :avatar)
+          expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_com_b, :avatar)
         end
 
         it 'does not refresh the header for any account' do
-          allow(account_example_com_a).to receive(:reset_header!)
-          allow(account_example_com_b).to receive(:reset_header!)
+          allow(AccountProfiles::Media).to receive(:download).with(account_example_com_a, :header)
+          allow(AccountProfiles::Media).to receive(:download).with(account_example_com_b, :header)
 
           expect { subject }
             .to output_results('OK (DRY RUN)')
 
-          expect(account_example_com_a).to_not have_received(:reset_header!)
-          expect(account_example_com_b).to_not have_received(:reset_header!)
+          expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_com_a, :header)
+          expect(AccountProfiles::Media).to_not have_received(:download).with(account_example_com_b, :header)
         end
       end
     end
@@ -902,7 +901,7 @@ RSpec.describe Mastodon::CLI::Accounts do
       let(:account_example_net) { Fabricate(:account, domain: 'example.net', avatar_remote_url: net_avatar_url, header_remote_url: net_header_url) }
 
       before do
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
 
         stub_request(:get, com_a_avatar_url)
           .to_return request_fixture('avatar.txt')
@@ -1092,16 +1091,14 @@ RSpec.describe Mastodon::CLI::Accounts do
         let(:options) { { force: true } }
 
         before do
-          allow(to_account).to receive(:merge_with!)
-          allow(from_account).to receive(:destroy)
+          allow(AccountMerge::Consolidate).to receive(:call)
         end
 
         it 'merges `from_account` into `to_account` and deletes `from_account`' do
           expect { subject }
             .to output_results('OK')
 
-          expect(to_account).to have_received(:merge_with!).with(from_account).once
-          expect(from_account).to have_received(:destroy).once
+          expect(AccountMerge::Consolidate).to have_received(:call).with(from: from_account, into: to_account).once
         end
       end
     end
@@ -1116,16 +1113,14 @@ RSpec.describe Mastodon::CLI::Accounts do
       before do
         allow(Account).to receive(:find_remote).with(from_account.username, from_account.domain).and_return(from_account)
         allow(Account).to receive(:find_remote).with(to_account.username, to_account.domain).and_return(to_account)
-        allow(to_account).to receive(:merge_with!)
-        allow(from_account).to receive(:destroy)
+        allow(AccountMerge::Consolidate).to receive(:call)
       end
 
       it 'merges "from_account" into "to_account" and deletes from_account' do
         expect { subject }
           .to output_results('OK')
 
-        expect(to_account).to have_received(:merge_with!).with(from_account).once
-        expect(from_account).to have_received(:destroy)
+        expect(AccountMerge::Consolidate).to have_received(:call).with(from: from_account, into: to_account).once
       end
     end
   end
@@ -1145,7 +1140,7 @@ RSpec.describe Mastodon::CLI::Accounts do
 
     context 'when no domain is specified' do
       before do
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
         stub_request(:head, 'https://example.org/users/bob').to_return(status: 404)
         stub_request(:head, 'https://example.net/users/gon').to_return(status: 410)
         stub_request(:head, 'https://example.net/users/tales').to_return(status: 200)
@@ -1175,7 +1170,7 @@ RSpec.describe Mastodon::CLI::Accounts do
       let(:arguments) { ['example.net'] }
 
       before do
-        stub_parallelize_with_progress!
+        stub_parallelize_batches_with_progress!
         stub_request(:head, 'https://example.net/users/gon').to_return(status: 410)
         stub_request(:head, 'https://example.net/users/tales').to_return(status: 404)
       end
@@ -1195,7 +1190,7 @@ RSpec.describe Mastodon::CLI::Accounts do
     context 'when a domain is unavailable' do
       shared_examples 'an unavailable domain' do
         before do
-          stub_parallelize_with_progress!
+          stub_parallelize_batches_with_progress!
           stub_request(:head, 'https://example.org/users/bob').to_return(status: 200)
           stub_request(:head, 'https://example.net/users/gon').to_return(status: 200)
         end
@@ -1350,9 +1345,9 @@ RSpec.describe Mastodon::CLI::Accounts do
       Fabricate :block, target_account: account_targeted_block
       Fabricate :mute, target_account: account_targeted_mute
       Fabricate :report, target_account: account_targeted_report
-      Fabricate :follow_request, account: account_with_follow_request
-      Fabricate :follow_request, target_account: account_targeted_follow_request
-      stub_parallelize_with_progress!
+      fabricate_follow_request account: account_with_follow_request
+      fabricate_follow_request target_account: account_targeted_follow_request
+      stub_parallelize_batches_with_progress!
     end
 
     it 'displays a successful message and handles accounts correctly' do
@@ -1360,7 +1355,11 @@ RSpec.describe Mastodon::CLI::Accounts do
         .to output_results("OK, pruned #{prunable_accounts.size} accounts")
       expect(prunable_account_records)
         .to have_attributes(count: eq(0))
-      expect(Account.all)
+      retained = [local_account, bot_account, group_account, account_mentioned, account_with_favourite,
+                  account_with_status, account_with_follow, account_targeted_follow, account_with_block,
+                  account_targeted_block, account_targeted_mute, account_targeted_report,
+                  account_with_follow_request, account_targeted_follow_request]
+      expect(Account.by_ids((retained + prunable_accounts).map(&:id)))
         .to include(local_account)
         .and include(bot_account)
         .and include(group_account)
@@ -1380,7 +1379,7 @@ RSpec.describe Mastodon::CLI::Accounts do
     end
 
     def prunable_account_records
-      Account.where(id: prunable_accounts.pluck(:id))
+      Account.by_ids(prunable_accounts.pluck(:id))
     end
 
     context 'with --dry-run option' do
@@ -1389,7 +1388,7 @@ RSpec.describe Mastodon::CLI::Accounts do
       def expect_no_account_prunes
         prunable_account_ids = prunable_accounts.pluck(:id)
 
-        expect(Account.where(id: prunable_account_ids).count).to eq(prunable_accounts.size)
+        expect(Account.by_ids(prunable_account_ids).count).to eq(prunable_accounts.size)
       end
 
       it 'displays a successful message with (DRY RUN) and doesnt prune anything' do
@@ -1423,7 +1422,7 @@ RSpec.describe Mastodon::CLI::Accounts do
       end
 
       def last_migration
-        source_account.migrations.last
+        AccountMigration.latest_for_account(source_account.id)
       end
     end
 
@@ -1467,8 +1466,8 @@ RSpec.describe Mastodon::CLI::Accounts do
         before do
           allow(resolve_account_service).to receive(:call).with(source_account.acct, any_args).and_return(source_account)
           allow(resolve_account_service).to receive(:call).with(target_account.acct, any_args).and_return(target_account)
-          target_account.aliases.create!(acct: source_account.acct)
-          source_account.migrations.create!(acct: target_account.acct)
+          AccountAliases::Form.new(account: target_account, acct: source_account.acct).save!
+          AccountMigration.record_operator_move!(account: source_account, acct: target_account.acct)
           source_account.update!(moved_to_account: target_account)
         end
 
@@ -1514,14 +1513,14 @@ RSpec.describe Mastodon::CLI::Accounts do
 
       context 'when the specified target account exists' do
         before do
-          target_account.aliases.create!(acct: source_account.acct)
+          AccountAliases::Form.new(account: target_account, acct: source_account.acct).save!
         end
 
         it 'creates a migration for the specified account with the target account' do
           expect { subject }
             .to output_results('migrated')
 
-          last_migration = source_account.migrations.last
+          last_migration = AccountMigration.latest_for_account(source_account.id)
 
           expect(last_migration.acct).to eq(target_account.acct)
         end
@@ -1552,7 +1551,7 @@ RSpec.describe Mastodon::CLI::Accounts do
 
         before do
           source_account.update(moved_to_account: Fabricate(:account))
-          target_account.aliases.create!(acct: source_account.acct)
+          AccountAliases::Form.new(account: target_account, acct: source_account.acct).save!
         end
 
         it_behaves_like 'a successful migration'

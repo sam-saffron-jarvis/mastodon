@@ -46,21 +46,14 @@ class Api::V1::Notifications::RequestsController < Api::BaseController
 
   def dismiss_bulk
     FilteredNotificationCleanupWorker.perform_async(current_account.id, @requests.map(&:from_account_id))
-    @requests.each(&:destroy!)
+    @requests.each { |request| NotificationRequests.dismiss!(request) }
     render_empty
   end
 
   private
 
   def load_requests
-    requests = NotificationRequest.where(account: current_account).without_suspended.includes(:last_status, from_account: [:account_stat, :user]).to_a_paginated_by_id(
-      limit_param(DEFAULT_ACCOUNTS_LIMIT),
-      params_slice(:max_id, :since_id, :min_id)
-    )
-
-    NotificationRequest.preload_cache_collection(requests) do |statuses|
-      preload_collection(statuses, Status)
-    end
+    NotificationRequests.page(current_account.id, limit_param(DEFAULT_ACCOUNTS_LIMIT), params_slice(:max_id, :since_id, :min_id))
   end
 
   def relationships
@@ -68,11 +61,11 @@ class Api::V1::Notifications::RequestsController < Api::BaseController
   end
 
   def set_request
-    @request = NotificationRequest.where(account: current_account).find(params[:id])
+    @request = NotificationRequests.find_owned(current_account.id, params[:id])
   end
 
   def set_requests
-    @requests = NotificationRequest.where(account: current_account, id: Array(params[:id]).uniq.map(&:to_i))
+    @requests = NotificationRequests.selected(current_account.id, Array(params[:id]).uniq.map(&:to_i))
   end
 
   def next_path

@@ -32,7 +32,7 @@ module Mastodon::CLI
           next
         end
 
-        ip_block = IpBlock.find_by(ip: address)
+        ip_block = IpBlock.exact_block(address)
 
         if ip_block.present? && !options[:force]
           say("#{address} is already blocked", :yellow)
@@ -78,19 +78,12 @@ module Mastodon::CLI
           next
         end
 
-        ip_blocks = if options[:force]
-                      IpBlock.containing(address)
-                    else
-                      IpBlock.contained_by(address)
-                    end
-
-        if ip_blocks.empty?
+        if IpBlock.remove_matching_network(address, covering: options[:force]).zero?
           say("#{address} is not yet blocked", :yellow)
           skipped += 1
           next
         end
 
-        ip_blocks.in_batches.destroy_all
         processed += 1
       end
 
@@ -104,12 +97,12 @@ module Mastodon::CLI
       tools. Only blocks with no_access severity are returned.
     LONG_DESC
     def export
-      IpBlock.severity_no_access.find_each do |ip_block|
+      IpBlock.each_denied_network do |network|
         case options[:format]
         when 'nginx'
-          say "deny #{ip_block.to_cidr};"
+          say "deny #{network};"
         else
-          say ip_block.to_cidr
+          say network
         end
       end
     end

@@ -1,221 +1,1274 @@
 # frozen_string_literal: true
 
+require 'devise/omniauth'
+
 # == Schema Information
 #
 # Table name: users
 #
-#  id                        :bigint(8)        not null, primary key
-#  age_verified_at           :datetime
-#  approved                  :boolean          default(TRUE), not null
-#  chosen_languages          :string           is an Array
-#  confirmation_sent_at      :datetime
-#  confirmation_token        :string
-#  confirmed_at              :datetime
-#  consumed_timestep         :integer
-#  current_sign_in_at        :datetime
-#  disabled                  :boolean          default(FALSE), not null
-#  email                     :string           default(""), not null
-#  encrypted_password        :string           default(""), not null
-#  last_emailed_at           :datetime
-#  last_sign_in_at           :datetime
-#  locale                    :string
-#  otp_backup_codes          :string           is an Array
-#  otp_required_for_login    :boolean          default(FALSE), not null
-#  otp_secret                :string
-#  require_tos_interstitial  :boolean          default(FALSE), not null
-#  reset_password_sent_at    :datetime
-#  reset_password_token      :string
-#  settings                  :text
-#  sign_in_count             :integer          default(0), not null
-#  sign_in_token             :string
-#  sign_in_token_sent_at     :datetime
-#  sign_up_ip                :inet
-#  time_zone                 :string
-#  unconfirmed_email         :string
-#  created_at                :datetime         not null
-#  updated_at                :datetime         not null
-#  account_id                :bigint(8)        not null
-#  created_by_application_id :bigint(8)
-#  invite_id                 :bigint(8)
-#  role_id                   :bigint(8)
-#  webauthn_id               :string
-#
-
-class User < ApplicationRecord
-  self.ignored_columns += %w(
-    encrypted_otp_secret
-    encrypted_otp_secret_iv
-    encrypted_otp_secret_salt
-    skip_sign_in_token
-  )
-
+# Explicit qsql value object replacing the User ActiveRecord model.
+# Row persistence is explicit; Devise-compatible public methods are kept.
+class User
+  extend PlainModelTransaction
+  include ActiveModel::Model
+  include ActiveModel::Attributes
+  include GlobalID::Identification
   include LanguagesHelper
   include Redisable
   include User::Activity
   include User::Confirmation
-  include User::HasSettings
-  include User::LdapAuthenticable
-  include User::Omniauthable
   include User::PamAuthenticable
-  include User::SignInToken
 
-  devise :two_factor_authenticatable,
-         otp_secret_length: 32
+  READ_BATCH_SIZE = 1_000
 
-  devise :two_factor_backupable,
-         otp_number_of_backup_codes: 10
+  IGNORED_COLUMNS = %w(encrypted_otp_secret encrypted_otp_secret_iv encrypted_otp_secret_salt skip_sign_in_token).freeze
 
-  devise :registerable, :recoverable, :validatable,
-         :confirmable
+  DEVISE_DEFAULTS = {
+    confirm_within: 2.days,
+    allow_unconfirmed_access_for: 2.days,
+    reconfirmable: true,
+    reset_password_within: 6.hours,
+    reset_password_keys: [:email],
+    confirmation_keys: [:email],
+    authentication_keys: [:email],
+    case_insensitive_keys: [:email],
+    strip_whitespace_keys: [:email],
+    send_email_changed_notification: true,
+    send_password_change_notification: true,
+    password_length: 8..72,
+    email_regexp: /\A[^@\s]+@[^@\s]+\z/,
+    sign_in_after_reset_password: true,
+    sign_in_after_change_password: true,
+    pepper: nil,
+    stretches: 10,
+    request_keys: [],
+    params_authenticatable: true,
+    http_authenticatable: false,
+    skip_session_storage: [:http_auth],
+    http_authentication_key: :email,
+    otp_secret_length: 32,
+    otp_allowed_drift: 30,
+    otp_encrypted_attribute_options: {},
+    otp_secret_encryption_key: nil,
+    otp_backup_code_length: 16,
+    otp_number_of_backup_codes: 10,
+    remember_for: 2.weeks,
+    extend_remember_period: false,
+    rememberable_options: {},
+    expire_all_remember_me_on_sign_out: true,
+    timeout_in: 30.minutes,
+    maximum_attempts: 5,
+    lock_strategy: :failed_attempts,
+    unlock_strategy: :both,
+    unlock_in: 1.hour,
+    unlock_keys: [:email],
+    last_attempt_warning: true,
+  }.freeze
 
-  belongs_to :account, inverse_of: :user
-  belongs_to :invite, optional: true
-  belongs_to :created_by_application, class_name: 'Doorkeeper::Application', optional: true
-  belongs_to :role, class_name: 'UserRole', optional: true
-  accepts_nested_attributes_for :account
+  class ArrayType < ActiveModel::Type::Value
+    def cast(value)
+      return nil if value.nil?
+      return value if value.is_a?(Array)
 
-  has_many :applications, class_name: 'Doorkeeper::Application', as: :owner, dependent: nil
-  has_many :backups, inverse_of: :user, dependent: nil
-  has_many :invites, inverse_of: :user, dependent: nil
-  has_many :login_activities, inverse_of: :user, dependent: :destroy
-  has_many :markers, inverse_of: :user, dependent: :destroy
-  has_many :webauthn_credentials, dependent: :destroy
-  has_many :ips, class_name: 'UserIp', inverse_of: :user, dependent: nil
+      str = value.to_s
+      if str.start_with?('{') && str.end_with?('}')
+        PG::TextDecoder::Array.new.decode(str)
+      else
+        str.split(',').map(&:strip).reject(&:empty?)
+      end
+    rescue StandardError
+      []
+    end
+  end
 
-  has_one :invite_request, class_name: 'UserInviteRequest', inverse_of: :user, dependent: :destroy
-  accepts_nested_attributes_for :invite_request, reject_if: ->(attributes) { attributes['text'].blank? && !Setting.require_invite_text }
-  validates :invite_request, presence: true, on: :create, if: :invite_text_required?
+  attribute :id, :integer, limit: 8
+  attribute :account_id, :integer, limit: 8
+  attribute :age_verified_at, :datetime
+  attribute :approved, :boolean, default: true
+  attribute :chosen_languages, ArrayType.new
+  attribute :confirmation_sent_at, :datetime
+  attribute :confirmation_token, :string
+  attribute :confirmed_at, :datetime
+  attribute :consumed_timestep, :integer
+  attribute :created_at, :datetime
+  attribute :created_by_application_id, :integer, limit: 8
+  attribute :current_sign_in_at, :datetime
+  attribute :disabled, :boolean, default: false
+  attribute :email, :string, default: ''
+  attribute :encrypted_password, :string, default: ''
+  attribute :invite_id, :integer, limit: 8
+  attribute :last_emailed_at, :datetime
+  attribute :last_sign_in_at, :datetime
+  attribute :locale, :string
+  attribute :otp_backup_codes, ArrayType.new
+  attribute :otp_required_for_login, :boolean, default: false
+  attribute :otp_secret, :string
+  attribute :require_tos_interstitial, :boolean, default: false
+  attribute :reset_password_sent_at, :datetime
+  attribute :reset_password_token, :string
+  attribute :role_id, :integer, limit: 8
+  attribute :settings, :string
+  attribute :sign_in_count, :integer, default: 0
+  attribute :sign_in_token, :string
+  attribute :sign_in_token_sent_at, :datetime
+  attribute :sign_up_ip, :string
+  attribute :time_zone, :string
+  attribute :unconfirmed_email, :string
+  attribute :updated_at, :datetime
+  attribute :webauthn_id, :string
+
+  COLUMN_NAMES = attribute_names.freeze
+
+  # Registration form attributes are not written to or hydrated from users.
+  attribute :external, :boolean, default: false
+  attribute :bypass_registration_checks, :boolean, default: false
+  attribute :date_of_birth, :date
+  attribute :agreement, :boolean
+  attribute :website, :string
+  attribute :confirm_password, :string
+
+  attr_accessor :registration_form_time, :password_confirmation, :otp_attempt
+  attr_reader :password, :current_password
+  attr_reader :invite_code, :sign_in_token_attempt
+
+  class << self
+    def i18n_scope = :activerecord
+    DEVISE_CONFIG_NAMES = %i(
+      confirm_within allow_unconfirmed_access_for reconfirmable reset_password_within
+      reset_password_keys confirmation_keys authentication_keys case_insensitive_keys
+      strip_whitespace_keys send_email_changed_notification send_password_change_notification
+      password_length email_regexp sign_in_after_reset_password sign_in_after_change_password
+      pepper stretches request_keys params_authenticatable http_authenticatable
+      skip_session_storage http_authentication_key otp_secret_length otp_allowed_drift
+      otp_encrypted_attribute_options otp_secret_encryption_key otp_backup_code_length
+      otp_number_of_backup_codes remember_for extend_remember_period rememberable_options
+      expire_all_remember_me_on_sign_out timeout_in maximum_attempts lock_strategy
+      unlock_strategy unlock_in unlock_keys last_attempt_warning
+    ).freeze
+
+    DEVISE_CONFIG_NAMES.each do |config_name|
+      define_method(config_name) do
+        return instance_variable_get(:"@#{config_name}") if instance_variable_defined?(:"@#{config_name}")
+
+        if Devise.respond_to?(config_name)
+          value = Devise.public_send(config_name)
+          return value unless value.nil?
+        end
+        DEVISE_DEFAULTS[config_name]
+      end
+
+      define_method(:"#{config_name}=") do |value|
+        instance_variable_set(:"@#{config_name}", value)
+      end
+    end
+
+    # Mastodon passes these as options to `devise` in the stock model; keep
+    # the same class-level defaults on the plain model.
+    def otp_secret_length
+      return @otp_secret_length if defined?(@otp_secret_length)
+
+      @otp_secret_length = 32
+    end
+
+    def otp_secret_length=(value)
+      @otp_secret_length = value
+    end
+
+    def otp_number_of_backup_codes
+      return @otp_number_of_backup_codes if defined?(@otp_number_of_backup_codes)
+
+      @otp_number_of_backup_codes = 10
+    end
+
+    def otp_number_of_backup_codes=(value)
+      @otp_number_of_backup_codes = value
+    end
+
+    def omniauth_providers
+      Devise.omniauth_configs.keys
+    end
+
+    def devise(*modules, **options)
+      @devise_modules ||= []
+      @devise_modules |= modules.map(&:to_sym)
+      @devise_options ||= {}
+      @devise_options.merge!(options)
+      options.each do |key, value|
+        writer = :"#{key}="
+        public_send(writer, value) if respond_to?(writer)
+      end
+      self
+    end
+
+    def devise_modules
+      @devise_modules ||= %i(
+        two_factor_authenticatable two_factor_backupable registerable recoverable
+        validatable confirmable omniauthable
+      )
+    end
+
+    def devise_modules=(mods)
+      @devise_modules = mods
+    end
+
+    def devise_options
+      @devise_options ||= {}
+    end
+
+    class OrmAdapter
+      def get!(key)
+        User.find(Array(key).first)
+      end
+
+      def get(key)
+        keys = Array(key)
+        records = keys.map { |id| User.find_by(id: id) }
+        keys.size == 1 ? records.first : records
+      end
+
+      def find_first(conditions)
+        User.find_by(conditions.transform_keys(&:to_sym))
+      end
+    end
+
+    def to_adapter
+      @to_adapter ||= OrmAdapter.new
+    end
+    def ignored_columns = IGNORED_COLUMNS
+
+    def model_name
+      @model_name ||= ActiveModel::Name.new(self, nil, 'User')
+    end
+
+    def instantiate(attributes)
+      return if attributes.nil?
+
+      new(nil, attributes)
+    end
+
+    def read(&block)
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+    end
+
+    def write(&block)
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+    end
+
+    def transaction(&block)
+      Qsql.source.transaction(connection_owner: ApplicationRecord, &block)
+    end
+
+    def find(*ids)
+      expects_array = ids.first.is_a?(Array)
+      ids = ids.first if expects_array
+      return [] if expects_array && ids.empty?
+
+      ids = ids.compact.uniq
+      case ids.size
+      when 0
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} without an ID"
+      when 1
+        result = find_one(ids.first)
+        expects_array ? [result] : result
+      else
+        find_some(ids)
+      end
+    end
+
+    # Devise's adapter and model hooks pass attributes, not a relation.
+    def find_by(attributes)
+      attrs = attributes.transform_keys(&:to_sym)
+      row = case attrs.keys
+            when [:id]
+              cast_id = type_for_attribute(:id).cast(attrs[:id])
+              cast_id && read { |db| UserQueries::Find.call(db, id: cast_id) }
+            when [:email]
+              attrs[:email] && read { |db| UserQueries::FindByEmail.call(db, email: attrs[:email].to_s.strip) }
+            when [:account_id]
+              attrs[:account_id] && read { |db| UserQueries::FindByAccountId.call(db, account_id: attrs[:account_id].to_i) }
+            when [:confirmation_token]
+              token = attrs[:confirmation_token].presence
+              token && read { |db| UserQueries::FindByConfirmationToken.call(db, confirmation_token: token.to_s) }
+            when [:reset_password_token]
+              token = attrs[:reset_password_token].presence
+              token && read { |db| UserQueries::FindByResetPasswordToken.call(db, reset_password_token: token.to_s) }
+            else
+              raise NotImplementedError, "unsupported User lookup #{attrs.keys.inspect}"
+            end
+      instantiate(row&.user_attributes)
+    end
+
+    def lookup_many(ids)
+      cast_ids = ids.filter_map { |id| type_for_attribute(:id).cast(id) }
+      return [] if cast_ids.empty?
+
+      read { |db| UserQueries::FindMany.call(db, ids: cast_ids) }.map { |row| instantiate(row.user_attributes) }
+    end
+
+    def each_with_permissions(*privileges, with_accounts: false)
+      return enum_for(__method__, *privileges, with_accounts:) unless block_given?
+
+      StaffNotifications.each_user(*privileges, with_accounts:) { |user| yield user }
+    end
+
+    def normalize_value_for(name, value)
+      case name.to_sym
+      when :email
+        value.is_a?(String) ? value.strip.downcase : value
+      when :locale
+        return value if value.blank?
+
+        I18n.available_locales.exclude?(value.to_sym) ? nil : value
+      when :time_zone
+        return value if value.blank?
+
+        ActiveSupport::TimeZone[value].nil? ? nil : value
+      when :chosen_languages
+        value.present? ? value.compact_blank.presence : value
+      else
+        value
+      end
+    end
+
+    def count
+      read { |db| UserQueries::Count.call(db) }
+    end
+
+    def last
+      row = read { |db| UserQueries::Latest.call(db) }
+      instantiate(row&.user_attributes)
+    end
+
+    def exists?(id)
+      cast_id = type_for_attribute(:id).cast(id)
+      !!(cast_id && read { |db| UserQueries::Exists.call(db, id: cast_id) })
+    end
+
+    def create(attributes = nil)
+      record = new(attributes)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil)
+      record = new(attributes)
+      record.save!
+      record
+    end
+
+    def generate_otp_secret(length = otp_secret_length)
+      ROTP::Base32.random(length)
+    rescue StandardError
+      ROTP::Base32.random_base32(length)
+    end
+
+    def skip_mx_check? = Rails.env.local?
+
+    # Devise class API -------------------------------------------------------
+
+    def params_authenticatable?(strategy)
+      params_authenticatable.is_a?(Array) ? params_authenticatable.include?(strategy) : params_authenticatable
+    end
+
+    def http_authenticatable?(strategy)
+      http_authenticatable.is_a?(Array) ? http_authenticatable.include?(strategy) : http_authenticatable
+    end
+
+    def find_for_authentication(tainted_conditions)
+      find_first_by_auth_conditions(tainted_conditions)
+    end
+
+    def find_for_database_authentication(conditions)
+      find_for_authentication(conditions)
+    end
+
+    def find_first_by_auth_conditions(tainted_conditions, opts = {})
+      tainted_conditions.try(:permit!) if tainted_conditions.respond_to?(:permit!)
+      raw = tainted_conditions.respond_to?(:to_h) ? tainted_conditions.to_h : (tainted_conditions || {})
+      conditions = raw.transform_keys(&:to_sym)
+      conditions = conditions.merge(opts.transform_keys(&:to_sym))
+      conditions.transform_values! { |v| v.is_a?(String) ? v.strip : v }
+      return if conditions.empty?
+
+      find_by(conditions)
+    rescue NotImplementedError
+      raise
+    rescue StandardError
+      nil
+    end
+
+    def serialize_into_session(record)
+      [record.to_key, record.authenticatable_salt]
+    end
+
+    def serialize_from_session(key, salt)
+      keys = Array(key)
+      return nil unless keys.size == 1
+
+      record = find_by(id: keys.first)
+      record if record && record.authenticatable_salt.present? && Devise.secure_compare(record.authenticatable_salt.to_s, salt.to_s)
+    end
+
+    def serialize_into_cookie(record)
+      [record.to_key, record.authenticatable_salt]
+    end
+
+    def serialize_from_cookie(key, salt)
+      serialize_from_session(key, salt)
+    end
+
+    def serialize_from_id(id)
+      id
+    end
+
+    def deserialize_from_id(id)
+      find_by(id: id)
+    end
+
+    def with_reset_password_token(token)
+      return nil if token.blank?
+
+      reset_password_token = token_digest(:reset_password_token, token.to_s)
+      find_by(reset_password_token: reset_password_token)
+    end
+
+    def token_digest(column, raw)
+      return nil if raw.blank?
+
+      Devise.token_generator.digest(self, column, raw)
+    rescue StandardError
+      Devise.token_generator.digest(self.class, column, raw)
+    end
+
+    def send_reset_password_instructions(attributes = {})
+      user = find_or_initialize_with_errors(reset_password_keys, attributes, :not_found)
+      user.send_reset_password_instructions if user.persisted?
+      user
+    end
+
+    # Warden invokes this via the configured mapping.
+    def authenticate_with_ldap(params = {})
+      UserRegistration::LdapSignIn.authenticate(self, email: params[:email], password: params[:password])
+    end
+
+    def reset_password_by_token(attributes = {})
+      UserSecurity::PasswordRecovery.reset_by_token(self, attributes)
+    end
+
+    def send_confirmation_instructions(attributes = {})
+      UserRegistration::EmailConfirmation.resend(self, attributes)
+    end
+
+    def confirm_by_token(confirmation_token)
+      UserRegistration::EmailConfirmation.by_token(self, confirmation_token)
+    end
+
+    def find_or_initialize_with_errors(required_attributes, attributes, error = :invalid)
+      attributes.try(:permit!) if attributes.respond_to?(:permit!)
+      raw = attributes.respond_to?(:to_h) ? attributes.to_h : (attributes || {})
+      attrs = raw.transform_keys(&:to_sym)
+      required = required_attributes.map(&:to_sym)
+      found_attrs = attrs.slice(*required)
+      found_attrs = found_attrs.delete_if { |_k, v| v.blank? }
+      if found_attrs.size == required.size
+        record = find_first_by_auth_conditions(found_attrs)
+        return record if record
+      end
+      new(attrs.slice(*required)).tap do |record|
+        required.each do |key|
+          record.errors.add(key, found_attrs[key].blank? ? :blank : error)
+        end
+      end
+    end
+
+    def new_with_session(params, _session)
+      attributes = params.to_h.stringify_keys
+      keys = %w(date_of_birth(1i) date_of_birth(2i) date_of_birth(3i))
+      if keys.intersect?(attributes.keys)
+        parts = keys.map { |key| attributes.delete(key) }
+        attributes['date_of_birth'] = parse_birth_date(parts)
+      end
+      new(attributes)
+    end
+
+    def parse_birth_date(parts)
+      return if parts.all?(&:blank?)
+
+      Date.new(*parts.map { |part| Integer(part.to_s, 10) })
+    rescue ArgumentError
+      issue = ActiveModel::Error.new(nil, :date_of_birth, :invalid)
+      raise Mastodon::Persistence::MultiparameterAssignmentErrors.new([issue])
+    end
+    private :parse_birth_date
+
+    private
+
+    def each_user_batch(query, after_id: nil, **binds)
+      loop do
+        rows = read { |db| query.call(db, **binds, after_id:, limit: READ_BATCH_SIZE) }
+        rows.each { |row| yield row }
+        break if rows.size < READ_BATCH_SIZE
+
+        after_id = rows.last.id
+      end
+    end
+
+    def find_one(id)
+      find_by(id:) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}")
+    end
+
+    def find_some(ids)
+      rows = lookup_many(ids)
+      return rows if rows.size == ids.size
+
+      raise Mastodon::Persistence::RecordNotFound,
+            "Couldn't find all #{name.pluralize} with 'id': (#{ids.map(&:inspect).join(', ')}) (found #{rows.size} results, but was looking for #{ids.size})."
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Construction / persistence / dirty tracking
+  # ---------------------------------------------------------------------------
+
+  def initialize(attributes = nil, persisted_attributes = nil)
+    @new_record = persisted_attributes.nil?
+    @saved_changes = {} unless @new_record
+    @settings = nil
+    @replace_settings = false
+    @settings_rollbacks = []
+    @destroyed = false
+    @preloaded = {}
+    super()
+    load_row_attributes(persisted_attributes) unless @new_record
+    @original_attributes = current_attributes
+    assign_attributes(attributes) if attributes
+  end
+
+  def load_row_attributes(attributes)
+    attributes.to_h.each do |name, value|
+      key = name.to_s
+      next unless COLUMN_NAMES.include?(key)
+
+      # Database rows already hold ciphertext for otp_secret.
+      @attributes.write_from_user(key, value)
+    end
+  end
+  private :load_row_attributes
+
+  def [](attribute)
+    value = raw_attribute(attribute)
+    attribute.to_s == 'otp_secret' && value ? Keypair.encryption_type.deserialize(value) : value
+  end
+
+  def []=(attribute, value)
+    value = Keypair.encryption_type.serialize(value) if attribute.to_s == 'otp_secret' && !value.nil?
+    @attributes.write_from_user(attribute.to_s, value)
+  end
+
+  def raw_attribute(name)
+    @attributes.fetch_value(name.to_s)
+  end
+  private :raw_attribute
+
+  def has_attribute?(name)
+    @attributes.key?(name.to_s)
+  end
+
+  def attributes
+    COLUMN_NAMES.index_with { |name| raw_attribute(name) }
+  end
+
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
+  def attributes_before_type_cast
+    COLUMN_NAMES.index_with { |name| @attributes[name].value_before_type_cast }
+  end
+
+  def attributes_for_database(columns)
+    columns.to_h { |column| [column.to_sym, raw_attribute(column)] }
+  end
+
+  def current_attributes(columns = COLUMN_NAMES)
+    columns.index_with { |column| raw_attribute(column) }
+  end
+  private :current_attributes
+
+  def changes = attribute_changes(COLUMN_NAMES)
+
+  def attribute_changes(columns)
+    columns.each_with_object({}) do |column, out|
+      value = raw_attribute(column)
+      previous = @original_attributes[column]
+      out[column] = [previous, value] unless previous == value
+    end
+  end
+  private :attribute_changes
+
+  def attribute_changed?(column) = @original_attributes[column] != raw_attribute(column)
+  private :attribute_changed?
+
+  def changed? = COLUMN_NAMES.any? { |column| attribute_changed?(column) }
+  alias has_changes_to_save? changed?
+  alias dirty? changed?
+
+  def changed_columns = COLUMN_NAMES.select { |column| attribute_changed?(column) }
+  private :changed_columns
+
+  def changed_attribute_names_to_save = changed_columns.map(&:to_sym)
+
+  def changes_applied
+    diff = changes
+    @original_attributes = current_attributes
+    @saved_changes = diff
+    @settings&.edits&.clear
+    @replace_settings = false
+  end
+
+  def saved_changes = @saved_changes || {}
+  def previous_changes = saved_changes
+  def saved_change_to_attribute?(name) = saved_changes.key?(name.to_s)
+  def saved_change_to_attribute(name) = saved_changes[name.to_s]
+  def attribute_before_last_save(name) = saved_changes.dig(name.to_s, 0)
+  def clear_changes_information
+    @original_attributes = current_attributes
+    @saved_changes = {}
+  end
+
+  COLUMN_NAMES.each do |column|
+    next if method_defined?("#{column}?")
+
+    define_method(:"#{column}?") do
+      value = raw_attribute(column)
+      value.respond_to?(:zero?) ? !value.zero? : value.present?
+    end
+  end
+
+  COLUMN_NAMES.each do |column|
+    define_method(:"will_save_change_to_#{column}?") { attribute_changed?(column) }
+    define_method(:"saved_change_to_#{column}?") { saved_changes.key?(column) }
+    define_method(:"#{column}_changed?") { attribute_changed?(column) }
+    define_method(:"#{column}_before_last_save") { saved_changes.dig(column, 0) }
+    define_method(:"#{column}_was") { (@original_attributes || {})[column] }
+  end
+
+  def to_key
+    persisted? ? [id] : nil
+  end
+
+  def to_param
+    id&.to_s
+  end
+
+  def ==(other)
+    return true if equal?(other)
+
+    other.instance_of?(self.class) && id.present? && id == other.id
+  end
+  alias eql? ==
+
+  def hash
+    id.nil? ? object_id.hash : [self.class, id].hash
+  end
+
+  def new_record? = @new_record
+  def persisted? = !(@new_record || @destroyed)
+  def destroyed? = @destroyed
+  # A cached miss (nil) is different from a lookup not yet attempted.
+  def preloaded?(name) = @preloaded.key?(name)
+  def previously_new_record? = @previously_new_record || false
+  alias persisted_new_record? previously_new_record?
+
+  def approved? = !!self[:approved]
+  def disabled? = !!self[:disabled]
+  def external? = !!self[:external]
+  def bypass_registration_checks? = !!self[:bypass_registration_checks]
+  def otp_required_for_login? = !!self[:otp_required_for_login]
+  def require_tos_interstitial? = !!self[:require_tos_interstitial]
+
+  def preload_account(value)
+    @preloaded[:account] = value
+  end
+
+  def preload_role(value)
+    @preloaded[:role] = value
+  end
+
+  attr_writer :default_role_source
+
+  def preload_invite_request(value)
+    @preloaded[:invite_request] = value
+  end
+
+  def preload_ips(value)
+    @preloaded[:ips] = value
+  end
+
+  def preload_security_keys(value)
+    @preloaded[:webauthn_credentials] = value
+  end
+
+  def reload
+    row = self.class.read { |db| UserQueries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{self.class.name} with 'id'=#{id.inspect}" unless row
+
+    initialize(nil, row.user_attributes)
+    errors.clear
+    self
+  end
+
+  def save(**options)
+    return false if @saving_record
+
+    @saving_record = true
+    validate = options[:validate] != false
+    return false if validate && !valid_for_save?
+
+    @new_record ? insert_record(validate:) : update_record
+  ensure
+    @saving_record = false
+  end
+
+  def saving_record? = !!@saving_record
+
+  def save!(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
+
+    true
+  end
+
+  def update(attributes = {})
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes = {})
+    assign_attributes(attributes)
+    save!
+  end
+
+  def update_attribute(name, value)
+    public_send(:"#{name}=", value)
+    save(validate: false)
+  end
+
+  def update_column(name, value)
+    update_columns(name => value)
+  end
+
+  def update_columns(attributes)
+    return false unless persisted?
+
+    columns = attributes.keys.map(&:to_s)
+    UserPersistence::Rows.check_update_columns!(columns)
+    return true if columns.empty?
+
+    assign_attributes(attributes)
+    return false unless persist_update(columns)
+
+    @saved_changes = attribute_changes(columns)
+    @original_attributes.merge!(current_attributes(columns))
+    @replace_settings = false if columns.include?('settings')
+    true
+  end
+
+  def increment(name, by = 1)
+    public_send(:"#{name}=", public_send(name).to_i + by)
+  end
+
+  def increment!(name, by = 1)
+    increment(name, by)
+    save!
+  end
+
+  def decrement!(name, by = 1)
+    public_send(:"#{name}=", public_send(name).to_i - by)
+    save!
+  end
+
+  def touch(*)
+    update!(updated_at: Time.current)
+  end
+
+  def transaction(&block)
+    self.class.transaction(&block)
+  end
+
+  def destroy
+    return false if @destroyed
+
+    return @destroyed = true unless persisted?
+
+    UserSecurity::LoginAccess.remove!(id) do |transaction|
+      transaction.after_rollback { @destroyed = false }
+      @destroyed = true
+    end
+  end
+  alias destroy! destroy
+
+  # ---------------------------------------------------------------------------
+  # Validations
+  # ---------------------------------------------------------------------------
 
   validates :email, presence: true, email_address: true, length: { maximum: 320 }
+  validates :email, format: { with: ->(user) { user.class.email_regexp } }, allow_blank: true, if: :will_save_change_to_email?
+  validate :validate_email_uniqueness
+  validate :validate_password
   validates :email, email_mx: { attempt_ip: :sign_up_ip }, if: :validate_email_dns?
-
   validates_with UserEmailValidator, if: -> { (ENV['EMAIL_DOMAIN_LISTS_APPLY_AFTER_CONFIRMATION'] == 'true' || !confirmed?) && will_save_change_to_email? }
   validates :agreement, acceptance: { allow_nil: false, accept: [true, 'true', '1'] }, on: :create
-
-  # Honeypot/anti-spam fields
-  attr_accessor :registration_form_time, :website, :confirm_password
-
   validates_with RegistrationFormTimeValidator, on: :create
   validates :website, absence: true, on: :create
   validates :confirm_password, absence: true, on: :create
   validates :date_of_birth, presence: true, date_of_birth: true, on: :create, if: -> { Setting.min_age.present? && !bypass_registration_checks? }
-  validate :validate_role_elevation
+  validate :validate_account
+  validate :validate_registration_reason
+  validate :validate_password_confirmation
 
-  scope :account_available, -> { joins(:account).merge(Account.without_suspended.without_requested_deletion) }
-  scope :recent, -> { order(id: :desc) }
-  scope :pending, -> { where(approved: false) }
-  scope :approved, -> { where(approved: true) }
-  scope :enabled, -> { where(disabled: false) }
-  scope :disabled, -> { where(disabled: true) }
-  scope :active, -> { confirmed.signed_in_recently.account_available }
-  scope :matches_email, ->(value) { where(arel_table[:email].matches("#{value}%")) }
-  scope :matches_ip, ->(value) { left_joins(:ips).merge(UserIp.contained_by(value)).group(users: [:id]) }
+  def validate_email_uniqueness
+    return if email.blank?
 
-  before_validation :sanitize_role
-  before_create :set_approved, prepend: true # Must be called before Devise callbacks
-  before_create :set_age_verified_at
-  after_create :increment_invite_uses
-  after_commit :send_pending_devise_notifications
-  after_create_commit :trigger_webhooks
-  after_commit :reload_home_feed, if: :saved_change_to_settings, on: [:create, :update]
+    existing_id = self.class.read { |db| UserQueries::IdByEmail.call(db, email: email.to_s.strip) }
+    return if existing_id.nil? || (persisted? && existing_id == id)
 
-  normalizes :locale, with: ->(locale) { I18n.available_locales.exclude?(locale.to_sym) ? nil : locale }
-  normalizes :time_zone, with: ->(time_zone) { ActiveSupport::TimeZone[time_zone].nil? ? nil : time_zone }
-  normalizes :chosen_languages, with: ->(chosen_languages) { chosen_languages.compact_blank.presence }
+    errors.add(:email, :taken)
+  end
 
-  has_many :session_activations, dependent: :destroy
+  def validate_password_confirmation
+    return if password_confirmation.nil?
 
-  delegate :can?, to: :role
+    errors.add(:password_confirmation, :confirmation, attribute: self.class.human_attribute_name(:password)) if password != password_confirmation
+  end
 
-  attr_reader :invite_code
-  attr_writer :current_account
+  def validate_password
+    return unless password_required?
 
-  attribute :external, :boolean, default: false
-  attribute :bypass_registration_checks, :boolean, default: false
-  attribute :date_of_birth, :date
+    if new_record? && password.blank? && !@password_digest_set
+      errors.add(:password, :blank)
+      return
+    end
+    return if password.blank?
 
-  def self.those_who_can(*any_of_privileges)
-    matching_role_ids = UserRole.that_can(*any_of_privileges).map(&:id)
+    length = Devise.password_length
+    errors.add(:password, :too_short, count: length.begin) if length.begin && password.length < length.begin
+    errors.add(:password, :too_long, count: length.end) if length.end && password.length > length.end
+  end
 
-    if matching_role_ids.empty?
-      none
-    else
-      where(role_id: matching_role_ids)
+  def validate_registration_reason
+    return unless new_record?
+
+    if @registration_reason&.text.blank?
+      errors.add(:invite_request, :blank) if UserRegistration::Approval.reason_required?(self)
+    elsif !@registration_reason.valid?
+      @registration_reason.errors.each { |error| errors.import(error, attribute: :"invite_request.#{error.attribute}") }
     end
   end
 
-  def self.skip_mx_check?
-    Rails.env.local?
+  def validate_account
+    record = account
+    if record.nil?
+      errors.add(:account, :blank, message: :required)
+    elsif (record.new_record? || @pending_account_attributes.present?) && !record.valid?(record.new_record? ? :create : :update)
+      record.errors.each { |error| errors.import(error, attribute: :"account.#{error.attribute}") }
+    end
+  end
+
+  def validate_email_dns?
+    email_changed? && !external? && !self.class.skip_mx_check?
+  end
+
+  # ---------------------------------------------------------------------------
+  # Lifecycle
+  # ---------------------------------------------------------------------------
+
+  def valid?(context = nil)
+    prepare_for_validation unless @preparing_for_validation
+    super(context || (new_record? ? :create : :update))
+  end
+
+  def valid_for_save?
+    valid?(new_record? ? :create : :update)
+  end
+
+  def prepare_for_validation
+    return if @preparing_for_validation
+
+    @preparing_for_validation = true
+    begin
+      prepare_for_validation_fields
+    ensure
+      @preparing_for_validation = false
+    end
+  end
+
+  def prepare_for_validation_fields
+    if email.present?
+      self.email = email.strip.downcase
+    end
+    if locale.present? && I18n.available_locales.exclude?(locale.to_sym)
+      self.locale = nil
+    end
+    if time_zone.present? && ActiveSupport::TimeZone[time_zone].nil?
+      self.time_zone = nil
+    end
+    self.chosen_languages = chosen_languages.compact_blank.presence if chosen_languages.present?
+    sanitize_role
+    if password.present? && password_required? && !@password_digest_set
+      self.encrypted_password = password_digest(password)
+      @password_digest_set = true
+    end
+    prepare_settings_dump
+  end
+
+  def prepare_settings_dump
+    return unless @settings && (@replace_settings || @settings.edits.any?)
+
+    dump = UserSettingsSerializer.dump(@settings)
+    self[:settings] = dump if self[:settings] != dump
+  end
+
+  def sanitize_role
+    self.role_id = nil if role_id == UserRole::EVERYONE_ROLE_ID
+  end
+
+  def insert_record(validate: true)
+    result = UserRegistration::Create.call(self, reason: @registration_reason, validate:, send_confirmation: !@skip_confirmation_notification)
+    return false unless result
+
+    row = result.user_row
+    self.id = row.id
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+    self.invite_request = result.invite_request if @registration_reason
+    @registration_reason = nil
+    @new_record = false
+    @destroyed = false
+    @previously_new_record = true
+    changes_applied
+    run_after_create
+    run_after_commit(:create)
+    true
+  end
+
+  def update_record
+    clear_reset_token = will_save_change_to_encrypted_password? || will_save_change_to_email?
+    reconfirmation = prepare_update_security_fields(clear_reset_token:)
+    saved = if @replace_settings || @settings&.edits&.any?
+              save_settings_change(clear_reset_token:)
+            else
+              write_record_update(clear_reset_token:)
+            end
+    return false unless saved
+
+    run_after_update(reconfirmation:) if saved_changes.any?
+    run_after_commit(:update)
+    true
+  end
+
+  def save_settings_change(clear_reset_token:)
+    Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db, transaction|
+      unless UserSecurity::Queries::LockUser.call(db, id:)
+        errors.add(:base, :invalid)
+        next false
+      end
+
+      stored = UserQueries::SettingsForPreferences.call(db, id:)
+      previous = UserSettingsSerializer.load(stored)
+      merged = @settings.applied_to(previous, replace: @replace_settings)
+      payload = merged.as_json == previous.as_json ? stored : UserSettingsSerializer.dump(merged)
+      restore = track_settings_rollback(transaction)
+
+      @original_attributes = @original_attributes.merge('settings' => stored)
+      @settings = merged
+      @replace_settings = false
+      self[:settings] = payload
+      if write_record_update(clear_reset_token:)
+        schedule_own_feed_rebuild(transaction, previous, @settings)
+        true
+      else
+        rollback_settings_through(restore)
+        false
+      end
+    end
+  end
+
+  def track_settings_rollback(transaction)
+    original, saved, draft, replacement, raw, timestamp = @original_attributes, @saved_changes, @settings, @replace_settings, self[:settings], updated_at
+    restore = proc do
+      @original_attributes = original
+      @saved_changes = saved
+      self.updated_at = timestamp
+
+      # A later full replacement supersedes any earlier edits. Otherwise keep
+      # the later draft's touched keys (even removals), not its stored baseline.
+      unless @replace_settings
+        draft.merge_edits!(@settings.edits)
+        @settings = draft
+        @replace_settings = replacement
+        self[:settings] = replacement ? UserSettingsSerializer.dump(draft) : raw
+      end
+    end
+
+    @settings_rollbacks << restore
+    transaction.after_commit { @settings_rollbacks.delete(restore) }
+    transaction.after_rollback { rollback_settings_through(restore) }
+    restore
+  end
+
+  def rollback_settings_through(restore)
+    index = @settings_rollbacks.index(restore)
+    return unless index
+
+    # Savepoint callbacks can run oldest first. Unwind only the rolled-back
+    # suffix, newest first, so the earliest snapshot restores the baseline.
+    @settings_rollbacks.slice!(index..).reverse_each(&:call)
+  end
+
+  def write_record_update(clear_reset_token:)
+    if !changed? && !clear_reset_token
+      @saved_changes = {}
+      @replace_settings = false
+      return true
+    end
+
+    self.updated_at = Time.current.floor(6) unless will_save_change_to_updated_at?
+    changed = changed_columns - %w(id created_at)
+    changed |= %w(reset_password_token reset_password_sent_at) if clear_reset_token
+    row = persist_update(changed)
+    unless row
+      errors.add(@expected_reset_token ? :reset_password_token : :base, :invalid)
+      return false
+    end
+
+    self.updated_at = row.updated_at
+    @previously_new_record = false
+    changes_applied
+    true
+  end
+
+  private :save_settings_change, :track_settings_rollback, :rollback_settings_through, :write_record_update
+
+  def persist_update(columns)
+    raise ArgumentError, 'cannot change the ID of a persisted user' if will_save_change_to_id?
+
+    self.class.write { |db| UserPersistence::Rows.update(db, self, columns, expected_reset_token: @expected_reset_token) }
+  end
+  private :persist_update
+
+  def prepare_update_security_fields(clear_reset_token:)
+    if clear_reset_token
+      self.reset_password_token = nil unless reset_password_token.nil?
+      self.reset_password_sent_at = nil unless reset_password_sent_at.nil?
+    end
+
+    result = UserRegistration::EmailConfirmation.prepare_email_change(self, bypass: @bypass_confirmation_postpone)
+    @bypass_confirmation_postpone = false
+    result
+  end
+
+  def run_after_create
+    increment_invite_uses
+    trigger_webhooks
+    if saved_change_to_settings?
+      schedule_own_feed_rebuild(ApplicationRecord.current_transaction, UserSettings.new(nil), settings)
+    end
+    send_pending_devise_notifications
+    send_on_create_confirmation_instructions if confirmation_required? && !@skip_confirmation_notification && email.present?
+  end
+
+  def run_after_update(reconfirmation:)
+    if saved_change_to_encrypted_password? && !@skip_password_change_notification && self.class.send_password_change_notification
+      send_devise_notification(:password_change)
+    end
+    UserRegistration::EmailConfirmation.notify_email_change(self, reconfirmation:, skip_email_changed: @skip_email_changed_notification)
+  end
+
+  def run_after_commit(action)
+    send_pending_devise_notifications
+  end
+
+  # ---------------------------------------------------------------------------
+  # Associations
+  # ---------------------------------------------------------------------------
+
+  def account
+    return @preloaded[:account] if preloaded?(:account)
+
+    live = account_id ? Account.find_by(id: account_id) : nil
+    @preloaded[:account] = live if account_id
+    live
+  end
+
+  def build_account(attributes = {})
+    account_record = Account.new(attributes)
+    self.account = account_record
+    account_record
+  end
+
+  def account=(value)
+    @preloaded[:account] = value
+    value&.preload_user(self)
+    self[:account_id] = value&.id
+  end
+
+  def account_attributes=(attributes)
+    attrs = attributes.to_h.transform_keys(&:to_s)
+    @pending_account_attributes = attrs
+    if account
+      account.assign_attributes(attrs)
+    else
+      self.account = Account.new(attrs)
+    end
+  end
+
+  def take_pending_registration_account
+    @pending_account_attributes.tap { @pending_account_attributes = nil }
+  end
+
+  def update_preferences(raise_error: false, **attributes)
+    assign_attributes(attributes.slice(:locale, :time_zone, :chosen_languages, :settings_attributes))
+    raise_error ? save! : save
+  end
+
+  def settings_attributes=(attributes)
+    settings.update(attributes) if attributes.present?
+  end
+
+  def prefers_noindex? = settings['noindex']
+
+  def email_subscriptions_enabled? = settings['email_subscriptions']
+
+  def preferred_posting_language = valid_locale_cascade(settings['default_language'], locale, I18n.locale)
+
+  def setting_default_privacy = settings['default_privacy'] || (account.locked? ? 'private' : 'public')
+
+  def setting_default_quote_policy = settings['default_quote_policy'] || 'public'
+
+  def aggregates_reblogs? = settings['aggregate_reblogs']
+
+  def shows_application? = settings['show_application']
+
+  def show_all_media? = settings['web.display_media'] == 'show_all'
+
+  def hide_all_media? = settings['web.display_media'] == 'hide_all'
+
+  def settings
+    @settings ||= UserSettingsSerializer.load(self[:settings])
+  end
+
+  def settings=(value)
+    @settings = UserSettings.new(value.is_a?(UserSettings) ? value.as_json : value)
+    @replace_settings = true
+    self[:settings] = UserSettingsSerializer.dump(@settings)
+  end
+
+  def invite
+    return @preloaded[:invite] if preloaded?(:invite)
+
+    invite_id ? Invite.lookup(invite_id) : nil
+  end
+
+  def invite=(value)
+    self.invite_id = value&.id
+    @preloaded[:invite] = value
+  end
+
+  def created_by_application
+    value = @preloaded[:created_by_application]
+    return value if preloaded?(:created_by_application) && value&.id == created_by_application_id
+
+    created_by_application_id ? Doorkeeper::Application.find_by(id: created_by_application_id) : nil
+  end
+
+  def created_by_application=(value)
+    self.created_by_application_id = value&.id
+    @preloaded[:created_by_application] = value
   end
 
   def role
+    return @preloaded[:role] if preloaded?(:role)
+
     if role_id.nil?
-      UserRole.everyone
+      (@default_role_source || UserRole).everyone
     else
-      super
+      UserRole.lookup(role_id)
     end
   end
 
-  def invited?
-    invite_id.present?
+  def role_id=(value)
+    previous_id = role_id
+    self[:role_id] = value
+    @preloaded.delete(:role) if previous_id != role_id
   end
 
-  def valid_invitation?
-    invite_id.present? && invite.valid_for_use?
+  def role=(value)
+    self.role_id = value&.id
+    @preloaded[:role] = value if value
   end
 
-  def valid_bypassing_invitation?
-    valid_invitation? && invite.bypass_approval?
+  def can?(*args, &block) = role&.can?(*args, &block)
+
+  def registered_security_keys
+    @preloaded.fetch(:webauthn_credentials) { WebauthnCredential.for_user(persisted? ? id : nil) }
   end
+
+  def invalidate_security_key_preload
+    @preloaded.delete(:webauthn_credentials)
+  end
+
+  def ips
+    @preloaded.fetch(:ips) { UserIp.for_user(id) }
+  end
+
+  def recent_ips
+    UserIp.recent_for_user(id)
+  end
+
+  def invite_request
+    return @preloaded[:invite_request] if preloaded?(:invite_request)
+
+    UserInviteRequest.for_user(id)
+  end
+
+  def build_invite_request(attributes = {})
+    self.invite_request = UserInviteRequest.new(attributes)
+  end
+
+  def invite_request=(value)
+    @registration_reason = value if new_record?
+    @preloaded[:invite_request] = value
+    value.user = self if value
+  end
+
+  def invite_request_attributes=(attributes)
+    build_invite_request(text: attributes.to_h.with_indifferent_access[:text])
+  end
+
+  def session_activations
+    SessionActivation.recent_for_user(id)
+  end
+
+  # ---------------------------------------------------------------------------
+  # Behaviour preserved from the ActiveRecord model
+  # ---------------------------------------------------------------------------
+
+  def invited? = invite_id.present?
+  def valid_invitation? = invite_id.present? && invite&.valid_for_use?
 
   def disable!
-    update!(disabled: true)
-
-    # This terminates all connections for the given account with the streaming
-    # server:
-    redis.publish("timeline:system:#{account.id}", { event: :kill }.to_json)
+    UserSecurity::LoginAccess.disable!(self)
   end
 
   def mails_disabled?
     disabled? && confirmed_at.nil? && confirmation_sent_at.nil?
   end
 
-  def enable!
-    update!(disabled: false)
+  def to_log_human_identifier = account&.acct
+  def to_log_route_param = account_id
 
-    # Users that are disabled at creation-time do not generate a confirmation link,
-    # so generate one on re-enable if that's the case
-    send_confirmation_instructions if confirmation_sent_at.nil? && confirmed_at.nil?
-  end
-
-  # Redefined so users that are created disabled do not cause a confirmation mail to be sent
-  def generate_confirmation_token
-    return if mails_disabled?
-
-    super
-  end
-
-  # Redefined so users that are created disabled do not cause a confirmation mail to be sent
-  def send_confirmation_instructions
-    return if mails_disabled?
-
-    super
-  end
-
-  def to_log_human_identifier
-    account.acct
-  end
-
-  def to_log_route_param
-    account_id
-  end
-
-  # Mark current email as confirmed, bypassing Devise
   def mark_email_as_confirmed!
-    wrap_email_confirmation do
-      skip_confirmation!
-      save!
-    end
+    UserRegistration::Approval.confirm_without_token!(self)
   end
 
   def email_domain
@@ -224,26 +1277,8 @@ class User < ApplicationRecord
     nil
   end
 
-  def update_sign_in!(new_sign_in: false)
-    new_current = Time.now.utc
-    self.last_sign_in_at     = current_sign_in_at || new_current
-    self.current_sign_in_at  = new_current
-
-    increment(:sign_in_count) if new_sign_in
-
-    unless new_record?
-      save(validate: false)
-      prepare_returning_user!
-    end
-  end
-
-  def pending?
-    !approved?
-  end
-
-  def active_for_authentication?
-    !account.memorial?
-  end
+  def pending? = !approved?
+  def active_for_authentication? = account.present? && !account.memorial?
 
   def nonfunctional_reason
     if !confirmed?
@@ -263,338 +1298,376 @@ class User < ApplicationRecord
     end
   end
 
-  def functional?
-    functional_or_moved? && account.moved_to_account_id.nil?
-  end
-
-  def functional_or_moved?
-    !nonfunctional_reason
-  end
-
-  def missing_2fa?
-    !two_factor_enabled? && role.require_2fa?
-  end
-
-  def unconfirmed_or_pending?
-    unconfirmed? || pending?
-  end
+  def functional? = functional_or_moved? && account.moved_to_account_id.nil?
+  def functional_or_moved? = !nonfunctional_reason
+  def missing_2fa? = !two_factor_enabled? && role.require_2fa?
+  def unconfirmed_or_pending? = unconfirmed? || pending?
 
   def approve!
-    return if approved?
-
-    enable! if disabled?
-    update!(approved: true)
-
-    # Avoid extremely unlikely race condition when approving and confirming
-    # the user at the same time
-    reload unless confirmed?
-    prepare_new_user! if confirmed?
+    UserRegistration::Approval.approve!(self)
   end
 
-  def otp_enabled?
-    otp_required_for_login
+  def otp_enabled? = otp_required_for_login?
+
+  # Store the ciphertext in the model snapshot and decrypt only for OTP use.
+  # The same encryption type as Keypair keeps Rails' encrypted format and key rotation support.
+  def otp_secret = self[:otp_secret]
+
+  def otp_secret=(value)
+    self[:otp_secret] = value
+  end
+
+  def current_otp
+    ROTP::TOTP.new(otp_secret).now
   end
 
   def webauthn_enabled?
-    webauthn_credentials.any?
+    return @preloaded[:webauthn_credentials].present? if preloaded?(:webauthn_credentials)
+
+    WebauthnCredential.enabled_for?(persisted? ? id : nil)
   end
 
-  def two_factor_enabled?
-    otp_required_for_login? || webauthn_credentials.any?
+  def two_factor_enabled? = otp_required_for_login? || webauthn_enabled?
+
+  def apply_saved_recovery_codes(owner)
+    self.otp_backup_codes = @original_attributes['otp_backup_codes'] = owner.otp_backup_codes
+    self.updated_at = @original_attributes['updated_at'] = owner.updated_at
   end
 
-  def disable_otp_login!
-    return unless otp_required_for_login?
-
-    self.otp_required_for_login = false
-    self.otp_secret = nil
-
-    save!
+  def apply_cleared_sign_in_challenge(updated_at)
+    apply_saved_sign_in_fields(sign_in_token: nil, sign_in_token_sent_at: nil, updated_at:)
   end
 
-  def disable_two_factor!
-    self.otp_required_for_login = false
-    self.otp_secret = nil
-    otp_backup_codes&.clear
-
-    webauthn_credentials.destroy_all if webauthn_enabled?
-
-    save!
+  def apply_saved_sign_in_activity(fields)
+    apply_saved_sign_in_fields(fields)
   end
 
-  def applications_last_used
-    Doorkeeper::AccessToken
-      .where(resource_owner_id: id)
-      .where.not(last_used_at: nil)
-      .group(:application_id)
-      .maximum(:last_used_at)
-      .to_h
+  def apply_saved_sign_in_fields(fields)
+    assign_attributes(fields)
+    columns = fields.keys.map(&:to_s)
+    @saved_changes = attribute_changes(columns)
+    @original_attributes.merge!(current_attributes(columns))
+  end
+  private :apply_saved_sign_in_fields
+
+  def otp_enrollment_snapshot_matches?(owner)
+    # Compare the stored ciphertext, not the caller's mutable attributes or
+    # decrypted secret. A credential can change without advancing updated_at.
+    fields = %w(updated_at otp_secret)
+    @original_attributes.slice(*fields) == owner.attributes_for_database(fields).stringify_keys
   end
 
-  def token_for_app(app)
-    return nil if app.nil? || app.owner != self
-
-    Doorkeeper::AccessToken.find_or_create_by(application_id: app.id, resource_owner_id: id) do |t|
-      t.scopes            = app.scopes
-      t.expires_in        = Doorkeeper.configuration.access_token_expires_in
-      t.use_refresh_token = Doorkeeper.configuration.refresh_token_enabled?
+  def apply_saved_two_factor_settings(owner)
+    persisted_fields = owner.attributes_for_database(%w(otp_required_for_login otp_secret otp_backup_codes consumed_timestep updated_at))
+    persisted_fields.each do |attribute, value|
+      key = attribute.to_s
+      @attributes.write_from_user(key, value)
+      @original_attributes[key] = value
     end
   end
 
-  def activate_session(request)
-    session_activations.activate(
-      session_id: SecureRandom.hex,
-      user_agent: request.user_agent,
-      ip: request.remote_ip
-    ).session_id
-  end
-
-  def clear_other_sessions(id)
-    session_activations.exclusive(id)
-  end
-
-  def web_push_subscription(session)
-    session.web_push_subscription.nil? ? nil : session.web_push_subscription
-  end
-
   def invite_code=(code)
-    self.invite  = Invite.find_by(code: code) if code.present?
+    self.invite = Invite.lookup_code(code) if code.present?
     @invite_code = code
+  end
+
+  def password=(new_password)
+    @password = new_password
+    if new_password.present?
+      self.encrypted_password = password_digest(new_password)
+      @password_digest_set = true
+    end
+  end
+
+  def password_digest(raw)
+    Devise::Encryptor.digest(self.class, raw)
   end
 
   def password_required?
     return false if external?
 
-    super
+    new_record? || !password.nil? || !password_confirmation.nil?
+  end
+
+  def clean_up_passwords
+    @password = nil
+    self.password_confirmation = nil
+    self.otp_attempt = nil
+  end
+
+  def update_with_password(params)
+    attrs = params.respond_to?(:to_h) ? params.to_h.transform_keys(&:to_sym) : params.dup
+    current_password = attrs.delete(:current_password)
+    if attrs[:password].blank?
+      attrs.delete(:password)
+      attrs.delete(:password_confirmation) if attrs[:password_confirmation].blank?
+    end
+    result = if valid_password?(current_password)
+               update(attrs)
+             else
+               assign_attributes(attrs)
+               valid?
+               errors.add(:current_password, current_password.blank? ? :blank : :invalid)
+               false
+             end
+    clean_up_passwords
+    result
+  end
+
+  def update_without_password(params)
+    attrs = params.respond_to?(:to_h) ? params.to_h.transform_keys(&:to_sym) : params.dup
+    attrs.delete(:password)
+    attrs.delete(:password_confirmation)
+    result = update(attrs)
+    clean_up_passwords
+    result
+  end
+
+  def destroy_with_password(current_password)
+    if valid_password?(current_password)
+      destroy
+    else
+      valid?
+      errors.add(:current_password, current_password.blank? ? :blank : :invalid)
+      false
+    end
+  end
+
+  def skip_email_changed_notification!
+    @skip_email_changed_notification = true
+  end
+
+  def skip_password_change_notification!
+    @skip_password_change_notification = true
+  end
+
+  def after_database_authentication; end
+  def valid_for_authentication? = block_given? ? yield : true
+  def unauthenticated_message = :invalid
+  def devise_modules = self.class.devise_modules
+
+  def valid_password?(password)
+    return false if encrypted_password.blank? || password.nil?
+
+    Devise::Encryptor.compare(self.class, encrypted_password, password)
+  rescue StandardError
+    false
+  end
+
+  def authenticatable_salt
+    encrypted_password && encrypted_password[0, 29]
   end
 
   def send_reset_password_instructions
-    return false if encrypted_password.blank?
-
-    super
+    UserSecurity::PasswordRecovery.send_instructions(self)
   end
 
-  def reset_password(new_password, new_password_confirmation)
-    return false if encrypted_password.blank?
-
-    super
+  def reset_password_period_valid?
+    reset_password_sent_at.present? && reset_password_sent_at >= (self.class.reset_password_within || 6.hours).ago
   end
 
-  def revoke_access!
-    Doorkeeper::AccessGrant.by_resource_owner(self).touch_all(:revoked_at)
+  def reset_password(new_password, new_password_confirmation, expected_token: nil)
+    return false if encrypted_password.blank? && !external?
 
-    Doorkeeper::AccessToken.by_resource_owner(self).in_batches do |batch|
-      batch.touch_all(:revoked_at)
-      Web::PushSubscription.where(access_token_id: batch).delete_all
+    @expected_reset_token = expected_token
 
-      # Revoke each access token for the Streaming API, since `update_all``
-      # doesn't trigger ActiveRecord Callbacks:
-      # TODO: #28793 Combine into a single topic
-      payload = { event: :kill }.to_json
-      redis.pipelined do |pipeline|
-        batch.ids.each do |id|
-          pipeline.publish("timeline:access_token:#{id}", payload)
-        end
-      end
+    if new_password.present?
+      self.password = new_password
+      self.password_confirmation = new_password_confirmation
+      save
+    else
+      errors.add(:password, :blank)
+      false
     end
+  ensure
+    @expected_reset_token = nil
   end
 
-  def reset_password!
-    # First, change password to something random, this revokes sessions and on-going access:
-    change_password!(SecureRandom.hex)
+  # Confirmable ------------------------------------------------------------
 
-    # Finally, send a reset password prompt to the user
-    send_reset_password_instructions
+  def confirmation_required? = !confirmed?
+
+  def generate_confirmation_token
+    return if mails_disabled?
+
+    if confirmation_token && !confirmation_period_expired?
+      @raw_confirmation_token = confirmation_token
+    else
+      self.confirmation_token = @raw_confirmation_token = Devise.friendly_token
+      self.confirmation_sent_at = Time.now.utc
+    end
+    @raw_confirmation_token
   end
 
-  def change_password!(new_password)
-    # First, change password to something random and deactivate all sessions
-    transaction do
-      update(password: new_password)
-      session_activations.destroy_all
+  def generate_confirmation_token!
+    generate_confirmation_token && save(validate: false)
+  end
+
+  def send_confirmation_instructions
+    return if mails_disabled?
+
+    generate_confirmation_token! unless @raw_confirmation_token
+    opts = pending_reconfirmation? ? { to: unconfirmed_email } : {}
+    send_devise_notification(:confirmation_instructions, @raw_confirmation_token, opts)
+    @raw_confirmation_token
+  end
+
+  def send_on_create_confirmation_instructions
+    send_confirmation_instructions
+  end
+
+  def send_reconfirmation_instructions
+    send_confirmation_instructions unless @skip_confirmation_notification
+  end
+
+  def resend_confirmation_instructions
+    if confirmed? && !pending_reconfirmation?
+      errors.add(:email, :already_confirmed)
+      return false
     end
 
-    # Then, remove all authorized applications and connected push subscriptions
-    revoke_access!
+    send_confirmation_instructions
   end
 
-  protected
+  def confirmation_period_valid?
+    period = self.class.allow_unconfirmed_access_for
+    return true if period.nil?
+    return false if period.zero?
+
+    confirmation_sent_at.present? && confirmation_sent_at.utc >= period.ago
+  end
+
+  def confirmation_period_expired?
+    within = self.class.confirm_within
+    within && confirmation_sent_at && Time.now.utc > confirmation_sent_at.utc + within
+  end
+
+  def pending_reconfirmation?
+    self.class.reconfirmable && unconfirmed_email.present?
+  end
+
+  def skip_confirmation!
+    self.confirmed_at = Time.now.utc
+  end
+
+  def skip_confirmation_notification!
+    @skip_confirmation_notification = true
+  end
+
+  def skip_reconfirmation!
+    @bypass_confirmation_postpone = true
+  end
+
+  def confirm(args = {})
+    UserRegistration::EmailConfirmation.confirm(self, ensure_valid: args[:ensure_valid] == true)
+  end
+
+  def confirm!
+    confirm
+  end
+
+  def inactive_message
+    !confirmed? ? :unconfirmed : :inactive
+  end
+
+  # Recoverable/registerable helpers --------------------------------------
+
+  def devise_mailer
+    Devise.mailer
+  end
 
   def send_devise_notification(notification, *args, **kwargs)
-    # This method can be called in `after_update` and `after_commit` hooks,
-    # but we must make sure the mailer is actually called *after* commit,
-    # otherwise it may work on stale data. To do this, figure out if we are
-    # within a transaction.
-
-    # It seems like devise sends keyword arguments as a hash in the last
-    # positional argument
     kwargs = args.pop if args.last.is_a?(Hash) && kwargs.empty?
-
-    if ActiveRecord::Base.connection.current_transaction.try(:records)&.include?(self)
+    transaction = self.class.current_transaction
+    if transaction.respond_to?(:records) && Array(transaction.records).include?(self)
       pending_devise_notifications << [notification, args, kwargs]
     else
       render_and_send_devise_message(notification, *args, **kwargs)
     end
   end
 
-  private
-
   def send_pending_devise_notifications
-    pending_devise_notifications.each do |notification, args, kwargs|
+    pending = pending_devise_notifications
+    return if pending.empty?
+
+    pending.slice!(0, pending.size).each do |notification, args, kwargs|
       render_and_send_devise_message(notification, *args, **kwargs)
     end
+  end
 
-    # Empty the pending notifications array because the
-    # after_commit hook can be called multiple times which
-    # could cause multiple emails to be sent.
-    pending_devise_notifications.clear
+  # Two factor -------------------------------------------------------------
+
+  def validate_and_consume_otp!(code, otp_secret: self.otp_secret)
+    return false unless persisted?
+
+    row = UserSecurity::Otp.consume(
+      id, code, secret: otp_secret, after_timestep: consumed_timestep, drift: self.class.otp_allowed_drift,
+      expected_updated_at: @original_attributes['updated_at'], expected_otp_secret: @original_attributes['otp_secret']
+    )
+    return false unless row
+
+    self.consumed_timestep = @original_attributes['consumed_timestep'] = row.consumed_timestep
+    self.updated_at = @original_attributes['updated_at'] = row.updated_at
+    true
+  end
+
+  def generate_otp_backup_codes!
+    UserSecurity::RecoveryCodes.prepare(self)
+  end
+
+  def invalidate_otp_backup_code!(code)
+    stored_codes = otp_backup_codes || []
+    matched = UserSecurity::Otp.match_recovery_code(self.class, stored_codes, code)
+    return false unless matched
+
+    if new_record?
+      self.otp_backup_codes = stored_codes - [matched]
+      save!(validate: false)
+    else
+      return false unless persisted?
+
+      row = UserSecurity::Otp.consume_recovery_code(id, matched, expected_updated_at: @original_attributes['updated_at'])
+      return false unless row
+
+      self.otp_backup_codes = @original_attributes['otp_backup_codes'] = row.otp_backup_codes
+      self.updated_at = @original_attributes['updated_at'] = row.updated_at
+    end
+    true
+  end
+
+  private
+
+  def trigger_webhooks
+    TriggerWebhookWorker.perform_async('account.created', 'Account', account_id)
+  end
+
+  def schedule_own_feed_rebuild(transaction, previous, current)
+    old_posts = previous.display_own_posts
+    old_boosts = previous.display_own_boosts
+    return if old_posts == current.display_own_posts && old_boosts == current.display_own_boosts
+
+    owner_id = account_id
+    transaction.after_commit { MultiMergeIntoOwnHomeWorker.perform_async(owner_id, old_posts, old_boosts) }
+  end
+
+  def increment_invite_uses
+    return unless invite_id
+
+    uses = Invite.write { |db| InviteQueries::IncrementUses.call(db, id: invite_id) }
+    cached = @preloaded[:invite]
+    cached.uses = uses if uses && cached&.id == invite_id
   end
 
   def pending_devise_notifications
     @pending_devise_notifications ||= []
   end
 
-  def render_and_send_devise_message(notification, *, **)
-    devise_mailer.send(notification, self, *, **).deliver_later
+  def render_and_send_devise_message(notification, *args, **kwargs)
+    devise_mailer.send(notification, self, *args, **kwargs).deliver_later
   end
 
-  def set_approved
-    self.approved = begin
-      if requires_approval?
-        false
-      else
-        open_registrations? || valid_bypassing_invitation? || external?
-      end
-    end
-
-    self.disabled ||= !approved && Setting.postpone_confirmation_emails
+  def send_password_change_notification
+    send_devise_notification(:password_change)
   end
 
-  def set_age_verified_at
-    self.age_verified_at = Time.now.utc if Setting.min_age.present?
-  end
-
-  def grant_approval_on_confirmation?
-    # Re-check approval on confirmation if the server has switched to open registrations
-    open_registrations? && !requires_approval?
-  end
-
-  def requires_approval?
-    sign_up_from_ip_requires_approval? || sign_up_email_requires_approval? || sign_up_username_requires_approval?
-  end
-
-  def wrap_email_confirmation
-    new_user      = !confirmed?
-    self.approved = true if grant_approval_on_confirmation?
-
-    yield
-
-    after_confirmation_tasks if new_user
-  end
-
-  def after_confirmation_tasks
-    # Handle condition when approving and confirming a user at the same time
-    reload unless approved?
-
-    if approved?
-      prepare_new_user!
-    else
-      notify_staff_about_pending_account!
-    end
-  end
-
-  def sign_up_from_ip_requires_approval?
-    sign_up_ip.present? && IpBlock.severity_sign_up_requires_approval.containing(sign_up_ip.to_s).exists?
-  end
-
-  def sign_up_email_requires_approval?
-    return false if email_domain.blank?
-
-    records = []
-
-    # Doing this conditionally is not very satisfying, but this is consistent
-    # with the MX records validations we do and keeps the specs tractable.
-    records = DomainResource.new(email_domain).mx unless self.class.skip_mx_check?
-
-    EmailDomainBlock.requires_approval?(records + [email_domain], attempt_ip: sign_up_ip)
-  end
-
-  def sign_up_username_requires_approval?
-    account.username? && UsernameBlock.matches?(account.username, allow_with_approval: true)
-  end
-
-  def open_registrations?
-    Setting.registrations_mode == 'open'
-  end
-
-  def sanitize_role
-    self.role = nil if role.present? && role.everyone?
-  end
-
-  def prepare_new_user!
-    BootstrapTimelineWorker.perform_async(account_id)
-    ActivityTracker.increment('activity:accounts:local')
-    ActivityTracker.record('activity:logins', id)
-    UserMailer.welcome(self).deliver_later(wait: 1.hour)
-    TriggerWebhookWorker.perform_async('account.approved', 'Account', account_id)
-  end
-
-  def prepare_returning_user!
-    return unless confirmed?
-
-    ActivityTracker.record('activity:logins', id)
-    regenerate_feed! if inactive_since_duration?
-  end
-
-  def notify_staff_about_pending_account!
-    User.those_who_can(:manage_users).includes(:account).find_each do |u|
-      next unless u.allows_pending_account_emails?
-
-      AdminMailer.with(recipient: u.account).new_pending_account(self).deliver_later
-    end
-  end
-
-  def regenerate_feed!
-    home_feed = HomeFeed.new(account)
-    return if home_feed.regenerating?
-
-    home_feed.regeneration_in_progress!
-    RegenerationWorker.perform_async(account_id)
-  end
-
-  def validate_email_dns?
-    email_changed? && !external? && !self.class.skip_mx_check?
-  end
-
-  def validate_role_elevation
-    errors.add(:role_id, :elevated) if defined?(@current_account) && role&.overrides?(@current_account&.user_role)
-  end
-
-  def invite_text_required?
-    Setting.require_invite_text && !open_registrations? && !invite&.bypass_approval? && !external? && !bypass_registration_checks?
-  end
-
-  def trigger_webhooks
-    TriggerWebhookWorker.perform_async('account.created', 'Account', account_id)
-  end
-
-  def reload_home_feed
-    reblog_setting = initial_setting_display_own_boosts
-    post_setting = initial_setting_display_own_posts
-
-    # hand the initial status of the settings, to check at execution, to which it changed
-    MultiMergeIntoOwnHomeWorker.perform_async(account.id, post_setting, reblog_setting)
-  end
-
-  def initial_setting_display_own_boosts
-    saved_change_to_settings.first['display_own_boosts']
-  end
-
-  def initial_setting_display_own_posts
-    saved_change_to_settings.first['display_own_posts']
-  end
-
-  def increment_invite_uses
-    invite&.increment!(:uses)
-  end
 end

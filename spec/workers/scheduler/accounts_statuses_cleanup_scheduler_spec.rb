@@ -112,8 +112,8 @@ RSpec.describe Scheduler::AccountsStatusesCleanupScheduler do
 
         expect { subject.perform }
           .to change(Status, :count).by(-subject.compute_budget) # Cleanable statuses
-          .and not_change { account_bob.statuses.count } # No cleanup policy for account
-          .and(not_change { account_dave.statuses.count }) # Disabled cleanup policy
+          .and not_change { Status.kept_count_for_account(account_bob.id) } # No cleanup policy for account
+          .and(not_change { Status.kept_count_for_account(account_dave.id) }) # Disabled cleanup policy
       end
 
       it 'eventually deletes every deletable toot given enough runs' do
@@ -128,9 +128,9 @@ RSpec.describe Scheduler::AccountsStatusesCleanupScheduler do
 
         expect { 3.times { subject.perform } }
           .to change(Status, :count).by(-3 * 3)
-          .and change { account_alice.statuses.count }
-          .and change { account_chris.statuses.count }
-          .and(change { account_erin.statuses.count })
+          .and change { Status.kept_count_for_account(account_alice.id) }
+          .and change { Status.kept_count_for_account(account_chris.id) }
+          .and(change { Status.kept_count_for_account(account_erin.id) })
       end
 
       context 'when given a big budget' do
@@ -161,11 +161,31 @@ RSpec.describe Scheduler::AccountsStatusesCleanupScheduler do
       end
 
       def cleanable_statuses_count
-        Status
-          .where(account_id: [account_alice, account_chris, account_erin]) # Accounts with enabled policies
-          .where(created_at: ...2.weeks.ago) # Policy defaults is 2.weeks
-          .count
+        [account_alice, account_chris, account_erin].sum do |account|
+          Status.account_feed_statuses(account.id, limit: 5).count { |status| status.created_at < 2.weeks.ago }
+        end
       end
+    end
+  end
+
+  describe 'bounded policy rotation' do
+    it 'wraps at the saved position, skips disabled policies and never repeats the starting account' do
+      stub_const 'StatusCleanup::Policies::PAGE_SIZE', 1
+      first = Fabricate(:account_statuses_cleanup_policy, account: account_alice)
+      Fabricate(:account_statuses_cleanup_policy, account: account_bob, enabled: false)
+      start = Fabricate(:account_statuses_cleanup_policy, account: account_chris)
+      last = Fabricate(:account_statuses_cleanup_policy, account: account_dave)
+      visited = []
+      StatusCleanup::Policies.each_enabled(start_at: start.id) { |policy| visited << policy.id }
+      expect(visited).to eq([start.id, last.id, first.id])
+      last.update!(enabled: false)
+      expect(StatusCleanup::Policies.still_enabled([start.id, last.id])).to eq([start])
+    end
+
+    it 'does not inspect policies when there are no push workers' do
+      allow(subject).to receive(:compute_budget).and_return(0)
+      expect(StatusCleanup::Policies).not_to receive(:each_enabled)
+      subject.perform
     end
   end
 end

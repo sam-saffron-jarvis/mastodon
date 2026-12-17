@@ -32,21 +32,21 @@ RSpec.describe 'Admin::DomainAllows' do
       # Submit invalid with missing domain
       fill_in 'domain_allow_domain', with: ''
       expect { submit_form }
-        .to not_change(DomainAllow, :count)
+        .to not_change(NativeDomainAllow, :count)
       expect(page)
         .to have_text(/error below/)
 
       # Submit valid with domain present
       fill_in 'domain_allow_domain', with: domain
       expect { submit_form }
-        .to change(DomainAllow, :count).by(1)
+        .to change(NativeDomainAllow, :count).by(1)
       expect(page)
         .to have_text(I18n.t('admin.domain_allows.created_msg'))
 
       # Visit instance page and delete the domain allow
       visit admin_instance_path(domain)
       expect { delete_domain_allow }
-        .to change(DomainAllow, :count).by(-1)
+        .to change(NativeDomainAllow, :count).by(-1)
       expect(page)
         .to have_text(I18n.t('admin.domain_allows.destroyed_msg'))
     end

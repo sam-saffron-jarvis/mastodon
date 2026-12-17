@@ -23,7 +23,7 @@ RSpec.describe UnfollowFollowWorker do
         expect(local_follower.following?(source_account)).to be false
         expect(local_follower.following?(target_account)).to be true
 
-        expect(Follow.find_by(account: local_follower, target_account: target_account).show_reblogs?).to be show_reblogs
+        expect(Follow.find_pair(local_follower, target_account).show_reblogs?).to be show_reblogs
       end
     end
   end
@@ -37,7 +37,7 @@ RSpec.describe UnfollowFollowWorker do
         expect(local_follower.following?(source_account)).to be false
         expect(local_follower.following?(target_account)).to be true
 
-        expect(Follow.find_by(account: local_follower, target_account: target_account).show_reblogs?).to be show_reblogs
+        expect(Follow.find_pair(local_follower, target_account).show_reblogs?).to be show_reblogs
       end
     end
   end

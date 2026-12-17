@@ -18,24 +18,19 @@ class AnnualReport::Source
 
   protected
 
-  def report_statuses
-    @account
-      .statuses
-      .where(id: year_as_snowflake_range)
-      .reorder(nil)
+  def query(statement, **binds)
+    Qsql.source.with(connection_owner: ApplicationRecord) { |db| statement.call(db, account_id: account.id, **binds) }
   end
 
-  def year_as_snowflake_range
-    (beginning_snowflake_id..ending_snowflake_id)
+  def status_query(statement, **binds)
+    query(statement, first_id: Mastodon::Snowflake.id_at(year_start), last_id: Mastodon::Snowflake.id_at(year_start.end_of_year), **binds)
   end
 
-  private
-
-  def beginning_snowflake_id
-    Mastodon::Snowflake.id_at DateTime.new(year).beginning_of_year
+  def status_counts
+    @status_counts ||= status_query(AnnualReport::Queries::StatusCounts)
   end
 
-  def ending_snowflake_id
-    Mastodon::Snowflake.id_at DateTime.new(year).end_of_year
+  def year_start
+    Time.utc(year)
   end
 end

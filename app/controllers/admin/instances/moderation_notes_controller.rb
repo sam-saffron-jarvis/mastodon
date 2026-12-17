@@ -7,16 +7,16 @@ class Admin::Instances::ModerationNotesController < Admin::BaseController
   def create
     authorize :instance_moderation_note, :create?
 
-    @instance_moderation_note = current_account.instance_moderation_notes.new(content: resource_params[:content], domain: @instance.domain)
+    @instance_moderation_note = InstanceModerationNote.new(account: current_account, content: resource_params[:content], domain: @instance.domain)
 
     if @instance_moderation_note.save
       redirect_to admin_instance_path(@instance.domain, anchor: helpers.dom_id(@instance_moderation_note)), notice: I18n.t('admin.instances.moderation_notes.created_msg')
     else
-      @instance_moderation_notes = @instance.moderation_notes.includes(:account).chronological
-      @advisories = ModerationSubscriptionAdvisory.domain_target_type.where(target_key: @instance.domain).by_subscription_priority.to_a
-      @suggestions = ModerationSuggestion.domain_target_type.pending_review.where(target_key: @instance.domain).includes(:moderation_subscription)
+      @instance_moderation_notes = InstanceModerationNote.for_domain(@instance.domain)
+      @advisories = ModerationSubscriptionAdvisory.for_review_targets([['domain', @instance.domain]])
+      @suggestions = ModerationSuggestion.pending_for_domain(@instance.domain)
       @time_period = (6.days.ago.to_date..Time.now.utc.to_date)
-      @action_logs = Admin::ActionLogFilter.new(target_domain: @instance.domain).results.limit(5)
+      @action_logs = Admin::ActionLogFilter.new(target_domain: @instance.domain).recent(limit: 5)
 
       render 'admin/instances/show'
     end
@@ -36,7 +36,7 @@ class Admin::Instances::ModerationNotesController < Admin::BaseController
   end
 
   def set_instance
-    @instance = Instance.find_or_initialize_by(domain: normalized_domain)
+    @instance = Instance.for_moderation(normalized_domain)
   end
 
   def normalized_domain

@@ -12,7 +12,7 @@ RSpec.describe 'Media API', :attachment_processing do
       it 'returns http success' do
         post '/api/v2/media', headers: headers, params: params
 
-        expect(File.exist?(user.account.media_attachments.first.file.path(:small)))
+        expect(File.exist?(MediaAttachment.first_for_account(user.account_id).file.path(:small)))
           .to be true
 
         expect(response)
@@ -48,7 +48,7 @@ RSpec.describe 'Media API', :attachment_processing do
       it 'returns http accepted' do
         post '/api/v2/media', headers: headers, params: params
 
-        expect(File.exist?(user.account.media_attachments.first.file.path(:small)))
+        expect(File.exist?(MediaAttachment.first_for_account(user.account_id).file.path(:small)))
           .to be true
 
         expect(response)
@@ -63,17 +63,11 @@ RSpec.describe 'Media API', :attachment_processing do
     end
 
     describe 'when paperclip errors occur' do
-      let(:media_attachments) { double }
-      let(:params)            { { file: fixture_file_upload('attachment.jpg', 'image/jpeg') } }
-
-      before do
-        allow(User).to receive(:find).with(token.resource_owner_id).and_return(user)
-        allow(user.account).to receive(:media_attachments).and_return(media_attachments)
-      end
+      let(:params) { { file: fixture_file_upload('attachment.jpg', 'image/jpeg') } }
 
       context 'when file type cannot be identified' do
         before do
-          allow(media_attachments).to receive(:create!).and_raise(Paperclip::Errors::NotIdentifiedByImageMagickError)
+          allow(MediaAttachment).to receive(:create!).and_raise(Paperclip::Errors::NotIdentifiedByImageMagickError)
         end
 
         it 'returns http unprocessable entity' do
@@ -93,7 +87,7 @@ RSpec.describe 'Media API', :attachment_processing do
 
       context 'when there is a generic error' do
         before do
-          allow(media_attachments).to receive(:create!).and_raise(Paperclip::Error)
+          allow(MediaAttachment).to receive(:create!).and_raise(Paperclip::Error)
         end
 
         it 'returns http 500' do

@@ -6,8 +6,9 @@ class BulkImportWorker
   sidekiq_options queue: 'pull', retry: false
 
   def perform(import_id)
-    import = BulkImport.find(import_id)
-    import.update!(state: :in_progress)
+    import = BulkImport.start_scheduled(import_id)
+    return if import.nil?
+
     BulkImportService.new.call(import)
   end
 end

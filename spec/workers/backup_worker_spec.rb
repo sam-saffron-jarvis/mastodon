@@ -13,12 +13,15 @@ RSpec.describe BackupWorker do
 
     let(:backup) { Fabricate(:backup) }
     let!(:other_backup) { Fabricate(:backup, user: backup.user) }
+    let!(:foreign_backup) { Fabricate(:backup) }
 
     it 'sends the backup to the service and removes other backups', :inline_jobs do
       emails = capture_emails { worker.perform(backup.id) }
 
       expect(service).to have_received(:call).with(backup)
       expect { other_backup.reload }.to raise_error(ActiveRecord::RecordNotFound)
+      expect(foreign_backup.reload).to eq(foreign_backup)
+      expect(backup.reload).to eq(backup)
       expect(emails.size)
         .to eq(1)
       expect(emails.first)

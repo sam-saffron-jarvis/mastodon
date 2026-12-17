@@ -8,7 +8,7 @@ RSpec.describe 'Tags' do
       let(:tag) { Fabricate :tag }
       let(:status) { Fabricate :status }
 
-      before { status.tags << tag }
+      before { status.add_tag(tag) }
 
       context 'with HTML format' do
         before { get tag_path(tag) }

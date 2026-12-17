@@ -17,16 +17,12 @@ class LinkFeed < PublicFeed
   def get(limit, max_id = nil, since_id = nil, min_id = nil)
     return [] if incompatible_feed_settings?
 
-    scope = public_scope
+    # Unlike the live feed, a public reply can itself link the trending card.
+    parts = %i(discoverable preview_card)
+    binds = { limit: limit.to_i, preview_card_id: @preview_card.id }
+    apply_public_filters!(parts, binds)
 
-    scope.merge!(discoverable)
-    scope.merge!(attached_to_preview_card)
-    scope.merge!(account_filters_scope) if account?
-    scope.merge!(language_scope) if account&.chosen_languages.present?
-    scope.merge!(local_only_scope) if local_only?
-    scope.merge!(remote_only_scope) if remote_only?
-
-    scope.to_a_paginated_by_id(limit, max_id: max_id, since_id: since_id, min_id: min_id)
+    load_feed_rows(PublicFeeds::Queries::PublicStatuses, parts, binds, max_id, since_id, min_id)
   end
 
   private
@@ -37,13 +33,5 @@ class LinkFeed < PublicFeed
 
   def remote_feed_setting
     Setting.remote_topic_feed_access
-  end
-
-  def attached_to_preview_card
-    Status.joins(:preview_cards_status).where(preview_cards_status: { preview_card_id: @preview_card.id })
-  end
-
-  def discoverable
-    Account.discoverable
   end
 end

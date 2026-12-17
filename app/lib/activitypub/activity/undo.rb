@@ -29,7 +29,9 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
   end
 
   def try_undo_announce
-    status = Status.where.not(reblog_of_id: nil).find_by(uri: object_uri, account: @account)
+    status = Posting::FederatedUri.find_by_author(@account.id, object_uri)
+    status = nil unless status&.reblog?
+
     if status.present?
       RemoveStatusService.new.call(status)
       true
@@ -44,7 +46,13 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
   end
 
   def try_undo_follow
-    follow = @account.follow_requests.find_by(uri: object_uri) || @account.active_relationships.find_by(uri: object_uri)
+    request = FollowRequests.find_by_uri(object_uri, account_id: @account.id)
+    if request
+      FollowRequests.destroy!(request)
+      return true
+    end
+
+    follow = ::Follow.find_outgoing_by_uri(@account.id, object_uri)
 
     if follow.present?
       follow.destroy
@@ -60,20 +68,18 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
   end
 
   def try_undo_block
-    block = @account.block_relationships.find_by(uri: object_uri)
-    if block.present?
-      UnblockService.new.call(@account, block.target_account)
-      true
-    else
-      false
-    end
+    block = Relationships::Blocks::Lifecycle.find_by_federation_uri(@account, object_uri)
+    return false unless block
+
+    # A newer Block may have replaced this URI while the Undo was in flight.
+    UnblockService.new.call(@account, block.target_account, expected_block: block).present?
   end
 
   def undo_announce
     return if object_uri.nil?
 
-    status   = Status.find_by(uri: object_uri, account: @account)
-    status ||= Status.find_by(uri: @object['atomUri'], account: @account) if @object.is_a?(Hash) && @object['atomUri'].present?
+    status   = Posting::FederatedUri.find_by_author(@account.id, object_uri)
+    status ||= Posting::FederatedUri.find_by_author(@account.id, @object['atomUri']) if @object.is_a?(Hash) && @object['atomUri'].present?
 
     if status.nil?
       delete_later!(object_uri)
@@ -83,7 +89,7 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
   end
 
   def undo_accept
-    ::Follow.find_by(target_account: @account, uri: target_uri)&.revoke_request!
+    ::Follow.find_incoming_by_uri(@account.id, target_uri)&.revoke_request!
   end
 
   def undo_follow
@@ -94,7 +100,8 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
     if @account.following?(target_account)
       @account.unfollow!(target_account)
     elsif @account.requested?(target_account)
-      FollowRequest.find_by(account: @account, target_account: target_account)&.destroy
+      request = FollowRequests.find_pair(@account.id, target_account.id)
+      FollowRequests.destroy!(request) if request
     else
       delete_later!(object_uri)
     end
@@ -106,8 +113,8 @@ class ActivityPub::Activity::Undo < ActivityPub::Activity
     return if status.nil? || !status.account.local?
 
     if @account.favourited?(status)
-      favourite = status.favourites.where(account: @account).first
-      favourite&.destroy
+      favourite = FavouriteRepository.find(account_id: @account.id, status_id: status.id)
+      FavouriteRepository.destroy(favourite, account: @account, status: status, bang: false) if favourite
     else
       delete_later!(object_uri)
     end

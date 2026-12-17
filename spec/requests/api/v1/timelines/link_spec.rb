@@ -38,12 +38,36 @@ RSpec.describe 'Link' do
         preview_card.create_trend!(allowed: true)
 
         [private_status, undiscoverable_status, remote_status, local_status].each do |status|
-          PreviewCardsStatus.create(status: status, preview_card: preview_card, url: url)
+          PreviewCardsStatus.attach!(status: status, preview_card: preview_card, url: url)
         end
       end
     end
 
     it_behaves_like 'forbidden for wrong scope', 'profile'
+
+    it 'excludes unlisted posts and local authors who are not approved and confirmed' do
+      unlisted = Fabricate(:status, account: local_status.account, visibility: :unlisted)
+      unapproved = Fabricate(:status)
+      unconfirmed = Fabricate(:status)
+      unapproved.account.user.update_columns(approved: false)
+      unconfirmed.account.user.update_columns(confirmed_at: nil)
+      [unlisted, unapproved, unconfirmed].each do |status|
+        PreviewCardsStatus.attach!(status:, preview_card:, url:)
+      end
+
+      subject
+
+      expect(response.parsed_body.pluck(:id)).to match_array(expected_statuses.map { |status| status.id.to_s })
+    end
+
+    it 'includes a public reply to another account when the reply links the approved card' do
+      reply = Fabricate(:status, account: local_status.account, thread: remote_status)
+      PreviewCardsStatus.attach!(status: reply, preview_card:, url:)
+
+      subject
+
+      expect(response.parsed_body.pluck(:id)).to include(reply.id.to_s)
+    end
 
     context 'when there is no preview card' do
       let(:preview_card) { nil }

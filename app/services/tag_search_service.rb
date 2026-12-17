@@ -31,7 +31,11 @@ class TagSearchService < BaseService
     definition = TagsIndex.query(elastic_search_query)
     definition = definition.filter(elastic_search_filter) if @options[:exclude_unreviewed]
 
-    elastic_stoplight_wrapper.run { ensure_exact_match(definition.limit(@limit).offset(@offset).objects.compact) }
+    elastic_stoplight_wrapper.run do
+      results = definition.limit(@limit).offset(@offset).objects.compact
+      results.select!(&:listable?) if @options.fetch(:exclude_unlistable, true)
+      ensure_exact_match(results)
+    end
   rescue Stoplight::Error::RedLight, Faraday::ConnectionFailed, Parslet::ParseFailed, Errno::ENETUNREACH, OpenSSL::SSL::SSLError, Elastic::Transport::Transport::Error
     nil
   end
@@ -44,9 +48,9 @@ class TagSearchService < BaseService
     normalized_query = Tag.normalize_value_for(:name, @query)
     exact_match = results.find { |tag| tag.name.downcase == normalized_query }
     exact_match ||= Tag.find_normalized(normalized_query)
-    unless exact_match.nil?
+    if exact_match && (!@options.fetch(:exclude_unlistable, true) || exact_match.listable?)
       results.delete(exact_match)
-      results = [exact_match] + results
+      results = [exact_match, *results].take(@limit)
     end
 
     results

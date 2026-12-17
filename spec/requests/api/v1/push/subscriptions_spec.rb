@@ -207,9 +207,7 @@ RSpec.describe 'API V1 Push Subscriptions' do
   private
 
   def endpoint_push_subscriptions
-    Web::PushSubscription.where(
-      endpoint: create_payload[:subscription][:endpoint]
-    )
+    Web::PushSubscription.for_user(user.id).select { |subscription| subscription.endpoint == endpoint }
   end
 
   def endpoint_push_subscription

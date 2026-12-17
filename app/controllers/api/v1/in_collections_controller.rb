@@ -19,24 +19,24 @@ class Api::V1::InCollectionsController < Api::BaseController
     cache_if_unauthenticated!
     authorize @account, :index_featured_in_collections?
 
-    render json: @collections, each_serializer: REST::CollectionSerializer, adapter: :json
+    render json: @collections, each_serializer: REST::CollectionSerializer, adapter: :json, root: :collections
   end
 
   private
 
   def set_account
-    @account = Account.without_requested_deletion.find(params[:account_id])
+    @account = Account.find_not_deleted!(params[:account_id])
   end
 
   def set_collections
-    @collections = @account.featured_in_collections
-      .with_tag
-      .offset(offset_param)
-      .limit(limit_param(DEFAULT_COLLECTIONS_LIMIT))
+    page = FeaturedCollections::Page.featuring(account_id: @account.id,
+                                          offset: offset_param, limit: limit_param(DEFAULT_COLLECTIONS_LIMIT))
+    @collections = page.records
+    @has_more = page.more
   end
 
   def next_path
-    return unless records_continue?
+    return unless @has_more
 
     api_v1_account_in_collections_url(@account, pagination_params(offset: offset_param + limit_param(DEFAULT_COLLECTIONS_LIMIT)))
   end
@@ -47,11 +47,7 @@ class Api::V1::InCollectionsController < Api::BaseController
     api_v1_account_in_collections_url(@account, pagination_params(offset: offset_param - limit_param(DEFAULT_COLLECTIONS_LIMIT)))
   end
 
-  def records_continue?
-    ((offset_param * limit_param(DEFAULT_COLLECTIONS_LIMIT)) + @collections.size) < @account.featured_in_collections.size
-  end
-
   def offset_param
-    params[:offset].to_i
+    [params[:offset].to_i, 0].max
   end
 end

@@ -10,6 +10,6 @@ class Admin::ServerCheck::RulesRunner
   def run
     severity = :warning
 
-    Rule.kept.exists? ? ok(severity:) : pending(severity:)
+    Rule.kept_rules? ? ok(severity:) : pending(severity:)
   end
 end

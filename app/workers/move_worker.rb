@@ -22,7 +22,7 @@ class MoveWorker
     carry_mutes_over!
 
     raise @deferred_error unless @deferred_error.nil?
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 
@@ -34,59 +34,56 @@ class MoveWorker
     # First, approve pending follow requests for the new account,
     # this allows correctly processing list memberships with pending
     # follow requests
-    FollowRequest.where(account: @source_account.followers, target_account_id: @target_account.id).find_each do |follow_request|
-      ListAccount.where(follow_id: follow_request.id).includes(:list).find_each do |list_account|
-        list_account.list.accounts << @target_account
-      rescue ActiveRecord::RecordInvalid
-        nil
-      end
+    FollowRequests.each_for_move(@target_account.id, @source_account.id) do |follow_request|
+      add_to_matching_lists!(follow_request.id)
 
-      follow_request.authorize!
+      FollowRequests.authorize!(follow_request)
     end
 
-    # Then handle accounts that follow both the old and new account
-    source_local_followers
-      .where(account: @target_account.followers.local)
-      .in_batches do |follows|
-        ListAccount.where(follow: follows).includes(:list).find_each do |list_account|
-          list_account.list.accounts << @target_account
-        rescue ActiveRecord::RecordInvalid
-          nil
-        end
-      end
+    source_follows = Follow.read do |db|
+      MoveWorkerQueries::LocalFollows.call(db, source_id: @source_account.id, target_id: @target_account.id)
+    end
+    following_both, remaining = source_follows.partition(&:follows_both)
+    add_to_matching_lists!(following_both.map(&:id)) if following_both.any?
 
     # Finally, handle the common case of accounts not following the new account
-    source_local_followers
-      .where.not(account: @target_account.followers.local)
-      .where.not(account_id: @target_account.id)
-      .in_batches do |follows|
-        ListAccount.where(follow: follows).in_batches.update_all(account_id: @target_account.id)
-        num_moved += follows.update_all(target_account_id: @target_account.id)
-
-        # Clear any relationship cache, since callbacks are not called
-        Rails.cache.delete_multi(follows.flat_map do |follow|
-          [
-            ['relationships', follow.account_id, follow.target_account_id],
-            ['relationships', follow.target_account_id, follow.account_id],
-            ['relationships', follow.account_id, @target_account.id],
-            ['relationships', @target_account.id, follow.account_id],
-          ]
-        end)
+    remaining = remaining.reject { |follow| follow.account_id == @target_account.id }
+    remaining.each_slice(1000) do |batch|
+      ids = batch.map(&:id)
+      ListQueries.db do |db|
+        ListQueries::ReassignMembershipsForFollows.call(db, follow_ids: ids, account_id: @target_account.id)
       end
+      Follow.write do |db|
+        MoveWorkerQueries::ReassignFollows.call(db, ids: ids, target_account_id: @target_account.id)
+      end
+      num_moved += ids.size
+
+      # Clear any relationship cache, since callbacks are not called
+      Rails.cache.delete_multi(batch.flat_map do |follow|
+        [
+          ['relationships', follow.account_id, follow.target_account_id],
+          ['relationships', follow.target_account_id, follow.account_id],
+          ['relationships', follow.account_id, @target_account.id],
+          ['relationships', @target_account.id, follow.account_id],
+        ]
+      end)
+    end
 
     num_moved
   end
 
-  def source_local_followers
-    @source_account
-      .passive_relationships
-      .where(account: Account.local)
+  def add_to_matching_lists!(follow_ids)
+    Lists::Membership.lists_for_follow_ids(Array(follow_ids)).each do |list|
+      list.add_members!(@target_account)
+    rescue Mastodon::Persistence::RecordInvalid
+      nil
+    end
   end
 
   def queue_follow_unfollows!
     bypass_locked = @target_account.local?
 
-    @source_account.followers.local.select(:id).reorder(nil).find_in_batches do |accounts|
+    Relationships::Follows::Audience.follower_batches(@source_account.id, local: true).each do |accounts|
       UnfollowFollowWorker.push_bulk(accounts.map(&:id)) { |follower_id| [follower_id, @source_account.id, @target_account.id, bypass_locked] }
     rescue => e
       @deferred_error = e
@@ -94,22 +91,22 @@ class MoveWorker
   end
 
   def copy_account_notes!
-    @source_account.targeted_account_notes.find_each do |note|
-      text = I18n.with_locale(note.account.user_locale.presence || I18n.default_locale) do
+    AccountNote.each_targeted_note(@source_account.id) do |note, locale|
+      text = I18n.with_locale(locale.presence || I18n.default_locale) do
         I18n.t('move_handler.copy_account_note_text', acct: @source_account.acct)
       end
 
-      new_note = @target_account.targeted_account_notes.find_by(account: note.account)
+      new_note = AccountNote.find_pair(note.account_id, @target_account.id)
       if new_note.nil?
         begin
-          @target_account.targeted_account_notes.create!(account: note.account, comment: [text, note.comment].join("\n"))
-        rescue ActiveRecord::RecordInvalid
-          @target_account.targeted_account_notes.create!(account: note.account, comment: note.comment)
+          AccountNote.create_for!(account_id: note.account_id, target_account_id: @target_account.id, comment: [text, note.comment].join("\n"))
+        rescue Mastodon::Persistence::RecordInvalid
+          AccountNote.create_for!(account_id: note.account_id, target_account_id: @target_account.id, comment: note.comment)
         end
       else
-        new_note.update!(comment: [text, note.comment, "\n", new_note.comment].join("\n"))
+        new_note.change_comment!([text, note.comment, "\n", new_note.comment].join("\n"))
       end
-    rescue ActiveRecord::RecordInvalid
+    rescue Mastodon::Persistence::RecordInvalid
       nil
     rescue => e
       @deferred_error = e
@@ -117,7 +114,7 @@ class MoveWorker
   end
 
   def carry_blocks_over!
-    @source_account.blocked_by_relationships.where(account: Account.local).find_each do |block|
+    Block.local_blockers(@source_account.id).each do |block|
       unless skip_block_move?(block)
         BlockService.new.call(block.account, @target_account)
         add_account_note_if_needed!(block.account) { I18n.t('move_handler.carry_blocks_over_text', acct: @source_account.acct) }
@@ -128,7 +125,7 @@ class MoveWorker
   end
 
   def carry_mutes_over!
-    @source_account.muted_by_relationships.where(account: Account.local).find_each do |mute|
+    NativeMute.each_muted_by_local(@source_account.id) do |mute|
       unless skip_mute_move?(mute)
         MuteService.new.call(mute.account, @target_account, notifications: mute.hide_notifications)
         add_account_note_if_needed!(mute.account) { I18n.t('move_handler.carry_mutes_over_text', acct: @source_account.acct) }
@@ -139,10 +136,10 @@ class MoveWorker
   end
 
   def add_account_note_if_needed!(account, &block)
-    return if @target_account.targeted_account_notes.exists?(account:)
+    return if AccountNote.exists_between?(account.id, @target_account.id)
 
     text = I18n.with_locale(account.user_locale.presence || I18n.default_locale, &block)
-    AccountNote.create!(account: account, target_account: @target_account, comment: text)
+    AccountNote.create_for!(account_id: account.id, target_account_id: @target_account.id, comment: text)
   end
 
   def skip_mute_move?(mute)

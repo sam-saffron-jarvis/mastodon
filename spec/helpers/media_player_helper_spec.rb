@@ -8,7 +8,7 @@ RSpec.describe MediaPlayerHelper do
 
     let(:status) { Status.new }
 
-    before { status.media_attachments.build(type:) }
+    before { MediaAttachment.new(status: status, type:) }
 
     context 'with a video attachment' do
       let(:type) { :video }

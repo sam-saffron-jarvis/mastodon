@@ -57,7 +57,7 @@ RSpec.describe 'Self-destruct mode' do
     let(:suspended) { Fabricate(:account, username: 'suspended') }
 
     before do
-      suspended.suspend!
+      AccountLifecycle::Availability.suspend!(suspended)
     end
 
     it_behaves_like 'generic logged out request', '/@suspended'

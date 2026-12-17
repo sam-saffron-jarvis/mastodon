@@ -3,81 +3,15 @@
 require 'rails_helper'
 
 RSpec.describe StatusRelationshipsPresenter do
-  describe '.initialize' do
-    before do
-      allow(Status).to receive(:reblogs_map).with(match_array(status_ids), current_account_id).and_return(default_map)
-      allow(Status).to receive(:favourites_map).with(status_ids, current_account_id).and_return(default_map)
-      allow(Status).to receive(:bookmarks_map).with(status_ids, current_account_id).and_return(default_map)
-      allow(Status).to receive(:mutes_map).with(anything, current_account_id).and_return(default_map)
-      allow(Status).to receive(:pins_map).with(anything, current_account_id).and_return(default_map)
-    end
-
-    let(:presenter)          { described_class.new(statuses, current_account_id, **options) }
+  describe 'filters' do
+    let(:presenter) { described_class.new(statuses, current_account_id) }
     let(:current_account_id) { Fabricate(:account).id }
-    let(:statuses)           { [Fabricate(:status)] }
-    let(:status_ids)         { statuses.map(&:id) + statuses.filter_map(&:reblog_of_id) }
-    let(:default_map)        { { 1 => true } }
-
-    context 'when options are not set' do
-      let(:options) { {} }
-
-      it 'sets default maps' do
-        expect(presenter).to have_attributes(
-          reblogs_map: eq(default_map),
-          favourites_map: eq(default_map),
-          bookmarks_map: eq(default_map),
-          mutes_map: eq(default_map),
-          pins_map: eq(default_map)
-        )
-      end
-    end
-
-    context 'when options[:reblogs_map] is set' do
-      let(:options) { { reblogs_map: { 2 => true } } }
-
-      it 'sets @reblogs_map merged with default_map and options[:reblogs_map]' do
-        expect(presenter.reblogs_map).to eq default_map.merge(options[:reblogs_map])
-      end
-    end
-
-    context 'when options[:favourites_map] is set' do
-      let(:options) { { favourites_map: { 3 => true } } }
-
-      it 'sets @favourites_map merged with default_map and options[:favourites_map]' do
-        expect(presenter.favourites_map).to eq default_map.merge(options[:favourites_map])
-      end
-    end
-
-    context 'when options[:bookmarks_map] is set' do
-      let(:options) { { bookmarks_map: { 4 => true } } }
-
-      it 'sets @bookmarks_map merged with default_map and options[:bookmarks_map]' do
-        expect(presenter.bookmarks_map).to eq default_map.merge(options[:bookmarks_map])
-      end
-    end
-
-    context 'when options[:mutes_map] is set' do
-      let(:options) { { mutes_map: { 5 => true } } }
-
-      it 'sets @mutes_map merged with default_map and options[:mutes_map]' do
-        expect(presenter.mutes_map).to eq default_map.merge(options[:mutes_map])
-      end
-    end
-
-    context 'when options[:pins_map] is set' do
-      let(:options) { { pins_map: { 6 => true } } }
-
-      it 'sets @pins_map merged with default_map and options[:pins_map]' do
-        expect(presenter.pins_map).to eq default_map.merge(options[:pins_map])
-      end
-    end
 
     context 'when post includes filtered terms' do
       let(:statuses) { [Fabricate(:status, text: 'this toot is about that banned word'), Fabricate(:status, reblog: Fabricate(:status, text: 'this toot is about an irrelevant word'))] }
-      let(:options) { {} }
 
       before do
-        Account.find(current_account_id).custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+        FilterRepository.new(Account.find(current_account_id)).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
       end
 
       it 'sets @filters_map to filter top-level status' do
@@ -109,14 +43,29 @@ RSpec.describe StatusRelationshipsPresenter do
       end
     end
 
+    it 'formats shared boost content once and keeps matches for each wrapper' do
+      original = Fabricate(:status, text: 'a needle and a thread')
+      first, second = Fabricate.times(2, :status, reblog: original)
+      repository = FilterRepository.new(Account.find(current_account_id))
+      filter = repository.create!(Filters::Category.new(phrase: 'first', context: %w(home), action: :warn, keywords_attributes: [{ keyword: 'needle' }]))
+      repository.create!(Filters::Category.new(phrase: 'second', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'thread' }]))
+      repository.create_status_rule!(filter.id, status_id: first.id)
+      expect(original).to receive(:searchable_text).once.and_call_original
+
+      matches = described_class.new([first, second], current_account_id).filters_map
+
+      expect(matches[first.id].flat_map(&:status_matches)).to include(first.id)
+      expect(matches[second.id].flat_map(&:keyword_matches)).to include('needle', 'thread')
+      expect(matches[original.id]).to eq(matches[second.id])
+    end
+
     context 'when post includes filtered individual statuses' do
       let(:statuses) { [Fabricate(:status, text: 'hello world'), Fabricate(:status, reblog: Fabricate(:status, text: 'this toot is about an irrelevant word'))] }
-      let(:options) { {} }
 
       before do
-        filter = Account.find(current_account_id).custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide)
-        filter.statuses.create!(status_id: statuses[0].id)
-        filter.statuses.create!(status_id: statuses[1].reblog_of_id)
+        filter = FilterRepository.new(Account.find(current_account_id)).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide))
+        FilterRepository.new(Account.find(current_account_id)).create_status_rule!(filter.id, status_id: statuses[0].id)
+        FilterRepository.new(Account.find(current_account_id)).create_status_rule!(filter.id, status_id: statuses[1].reblog_of_id)
       end
 
       it 'sets @filters_map to filter top-level status' do
@@ -146,6 +95,101 @@ RSpec.describe StatusRelationshipsPresenter do
             )
           )
       end
+    end
+  end
+
+  describe 'batched timeline flags' do
+    let(:viewer) { Fabricate(:account) }
+    let(:own_status) { Fabricate(:status, account: viewer) }
+    let(:other_status) { Fabricate(:status) }
+    let(:statuses) { [own_status, other_status] }
+
+    it 'keeps the same reblog, favourite, bookmark, mute, and pin maps', :aggregate_failures do
+      boost = Fabricate(:status, account: viewer, reblog: other_status)
+      boost.discard!
+      expect(viewer.reblogged?(other_status)).to be(false)
+      Fabricate(:favourite, account: viewer, status: other_status)
+      Fabricate(:bookmark, account: viewer, status: other_status)
+      viewer.mute_conversation!(other_status.conversation)
+      Fabricate(:status_pin, account: viewer, status: own_status)
+      expected = {
+        reblogs_map: { other_status.id => true },
+        favourites_map: { other_status.id => true },
+        bookmarks_map: { other_status.id => true },
+        mutes_map: { other_status.conversation_id => true },
+        pins_map: { own_status.id => true },
+      }
+
+      unrelated = Fabricate(:status)
+      Fabricate(:favourite, account: viewer, status: unrelated)
+      Fabricate(:bookmark, account: viewer, status: unrelated)
+      Fabricate(:favourite, status: own_status)
+      Fabricate(:bookmark, status: own_status)
+      Fabricate(:status, reblog: own_status)
+      create_conversation_mute(Fabricate(:account), own_status.conversation)
+      options = expected.transform_values { |map| map.transform_values { false } }
+
+      [false, true].each do |batch_flags|
+        reads = capture_notifications('sql.qsql') do
+          expect(described_class.new(statuses, viewer.id, batch_flags:)).to have_attributes(expected)
+        end
+        expect(reads.map { |event| event.payload[:label] }.grep(/StatusFlags|StatusIds|MutesMap|ReblogOfByAccount/)).to eq(['NativeTimelineRelationshipQueries::StatusFlags'])
+        expect(described_class.new(statuses, viewer.id, batch_flags:, **options)).to have_attributes(options)
+      end
+    end
+
+    it 'does not issue a flag query for empty inputs or read relationships for an anonymous page' do
+      expect(FilterCache).not_to receive(:for_account)
+      expect(NativeTimelineRelationshipQueries::StatusFlags).not_to receive(:call)
+
+      [false, true].each do |batch_flags|
+        expect(described_class.new([], viewer.id, batch_flags:).mutes_map).to be_empty
+        anonymous = described_class.new(statuses, nil, batch_flags:, mutes_map: { other_status.conversation_id => true })
+        expect(anonymous).to have_attributes(reblogs_map: {}, favourites_map: {}, bookmarks_map: {}, mutes_map: {}, pins_map: {}, filters_map: {}, attributes_map: {})
+      end
+    end
+
+    it 'gathers flags for immediate targets but not missing boosts or nested targets' do
+      original = Fabricate(:status)
+      quoted = Fabricate(:status, account: viewer)
+      nested = Fabricate(:status, account: viewer)
+      Fabricate(:quote, status: quoted, quoted_status: nested, state: :accepted)
+      Fabricate(:quote, status: original, quoted_status: quoted, state: :accepted)
+      boost = Fabricate(:status, reblog: original)
+      missing_original = Fabricate(:status)
+      missing = Fabricate(:status, reblog: missing_original).preload_reblog(nil)
+      [original, quoted, nested, missing_original].each do |target|
+        Fabricate(:favourite, account: viewer, status: target)
+        viewer.mute_conversation!(target.conversation)
+      end
+      [quoted, nested].each { |status| Fabricate(:status_pin, account: viewer, status:) }
+
+      presenter = described_class.new([nil, boost, missing], viewer.id, batch_flags: true)
+
+      expect(presenter.favourites_map).to eq(original.id => true, quoted.id => true)
+      expect(presenter.mutes_map).to eq(original.conversation_id => true, quoted.conversation_id => true)
+      expect(presenter.pins_map).to eq(quoted.id => true)
+    end
+
+    it 'loads quote author blocks and follows once without broadening the author set', :aggregate_failures do
+      author = other_status.account
+      outsider = Fabricate(:account)
+      Fabricate(:follow, account: viewer, target_account: author)
+      Fabricate(:follow, account: viewer, target_account: outsider)
+      Fabricate(:block, account: author, target_account: viewer)
+      Fabricate(:block, account: outsider, target_account: viewer)
+      presenter = nil
+      before_render = capture_notifications('sql.qsql') { presenter = described_class.new(statuses, viewer.id, batch_flags: true) }
+      expect(before_render.map { |event| event.payload[:label] }).not_to include('NativeTimelineRelationshipQueries::QuoteAuthorFlags')
+      expect(viewer.following?(outsider)).to be true
+
+      events = capture_notifications('sql.qsql') { 2.times { presenter.preload_quote_author_relations!(viewer) } }
+
+      expect(events.map { |event| event.payload[:label] }).to eq(['NativeTimelineRelationshipQueries::QuoteAuthorFlags'])
+      expect(viewer.following?(author)).to be true
+      expect(viewer.blocked_by?(author)).to be true
+      expect(viewer.blocked_by?(outsider)).to be true
+      expect(viewer.following?(outsider)).to be false
     end
   end
 end

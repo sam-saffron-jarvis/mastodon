@@ -8,6 +8,7 @@ RSpec.describe ActivityPub::Activity::Announce do
   let(:sender)    { Fabricate(:account, followers_url: 'http://example.com/followers', uri: 'https://example.com/actor', domain: 'example.com') }
   let(:recipient) { Fabricate(:account) }
   let(:status)    { Fabricate(:status, account: recipient) }
+  let(:object_json) { ActivityPub::TagManager.instance.uri_for(status) }
 
   let(:json) do
     {
@@ -29,6 +30,23 @@ RSpec.describe ActivityPub::Activity::Announce do
       content: 'Hello world',
       to: 'http://example.com/followers',
     }
+  end
+
+  it 'does not notify or distribute a remote boost from a rolled-back transaction', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+    original = status
+    recipient.follow!(sender)
+    activity = described_class.new(json, sender)
+    expect(LocalNotificationWorker).not_to receive(:perform_async)
+    expect(DistributionWorker).not_to receive(:perform_async)
+
+    ApplicationRecord.transaction do
+      expect(activity.perform).to have_attributes(reblog_of_id: original.id, uri: 'foo')
+      expect(sender).to be_reblogged(original)
+      raise ActiveRecord::Rollback
+    end
+
+    expect(sender).not_to be_reblogged(original)
+    expect(original.reload.reblogs_count).to eq(0)
   end
 
   describe '#perform' do
@@ -53,7 +71,7 @@ RSpec.describe ActivityPub::Activity::Announce do
         let(:object_json) { 'https://example.com/actor/hello-world' }
 
         it 'creates a reblog by sender of status' do
-          reblog = sender.statuses.first
+          reblog = Status.latest_for_account(sender.id)
 
           expect(reblog).to_not be_nil
           expect(reblog.reblog.text).to eq 'Hello world'
@@ -72,7 +90,7 @@ RSpec.describe ActivityPub::Activity::Announce do
         end
 
         it 'creates a reblog by sender of status' do
-          expect(sender.reblogged?(sender.statuses.first)).to be true
+          expect(sender.reblogged?(Status.latest_for_account(sender.id))).to be true
         end
       end
 
@@ -92,7 +110,7 @@ RSpec.describe ActivityPub::Activity::Announce do
         end
 
         it 'creates a reblog by sender of status' do
-          expect(sender.reblogged?(sender.statuses.first)).to be true
+          expect(sender.reblogged?(Status.latest_for_account(sender.id))).to be true
         end
       end
     end
@@ -131,7 +149,19 @@ RSpec.describe ActivityPub::Activity::Announce do
 
         it 'fetches the remote status' do
           expect(a_request(:get, 'https://example.com/actor/hello-world')).to have_been_made
-          expect(Status.find_by(uri: 'https://example.com/actor/hello-world').text).to eq 'Hello world'
+          expect(Posting::FederatedUri.find('https://example.com/actor/hello-world').text).to eq 'Hello world'
+        end
+      end
+
+      context 'when another bidirectional relay is enabled' do
+        before do
+          Fabricate(:relay, state: :accepted)
+          subject.perform
+        end
+
+        it 'does not treat the forwarding actor as an enabled relay' do
+          expect(a_request(:get, 'https://example.com/actor/hello-world')).to_not have_been_made
+          expect(Posting::FederatedUri.find('https://example.com/actor/hello-world')).to be_nil
         end
       end
 
@@ -142,11 +172,11 @@ RSpec.describe ActivityPub::Activity::Announce do
 
         it 'does not fetch the remote status' do
           expect(a_request(:get, 'https://example.com/actor/hello-world')).to_not have_been_made
-          expect(Status.find_by(uri: 'https://example.com/actor/hello-world')).to be_nil
+          expect(Posting::FederatedUri.find('https://example.com/actor/hello-world')).to be_nil
         end
 
         it 'does not create anything' do
-          expect(sender.statuses.count).to eq 0
+          expect(Status.kept_count_for_account(sender.id)).to eq 0
         end
       end
     end
@@ -167,7 +197,7 @@ RSpec.describe ActivityPub::Activity::Announce do
       end
 
       it 'does not create anything' do
-        expect(sender.statuses.count).to eq 0
+        expect(Status.kept_count_for_account(sender.id)).to eq 0
       end
     end
   end

@@ -9,7 +9,7 @@ class ActivityPub::SynchronizeFeaturedCollectionsCollectionWorker
     account = Account.find(account_id)
 
     ActivityPub::FetchFeaturedCollectionsCollectionService.new.call(account, request_id:)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

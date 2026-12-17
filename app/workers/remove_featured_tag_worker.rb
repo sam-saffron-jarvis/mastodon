@@ -4,8 +4,9 @@ class RemoveFeaturedTagWorker
   include Sidekiq::Worker
 
   def perform(account_id, featured_tag_id)
-    RemoveFeaturedTagService.new.call(Account.find(account_id), FeaturedTag.find(featured_tag_id))
-  rescue ActiveRecord::RecordNotFound
+    featured_tag = FeaturedTags.find(featured_tag_id) || raise(Mastodon::Persistence::RecordNotFound)
+    RemoveFeaturedTagService.new.call(Account.find(account_id), featured_tag)
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

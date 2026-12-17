@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Api::V2::SearchController < Api::BaseController
+  include Api::RequestTokenSnapshot
   include AsyncRefreshesConcern
   include Authorization
 
@@ -20,11 +21,15 @@ class Api::V2::SearchController < Api::BaseController
   def index
     @search = Search.new(search_results)
     render json: @search, serializer: REST::SearchSerializer
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     not_found
   end
 
   private
+
+  def request_snapshot_allowed?
+    NativeApiAuth.search_request?(request)
+  end
 
   def validate_search_params!
     params.require(:q)

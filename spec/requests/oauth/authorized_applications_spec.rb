@@ -49,10 +49,30 @@ RSpec.describe 'OAuth Authorized Applications' do
     context 'when signed in' do
       before { sign_in user }
 
+      it 'disconnects only this owner’s tokens for the application before revoking them', :aggregate_failures do
+        stub_const('OAuthTokens::Revocation::BATCH_SIZE', 1)
+        tenant_peer = Fabricate(:access_token, application:, resource_owner_id: Fabricate(:user).id)
+        other_client = Fabricate(:access_token, resource_owner_id: user.id)
+        second = Fabricate(:access_token, application:, resource_owner_id: user.id)
+        channels = []
+        allow(redis_pipeline_stub).to receive(:publish) do |channel, _payload|
+          channels << channel
+          token_id = channel.split(':').last.to_i
+          expect(Doorkeeper::AccessToken.find(token_id)).not_to be_revoked
+        end
+
+        subject
+
+        expect(channels).to eq(["timeline:access_token:#{access_token.id}", "timeline:access_token:#{second.id}"])
+        expect(second.reload).to be_revoked
+        expect(tenant_peer.reload).not_to be_revoked
+        expect(other_client.reload).not_to be_revoked
+      end
+
       it 'revokes access tokens for the application and removes subscriptions and sends kill payload to streaming' do
         expect { subject }
-          .to change { Doorkeeper::AccessToken.where(application:).first.reload.revoked_at }.from(nil).to(be_present)
-          .and change { Web::PushSubscription.where(user:).reload.count }.to(0)
+          .to change { access_token.reload.revoked_at }.from(nil).to(be_present)
+          .and change { Web::PushSubscription.for_user(user.id).size }.to(0)
         expect { web_push_subscription.reload }
           .to raise_error(ActiveRecord::RecordNotFound)
         expect(redis_pipeline_stub)

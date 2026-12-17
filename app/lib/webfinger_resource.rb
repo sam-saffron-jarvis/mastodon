@@ -33,11 +33,11 @@ class WebfingerResource
 
   def account_from_url
     if account_show_page?
-      path_params.key?(:username) ? Account.find_local!(path_params[:username]) : Account.local.find(path_params[:id])
+      path_params.key?(:username) ? find_local(path_params[:username], username: true) : find_local(path_params[:id], username: false)
     elsif instance_actor_page?
       Account.representative
     else
-      raise ActiveRecord::RecordNotFound
+      raise Mastodon::Persistence::RecordNotFound
     end
   end
 
@@ -54,12 +54,16 @@ class WebfingerResource
   end
 
   def account_from_acct
-    raise ActiveRecord::RecordNotFound unless domain_matches_local?
+    raise Mastodon::Persistence::RecordNotFound unless domain_matches_local?
 
     username = local_username
     return Account.representative if username == Rails.configuration.x.local_domain || username == Rails.configuration.x.web_domain
 
-    Account.find_local!(username)
+    find_local(username, username: true)
+  end
+
+  def find_local(value, username:)
+    username ? Account.find_local!(value) : Account.find_local_by_id!(value)
   end
 
   def split_acct

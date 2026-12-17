@@ -112,9 +112,9 @@ class UserMailer < Devise::Mailer
     end
   end
 
-  def webauthn_credential_added(user, webauthn_credential)
+  def webauthn_credential_added(user, webauthn_credential = nil, nickname: webauthn_credential&.nickname)
     @resource = user
-    @webauthn_credential = webauthn_credential
+    @credential_nickname = nickname
 
     return unless @resource.active_for_authentication?
 
@@ -123,9 +123,9 @@ class UserMailer < Devise::Mailer
     end
   end
 
-  def webauthn_credential_deleted(user, webauthn_credential)
+  def webauthn_credential_deleted(user, webauthn_credential = nil, nickname: webauthn_credential&.nickname)
     @resource = user
-    @webauthn_credential = webauthn_credential
+    @credential_nickname = nickname
 
     return unless @resource.active_for_authentication?
 
@@ -140,10 +140,11 @@ class UserMailer < Devise::Mailer
     return unless @resource.active_for_authentication?
 
     @suggestions = AccountSuggestions.new(@resource.account).get(5)
-    @tags = Trends.tags.query.allowed.limit(5)
+    @tags = Trends.tags.public_page(limit: 5)
+    @tag_authors = welcome_tag_authors(@tags.map(&:id).uniq)
     @has_account_fields = @resource.account.display_name.present? || @resource.account.note.present? || @resource.account.avatar.present?
-    @has_active_relationships = @resource.account.active_relationships.exists?
-    @has_statuses = @resource.account.statuses.exists?
+    @has_active_relationships = @resource.account.following_anyone?
+    @has_statuses = Status.account_has_statuses?(@resource.account.id)
 
     I18n.with_locale(locale) do
       mail subject: default_i18n_subject
@@ -151,8 +152,8 @@ class UserMailer < Devise::Mailer
   end
 
   def backup_ready(user, backup)
-    @resource = user
-    @backup   = backup
+    @resource = user.is_a?(User) ? user : User.find(user)
+    @backup   = backup.is_a?(Backup) ? backup : Backup.find(backup)
 
     return unless @resource.active_for_authentication?
 
@@ -164,7 +165,10 @@ class UserMailer < Devise::Mailer
   def warning(user, warning)
     @resource = user
     @warning  = warning
-    @statuses = @warning.statuses.includes(:account, :preloadable_poll, :media_attachments, active_mentions: [:account])
+    @statuses = @warning.statuses_for_review
+    report = warning.report if warning.include_rule_violations?
+    @report_category = report.category if report && !report.other?
+    @violated_rules = report.rules if report&.violation? && report.rule_ids.present?
 
     I18n.with_locale(locale) do
       mail subject: I18n.t("user_mailer.warning.subject.#{@warning.action}", acct: "@#{user.account.local_username_and_domain}")
@@ -218,8 +222,8 @@ class UserMailer < Devise::Mailer
   end
 
   def terms_of_service_changed(user, terms_of_service)
-    @resource = user
-    @terms_of_service = terms_of_service
+    @resource = user.is_a?(User) ? user : User.find(user)
+    @terms_of_service = terms_of_service.is_a?(TermsOfService) ? terms_of_service : TermsOfService.find(terms_of_service)
 
     I18n.with_locale(locale) do
       mail subject: default_i18n_subject
@@ -227,8 +231,8 @@ class UserMailer < Devise::Mailer
   end
 
   def announcement_published(user, announcement)
-    @resource = user
-    @announcement = announcement
+    @resource = user.is_a?(User) ? user : User.find(user)
+    @announcement = announcement.is_a?(Announcement) ? announcement : Announcement.find(announcement)
 
     I18n.with_locale(locale) do
       mail subject: default_i18n_subject
@@ -253,6 +257,11 @@ class UserMailer < Devise::Mailer
   end
 
   private
+
+  def welcome_tag_authors(ids)
+    rows = Account.read { |db| WelcomeMail::Queries::RecentPublicAuthors.call(db, tag_ids: ids) }
+    rows.transform_values { |authors| authors.map { |row| Account.instantiate(row.account_attributes) } }
+  end
 
   def default_devise_subject
     I18n.t(:subject, scope: ['devise.mailer', action_name])

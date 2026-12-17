@@ -25,10 +25,10 @@ class Api::V1::FeaturedTagsController < Api::BaseController
   private
 
   def set_featured_tag
-    @featured_tag = current_account.featured_tags.find(params[:id])
+    @featured_tag = FeaturedTags.find!(current_account, params[:id])
   end
 
   def set_featured_tags
-    @featured_tags = current_account.featured_tags.order(statuses_count: :desc)
+    @featured_tags = FeaturedTags.for_account(current_account, order: :statuses_count)
   end
 end

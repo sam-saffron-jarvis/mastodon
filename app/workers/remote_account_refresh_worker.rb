@@ -8,10 +8,10 @@ class RemoteAccountRefreshWorker
   sidekiq_options queue: 'pull', retry: 3
 
   def perform(id)
-    account = Account.remote.find_by(id: id)
-    return if account.nil?
+    target = AccountFederation::Actors.refresh_target(id)
+    return unless target
 
-    ActivityPub::FetchRemoteAccountService.new.call(account.uri)
+    ActivityPub::FetchRemoteAccountService.new.call(target.uri)
   rescue Mastodon::UnexpectedResponseError => e
     response = e.response
 

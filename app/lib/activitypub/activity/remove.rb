@@ -15,7 +15,7 @@ class ActivityPub::Activity::Remove < ActivityPub::Activity
     when @account.collections_url
       remove_collection
     else
-      @collection = @account.collections.find_by(uri: @json['target'])
+      @collection = Collection.owned_by_uri(account_id: @account.id, uri: @json['target'])
 
       remove_collection_item if @collection
     end
@@ -28,8 +28,7 @@ class ActivityPub::Activity::Remove < ActivityPub::Activity
 
     return unless !status.nil? && status.account_id == @account.id
 
-    pin = StatusPin.find_by(account: @account, status: status)
-    pin&.destroy!
+    StatusPins.unpin(account_id: @account.id, status_id: status.id)
   end
 
   def remove_featured_tags
@@ -37,19 +36,19 @@ class ActivityPub::Activity::Remove < ActivityPub::Activity
 
     return if name.blank?
 
-    featured_tag = FeaturedTag.by_name(name).find_by(account: @account)
-    featured_tag&.destroy!
+    featured_tag = FeaturedTags.find_by_tag_name(@account, name)
+    FeaturedTags.destroy!(featured_tag) if featured_tag
   end
 
   def remove_collection
-    collection = @account.collections.find_by(uri: value_or_id(@object))
+    collection = Collection.owned_by_uri(account_id: @account.id, uri: value_or_id(@object))
 
-    collection&.destroy!
+    collection&.destroy
   end
 
   def remove_collection_item
-    collection_item = @collection.collection_items.find_by(uri: value_or_id(@object))
+    collection_item = @collection.collection_items.by_uri(value_or_id(@object))
 
-    collection_item&.destroy!
+    collection_item&.destroy
   end
 end

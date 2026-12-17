@@ -29,8 +29,8 @@ class ResolveAccountService < BaseService
 
     # Special-case resolving invalid handles
     if @domain == 'handle.invalid'
-      account = Account.remote.find_by(id: @username)
-      return account if account.invalidated_username? && account.id.to_s == @username
+      account = AccountFederation::Actors.by_invalidated_handle(@username)
+      return account if account
     end
 
     @account ||= Account.find_remote(@username, @domain)
@@ -125,7 +125,7 @@ class ResolveAccountService < BaseService
     return false if @options[:check_delivery_availability] && !DeliveryFailureTracker.available?(@domain)
     return false if @options[:skip_webfinger]
 
-    @options[:skip_cache] || @account.nil? || @account.possibly_stale?
+    @options[:skip_cache] || @account.nil? || AccountRefresh.stale?(@account)
   end
 
   def actor_url
@@ -141,7 +141,7 @@ class ResolveAccountService < BaseService
   end
 
   def queue_deletion!
-    @account.suspend!(origin: :remote)
+    AccountLifecycle::Availability.suspend!(@account, origin: :remote)
     AccountDeletionWorker.perform_async(@account.id, { 'reserve_username' => false, 'skip_activitypub' => true })
   end
 end

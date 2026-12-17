@@ -10,7 +10,7 @@ module DomainMaterializable
   end
 
   def refresh_instances_view
-    return if domain.nil? || Instance.exists?(domain: domain)
+    return if domain.nil? || Instance.known_domain?(domain)
 
     Instance.refresh
     count_unique_subdomains!

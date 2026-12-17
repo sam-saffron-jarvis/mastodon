@@ -26,6 +26,7 @@ module Mastodon::CLI
       indices before commencing, and removes them afterward.
     LONG_DESC
     def remove
+      fail_with_message 'Run this offline database maintenance command with QSQL_AR_FREE=0.' if Mastodon::QsqlRuntime.ar_free?
       fail_with_message 'Cannot run with this batch_size setting, must be at least 1' if options[:batch_size] < 1
 
       remove_statuses
@@ -86,7 +87,7 @@ module Mastodon::CLI
       scope.reorder(nil).in_batches(of: options[:batch_size]) do |relation|
         ids        = relation.pluck(:id)
         processed += ids.count
-        removed   += Status.unscoped.where(id: ids).delete_all
+        removed   += Status.purge_ids(ids)
         progress.increment
       end
 
@@ -104,20 +105,22 @@ module Mastodon::CLI
 
       say('Beginning removal of now-orphaned media attachments to free up disk space...')
 
-      scope     = MediaAttachment.unattached.created_before(options[:days].pred.days.ago)
+      before    = options[:days].pred.days.ago
       processed = 0
       removed   = 0
-      progress  = create_progress_bar(scope.count)
+      progress  = create_progress_bar(MediaMaintenance.count_orphans(before))
 
-      scope.find_each do |media_attachment|
-        media_attachment.destroy!
+      MediaMaintenance.orphan_batches(before).each do |batch|
+        batch.each do |media_attachment|
+          media_attachment.destroy!
 
-        removed += 1
-      rescue => e
-        progress.log pastel.red("Error processing #{media_attachment.id}: #{e}")
-      ensure
-        progress.increment
-        processed += 1
+          removed += 1
+        rescue => e
+          progress.log pastel.red("Error processing #{media_attachment.id}: #{e}")
+        ensure
+          progress.increment
+          processed += 1
+        end
       end
 
       progress.stop
@@ -162,7 +165,7 @@ module Mastodon::CLI
       scope.in_batches(of: options[:batch_size]) do |relation|
         ids        = relation.pluck(:id)
         processed += ids.count
-        removed   += Conversation.unscoped.where(id: ids).delete_all
+        removed   += remove_conversation_batch(ids)
         progress.increment
       end
 
@@ -174,6 +177,13 @@ module Mastodon::CLI
     ensure
       say('Removing temporary database indices to restore write performance...')
       ActiveRecord::Base.connection.remove_index(:statuses, name: :index_statuses_conversation_id, if_exists: true)
+    end
+
+    def remove_conversation_batch(ids)
+      ActiveRecord::Base.connection.exec_delete(<<~SQL.squish, 'Prune orphan conversations', [ids.to_json])
+        DELETE FROM conversations
+        WHERE id IN (SELECT value::bigint FROM jsonb_array_elements_text($1::jsonb))
+      SQL
     end
 
     def vacuum_and_analyze_statuses

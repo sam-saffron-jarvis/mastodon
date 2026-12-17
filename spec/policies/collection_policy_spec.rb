@@ -35,7 +35,7 @@ RSpec.describe CollectionPolicy do
     end
 
     it 'denies access when owner is suspended' do
-      owner.suspend!
+      AccountLifecycle::Availability.suspend!(owner)
 
       expect(policy).to_not permit(owner, collection)
       expect(policy).to_not permit(other_user, collection)

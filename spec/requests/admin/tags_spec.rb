@@ -23,7 +23,8 @@ RSpec.describe 'Admin Tags' do
       put admin_tag_path(tag.id, params: { tag: { trendable: true, listable: false, unallowed: true } })
 
       expect(response).to have_http_status(302)
-      expect(Admin::ActionLog.pluck(:recorded_changes)).to eq([{ 'listable' => false, 'trendable' => true }])
+      expect(Admin::ActionLog.count).to eq(1)
+      expect(Admin::ActionLog.last.recorded_changes).to eq('listable' => false, 'trendable' => true)
       expect(Admin::ActionLog.last.recorded_changes).to match_json_schema('tags_format_1.0')
     end
 

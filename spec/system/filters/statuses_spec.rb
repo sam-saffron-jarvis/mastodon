@@ -4,10 +4,11 @@ require 'rails_helper'
 
 RSpec.describe 'Filters Statuses' do
   describe 'Viewing statuses under a filter' do
-    let(:filter) { Fabricate(:custom_filter, title: 'good filter') }
+    let(:user) { Fabricate(:user) }
+    let(:filter) { Fabricate(:custom_filter, account: user.account, title: 'good filter') }
 
     context 'with the filter user signed in' do
-      before { sign_in(filter.account.user) }
+      before { sign_in(user) }
 
       it 'returns a page with the status filters' do
         visit filter_statuses_path(filter)

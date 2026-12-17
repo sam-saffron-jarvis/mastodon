@@ -4,8 +4,8 @@ class Admin::Trends::Links::PreviewCardProvidersController < Admin::BaseControll
   def index
     authorize :preview_card_provider, :review?
 
-    @pending_preview_card_providers_count = PreviewCardProvider.unreviewed.async_count
-    @preview_card_providers = filtered_preview_card_providers.page(params[:page])
+    @pending_preview_card_providers_count = Trends::PreviewCardProviderFilter.new(status: :pending_review).review_count
+    @preview_card_providers = filtered_preview_card_providers_page
     @form = Trends::PreviewCardProviderBatch.new
   end
 
@@ -22,8 +22,8 @@ class Admin::Trends::Links::PreviewCardProvidersController < Admin::BaseControll
 
   private
 
-  def filtered_preview_card_providers
-    Trends::PreviewCardProviderFilter.new(filter_params).results
+  def filtered_preview_card_providers_page
+    Trends::PreviewCardProviderFilter.new(filter_params).review_page(params[:page])
   end
 
   def filter_params

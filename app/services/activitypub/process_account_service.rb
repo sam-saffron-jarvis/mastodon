@@ -7,12 +7,10 @@ class ActivityPub::ProcessAccountService < BaseService
   include Lockable
 
   MAX_PUBLIC_KEYS = 10
-  MAX_PROFILE_FIELDS = 50
   SUBDOMAINS_RATELIMIT = 10
   DISCOVERIES_PER_REQUEST = 400
 
   PROCESSING_DELAY = (30.seconds)..(10.minutes)
-  VERIFY_DELAY = 10.minutes
 
   VALID_URI_SCHEMES = %w(http https).freeze
 
@@ -44,7 +42,7 @@ class ActivityPub::ProcessAccountService < BaseService
     with_redis_lock("process_account:#{@uri}") do
       # Now that Mastodon supports renaming accounts, assume URI is the most
       # stable/trustworthy identifier.
-      @account ||= Account.remote.find_by(uri: @uri) # rubocop:disable Rails/FindByOrAssignmentMemoization
+      @account ||= AccountFederation::Actors.by_uri(@uri)
 
       # `only_key` is used to update an existing account known by its `uri`.
       # Lookup by handle and new account creation do not make sense in this case.
@@ -54,7 +52,7 @@ class ActivityPub::ProcessAccountService < BaseService
       # (typically, losing database or switching ActivityPub server implementation)
       @account ||= Account.find_remote(@username, @domain) if @webfinger_verified
 
-      @old_public_keys = @account.present? ? (@account.keypairs.pluck(:public_key) + [@account.public_key.presence].compact) : []
+      @old_public_keys = @account.present? ? (@account.public_keys_from_keypairs + [@account.public_key.presence].compact) : []
       @old_protocol = @account&.protocol
       @suspension_changed = false
       @uri_changed = @account.present? && @account.uri != @uri
@@ -93,7 +91,7 @@ class ActivityPub::ProcessAccountService < BaseService
       check_featured_collection! if @json['featured'].present?
       check_featured_tags_collection! if @json['featuredTags'].present?
       check_featured_collections_collection! if @json['featuredCollections'].present?
-      check_links! if @account.fields.any?(&:requires_verification?)
+      AccountProfiles::VerifyLinks.enqueue(@account, remote: true)
     end
 
     @account
@@ -111,7 +109,7 @@ class ActivityPub::ProcessAccountService < BaseService
     begin
       # This will be a no-op if the username and domain haven't changed
       @account.update!(username: @username, domain: @domain)
-    rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
+    rescue Mastodon::Persistence::RecordInvalid, Mastodon::Persistence::RecordNotUnique
       # This account (identified by ActivityPub `id`) is being renamed to a handle that was
       # previously known by this Mastodon server as a different account…
 
@@ -125,7 +123,7 @@ class ActivityPub::ProcessAccountService < BaseService
     conflicting_account = Account.find_remote(@username, @domain)
     return if conflicting_account.nil? || conflicting_account.local? || conflicting_account.uri == @account.uri
 
-    conflicting_account.invalidate_username!
+    conflicting_account.update_columns(username: "! #{conflicting_account.id}")
 
     AccountRefreshWorker.perform_async(conflicting_account.id, { 'request_id' => @request_id })
   end
@@ -215,7 +213,7 @@ class ActivityPub::ProcessAccountService < BaseService
     set_immediate_attributes! unless @account.suspended?
     set_fetchable_attributes! unless @only_key || @account.suspended?
 
-    @account.save_with_optional_media!
+    AccountProfiles::Media.save_with_optional_media!(@account)
   end
 
   def set_immediate_protocol_attributes!
@@ -249,7 +247,7 @@ class ActivityPub::ProcessAccountService < BaseService
     @account.display_name            = (@json['name'] || '')[0...(Account::DISPLAY_NAME_LENGTH_HARD_LIMIT)]
     @account.note                    = (@json['summary'] || '')[0...(Account::NOTE_LENGTH_HARD_LIMIT)]
     @account.locked                  = @json['manuallyApprovesFollowers'] || false
-    @account.fields                  = property_values || {}
+    @account.fields                  = AccountProfiles::Fields.from_attachments(as_array(@json['attachment']))
     @account.also_known_as           = as_array(@json['alsoKnownAs'] || []).take(Account::ALSO_KNOWN_AS_HARD_LIMIT).map { |item| value_or_id(item) }
     @account.discoverable            = @json['discoverable'] || false
     @account.indexable               = @json['indexable'] || false
@@ -261,45 +259,40 @@ class ActivityPub::ProcessAccountService < BaseService
   end
 
   def set_fetchable_key!
-    @account.keypairs.upsert_all(public_keys, unique_by: :uri)
-    @account.keypairs.where.not(uri: public_keys.pluck(:uri)).delete_all
+    Keypair.store_remote_keys(@account.id, public_keys)
+    Keypair.discard_unpublished_keys(@account.id, public_keys.pluck(:uri))
 
     # Unset legacy public key attribute
     @account.public_key = ''
   end
 
   def set_fetchable_attributes!
-    begin
-      avatar_url, avatar_description = image_url_and_description('icon')
-      @account.avatar_remote_url = avatar_url || '' unless skip_download?
-      @account.avatar = nil if @account.avatar_remote_url.blank?
-      @account.avatar_description = avatar_description || ''
-    rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
-      RedownloadAvatarWorker.perform_in(rand(PROCESSING_DELAY), @account.id)
-    end
-    begin
-      header_url, header_description = image_url_and_description('image')
-      @account.header_remote_url = header_url || '' unless skip_download?
-      @account.header = nil if @account.header_remote_url.blank?
-      @account.header_description = header_description || ''
-    rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
-      RedownloadHeaderWorker.perform_in(rand(PROCESSING_DELAY), @account.id)
-    end
+    refresh_profile_picture(:avatar, 'icon', RedownloadAvatarWorker)
+    refresh_profile_picture(:header, 'image', RedownloadHeaderWorker)
     @account.statuses_count    = outbox_total_items    if outbox_total_items.present?
     @account.following_count   = following_total_items if following_total_items.present?
     @account.followers_count   = followers_total_items if followers_total_items.present?
     @account.hide_collections  = following_private? || followers_private?
-    @account.moved_to_account  = @json['movedTo'].present? ? moved_account : nil
+    moved_to = @json['movedTo'].present? ? moved_account : nil
+    @account.moved_to_account_id = moved_to&.id
+    @account.preload_moved_to_account(moved_to) if @account.respond_to?(:preload_moved_to_account)
+  end
+
+  def refresh_profile_picture(kind, json_key, worker)
+    url, description = image_url_and_description(json_key)
+    AccountProfiles::Media.apply(@account, kind, url:, description:, skip_download: skip_download?)
+  rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
+    worker.perform_in(rand(PROCESSING_DELAY), @account.id)
   end
 
   def set_suspension!
     return if @account.suspended? && @account.suspension_origin_local?
 
     if @account.suspended? && !@json['suspended']
-      @account.unsuspend!
+      AccountLifecycle::Availability.restore!(@account)
       @suspension_changed = true
     elsif !@account.suspended? && @json['suspended']
-      @account.suspend!(origin: :remote)
+      AccountLifecycle::Availability.suspend!(@account, origin: :remote)
       @suspension_changed = true
     end
   end
@@ -332,12 +325,8 @@ class ActivityPub::ProcessAccountService < BaseService
     ActivityPub::SynchronizeFeaturedCollectionsCollectionWorker.perform_async(@account.id, @request_id)
   end
 
-  def check_links!
-    VerifyAccountLinksWorker.perform_in(rand(VERIFY_DELAY), @account.id)
-  end
-
   def process_duplicate_accounts!
-    return unless Account.where(uri: @account.uri).where.not(id: @account.id).exists?
+    return unless Account.read { |db| AccountQueries::ExistsByUriExcept.call(db, uri: @account.uri, id: @account.id) }
 
     AccountMergingWorker.perform_async(@account.id)
   end
@@ -462,13 +451,6 @@ class ActivityPub::ProcessAccountService < BaseService
     end
   end
 
-  def property_values
-    as_array(@json['attachment'])
-      .select { |attachment| attachment.is_a?(Hash) && attachment['type'] == 'PropertyValue' }
-      .take(MAX_PROFILE_FIELDS)
-      .map { |attachment| attachment.slice('name', 'value') }
-  end
-
   def mismatching_origin?(url)
     needle   = Addressable::URI.parse(url).host
     haystack = Addressable::URI.parse(@uri).host
@@ -543,7 +525,7 @@ class ActivityPub::ProcessAccountService < BaseService
   end
 
   def clear_tombstones!
-    Tombstone.where(account_id: @account.id).delete_all
+    Tombstone.delete_for_account(@account.id)
   end
 
   def protocol_changed?
@@ -566,12 +548,13 @@ class ActivityPub::ProcessAccountService < BaseService
     image_url = tag['icon']['url']
     uri       = tag['id']
     updated   = tag['updated']
-    emoji     = CustomEmoji.find_by(shortcode: shortcode, domain: @account.domain)
+    emoji     = CustomEmoji.by_shortcode(shortcode, domain: @account.domain)
 
     return unless emoji.nil? || image_url != emoji.image_remote_url || (updated && updated >= emoji.updated_at)
 
     emoji ||= CustomEmoji.new(domain: @account.domain, shortcode: shortcode, uri: uri)
     emoji.image_remote_url = image_url
+    emoji.download_image!
     emoji.save
   end
 

@@ -32,18 +32,18 @@ RSpec.describe AccountRefreshWorker do
         let(:account) { Fabricate(:remote_account, last_webfingered_at: outdated_webfinger_at) }
 
         it 'performs an account update' do
-          worker.perform(account.id)
+          worker.perform(account.id, { 'request_id' => 'incoming-request' })
 
-          expect(service).to have_received(:call)
+          expect(service).to have_received(:call).with(account, { request_id: 'incoming-request' })
         end
       end
 
       def recent_webfinger_at
-        (Account::BACKGROUND_REFRESH_INTERVAL - 3.days).ago
+        (AccountRefresh::BACKGROUND_REFRESH_INTERVAL - 3.days).ago
       end
 
       def outdated_webfinger_at
-        (Account::BACKGROUND_REFRESH_INTERVAL + 3.days).ago
+        (AccountRefresh::BACKGROUND_REFRESH_INTERVAL + 3.days).ago
       end
     end
 

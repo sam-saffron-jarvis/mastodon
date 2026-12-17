@@ -158,7 +158,7 @@ RSpec.describe ActivityPub::Activity::Update do
       end
 
       before do
-        status.update!(uri: ActivityPub::TagManager.instance.uri_for(status))
+        StatusFixture.write_row(status, uri: ActivityPub::TagManager.instance.uri_for(status))
       end
 
       it 'updates poll numbers and keeps edited nil', :aggregate_failures do
@@ -218,7 +218,7 @@ RSpec.describe ActivityPub::Activity::Update do
 
       context 'with an implicit update' do
         before do
-          status.update!(uri: ActivityPub::TagManager.instance.uri_for(status))
+          StatusFixture.write_row(status, uri: ActivityPub::TagManager.instance.uri_for(status))
         end
 
         it_behaves_like 'updates counts'
@@ -230,7 +230,7 @@ RSpec.describe ActivityPub::Activity::Update do
         let(:updated) { Time.now.utc.iso8601 }
 
         before do
-          status.update!(uri: ActivityPub::TagManager.instance.uri_for(status))
+          StatusFixture.write_row(status, uri: ActivityPub::TagManager.instance.uri_for(status))
         end
 
         it_behaves_like 'updates counts'
@@ -300,7 +300,7 @@ RSpec.describe ActivityPub::Activity::Update do
 
       context 'with an implicit update' do
         before do
-          status.update!(uri: ActivityPub::TagManager.instance.uri_for(status))
+          StatusFixture.write_row(status, uri: ActivityPub::TagManager.instance.uri_for(status))
         end
 
         it_behaves_like 'updates counts'
@@ -312,7 +312,7 @@ RSpec.describe ActivityPub::Activity::Update do
         let(:updated) { Time.now.utc.iso8601 }
 
         before do
-          status.update!(uri: ActivityPub::TagManager.instance.uri_for(status))
+          StatusFixture.write_row(status, uri: ActivityPub::TagManager.instance.uri_for(status))
         end
 
         it_behaves_like 'updates counts'

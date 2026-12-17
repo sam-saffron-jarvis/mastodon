@@ -12,7 +12,7 @@ class OAuth::TokensController < Doorkeeper::TokensController
   private
 
   def unsubscribe_for_token
-    Web::PushSubscription.where(access_token_id: token.id).delete_all
+    Web::PushSubscription.delete_for_tokens([token.id])
   end
 
   # This is used to record with which application the user was created

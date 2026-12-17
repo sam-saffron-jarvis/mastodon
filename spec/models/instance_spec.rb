@@ -5,6 +5,20 @@ require 'rails_helper'
 RSpec.describe Instance do
   before { described_class.refresh }
 
+  it 'limits fallback peer search in SQL, escapes wildcards, and excludes blocked peers from search batches', :aggregate_failures do
+    Fabricate(:account, domain: 'aa.example')
+    Fabricate(:account, domain: 'ab.example')
+    Fabricate(:account, domain: 'ac.example')
+    Fabricate(:domain_block, domain: 'ab.example')
+
+    expect(described_class.search_peer_domains('a', limit: 1)).to eq(['aa.example'])
+    expect(described_class.search_peer_domains('a', limit: 3)).to eq(%w(aa.example ac.example))
+    expect(described_class.search_peer_domains('a_', limit: 3)).to be_empty
+    batches = described_class.each_searchable_batch(batch_size: 1_000).flat_map { |batch| batch.map(&:domain) }
+    expect(batches).to include('aa.example', 'ac.example')
+    expect(batches).not_to include('ab.example')
+  end
+
   describe 'Scopes' do
     describe '#searchable' do
       let(:expected_domain) { 'host.example' }
@@ -17,7 +31,7 @@ RSpec.describe Instance do
       end
 
       it 'returns records not domain blocked' do
-        results = described_class.searchable.pluck(:domain)
+        results = described_class.public_peer_domains
 
         expect(results)
           .to include(expected_domain)
@@ -27,32 +41,35 @@ RSpec.describe Instance do
 
     describe '#matches_domain' do
       let(:host_domain) { 'host.example.com' }
-      let(:host_under_domain) { 'host_under.example.com' }
+      let(:dash_domain) { 'host-other.example.com' }
       let(:other_domain) { 'other.example' }
 
       before do
         Fabricate :account, domain: host_domain
-        Fabricate :account, domain: host_under_domain
+        Fabricate :account, domain: dash_domain
         Fabricate :account, domain: other_domain
       end
 
       it 'returns matching records' do
-        expect(described_class.matches_domain('host.exa').pluck(:domain))
+        expect(InstanceFilter.new(by_domain: 'host.exa').page(1).map(&:domain))
           .to include(host_domain)
           .and not_include(other_domain)
 
-        expect(described_class.matches_domain('ple.com').pluck(:domain))
+        expect(InstanceFilter.new(by_domain: 'ple.com').page(1).map(&:domain))
           .to include(host_domain)
           .and not_include(other_domain)
 
-        expect(described_class.matches_domain('example').pluck(:domain))
+        expect(InstanceFilter.new(by_domain: 'example').page(1).map(&:domain))
           .to include(host_domain)
           .and include(other_domain)
 
-        expect(described_class.matches_domain('host_').pluck(:domain)) # Preserve SQL wildcards
+        expect(InstanceFilter.new(by_domain: 'host_').page(1).map(&:domain)) # Preserve SQL wildcards
           .to include(host_domain)
-          .and include(host_under_domain)
+          .and include(dash_domain)
           .and not_include(other_domain)
+
+        expect(InstanceFilter.new(by_domain: 'host%example.com').page(1).map(&:domain))
+          .to contain_exactly(host_domain, dash_domain)
       end
     end
 
@@ -68,7 +85,7 @@ RSpec.describe Instance do
       end
 
       it 'returns matching instances' do
-        results = described_class.by_domain_and_subdomains('example.com').pluck(:domain)
+        results = described_class.domain_family('example.com')
 
         expect(results)
           .to include(exact_match_domain)
@@ -92,7 +109,7 @@ RSpec.describe Instance do
       end
 
       it 'returns instances with domain accounts that have follows' do
-        results = described_class.with_domain_follows(['example.host', 'other.host', 'none.host']).pluck(:domain)
+        results = described_class.domains_with_follows(['example.host', 'other.host', 'none.host'])
 
         expect(results)
           .to include(example_domain)

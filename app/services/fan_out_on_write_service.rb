@@ -3,6 +3,8 @@
 class FanOutOnWriteService < BaseService
   include Redisable
 
+  BATCH_SIZE = 1_000
+
   # Push a status into home and mentions feeds
   # @param [Status] status
   # @param [Hash] options
@@ -66,8 +68,8 @@ class FanOutOnWriteService < BaseService
   end
 
   def notify_mentioned_accounts!
-    @status.active_mentions.joins(:account).merge(Account.local).select(:id, :account_id).reorder(nil).find_in_batches do |mentions|
-      LocalNotificationWorker.push_bulk(mentions) do |mention|
+    each_recipient_batch(NotificationDelivery::Queries::LocalMentionBatch, status_id: @status.id) do |batch|
+      LocalNotificationWorker.push_bulk(batch) do |mention|
         options = { 'silenced' => true } if @options[:silenced_account_ids]&.include?(mention.account_id)
 
         [mention.account_id, mention.id, 'Mention', 'mention', options].compact
@@ -78,20 +80,20 @@ class FanOutOnWriteService < BaseService
       # This may result in duplicate update payloads, but this ensures clients
       # are aware of edits to posts only appearing in mention notifications
       # (e.g. private mentions or mentions by people they do not follow)
-      PushUpdateWorker.push_bulk(mentions.filter { |mention| subscribed_to_streaming_api?(mention.account_id) }) do |mention|
+      PushUpdateWorker.push_bulk(batch.filter { |mention| NotificationDelivery::Stream.subscribed?(mention.account_id) }) do |mention|
         [mention.account_id, @status.id, "timeline:#{mention.account_id}:notifications", { 'update' => true }]
       end
     end
   end
 
   def notify_about_update!
-    @status.reblogged_by_accounts.merge(Account.local).select(:id).reorder(nil).find_in_batches do |accounts|
-      LocalNotificationWorker.push_bulk(accounts) do |account|
-        [account.id, @status.id, 'Status', 'update']
+    Reblogs::Audience.local_author_ids(@status.id).each_slice(1_000) do |batch|
+      LocalNotificationWorker.push_bulk(batch) do |account_id|
+        [account_id, @status.id, 'Status', 'update']
       end
     end
 
-    @status.quotes.accepted.find_in_batches do |quotes|
+    Quotes::Accepted.each_recipient_batch(@status.id) do |quotes|
       LocalNotificationWorker.push_bulk(quotes) do |quote|
         [quote.account_id, quote.status_id, 'Status', 'quoted_update']
       end
@@ -99,7 +101,7 @@ class FanOutOnWriteService < BaseService
   end
 
   def deliver_to_all_followers!
-    @account.followers_for_local_distribution.select(:id).reorder(nil).find_in_batches do |followers|
+    each_recipient_batch(NotificationDelivery::Queries::LocalFollowerBatch, author_id: @account.id, active_since: User::Activity::ACTIVE_DURATION.ago) do |followers|
       FeedInsertWorker.push_bulk(followers) do |follower|
         [@status.id, follower.id, 'home', { 'update' => update? }]
       end
@@ -107,7 +109,7 @@ class FanOutOnWriteService < BaseService
   end
 
   def deliver_to_hashtag_followers!
-    TagFollow.for_local_distribution.where(tag_id: @status.tags.map(&:id)).select(:id, :account_id).reorder(nil).find_in_batches do |follows|
+    TagFollows.each_local_distribution_batch(@status.tags.map(&:id)) do |follows|
       FeedInsertWorker.push_bulk(follows) do |follow|
         [@status.id, follow.account_id, 'tags', { 'update' => update? }]
       end
@@ -115,18 +117,38 @@ class FanOutOnWriteService < BaseService
   end
 
   def deliver_to_lists!
-    @account.lists_for_local_distribution.select(:id).reorder(nil).find_in_batches do |lists|
-      FeedInsertWorker.push_bulk(lists) do |list|
-        [@status.id, list.id, 'list', { 'update' => update? }]
+    Lists::List.each_local_distribution_id_batch(@account.id) do |list_ids|
+      FeedInsertWorker.push_bulk(list_ids) do |list_id|
+        [@status.id, list_id, 'list', { 'update' => update? }]
       end
     end
   end
 
   def deliver_to_mentioned_followers!
-    @status.mentions.joins(:account).merge(@account.followers_for_local_distribution).select(:id, :account_id).reorder(nil).find_in_batches do |mentions|
+    each_recipient_batch(NotificationDelivery::Queries::MentionedLocalFollowerBatch, author_id: @account.id, status_id: @status.id,
+                                                                               active_since: User::Activity::ACTIVE_DURATION.ago) do |mentions|
       FeedInsertWorker.push_bulk(mentions) do |mention|
         [@status.id, mention.account_id, 'home', { 'update' => update? }]
       end
+    end
+  end
+
+  def each_recipient_batch(query, **binds)
+    after_id = nil
+    loop do
+      rows = Notifications.read do |db|
+        if after_id
+          query.variant(:after).call(db, **binds, after_id:, limit: BATCH_SIZE)
+        else
+          query.call(db, **binds, limit: BATCH_SIZE)
+        end
+      end
+      break if rows.empty?
+
+      yield rows
+      break if rows.size < BATCH_SIZE
+
+      after_id = rows.last.id
     end
   end
 
@@ -150,7 +172,7 @@ class FanOutOnWriteService < BaseService
   end
 
   def deliver_to_conversation!
-    AccountConversation.add_status(@account, @status) unless update?
+    AccountConversation.add_status(@account.id, @status) unless update?
   end
 
   def warm_payload_cache!
@@ -174,9 +196,5 @@ class FanOutOnWriteService < BaseService
 
   def broadcastable?
     @status.public_visibility? && !@status.reblog? && !@account.silenced?
-  end
-
-  def subscribed_to_streaming_api?(account_id)
-    redis.exists?("subscribed:timeline:#{account_id}") || redis.exists?("subscribed:timeline:#{account_id}:notifications")
   end
 end

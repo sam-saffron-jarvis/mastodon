@@ -15,23 +15,23 @@ RSpec.describe TagUnmergeWorker do
     let(:unchanged_tagged_status) { Fabricate(:status) }
 
     before do
-      tagged_status.tags << followed_tag
-      unchanged_tagged_status.tags << followed_tag
-      unchanged_tagged_status.tags << unchanged_followed_tag
+      tagged_status.add_tag(followed_tag)
+      unchanged_tagged_status.add_tag(followed_tag)
+      unchanged_tagged_status.add_tag(unchanged_followed_tag)
 
-      tag_follow = TagFollow.create_with(rate_limit: false).find_or_create_by!(tag: followed_tag, account: follower)
-      TagFollow.create_with(rate_limit: false).find_or_create_by!(tag: unchanged_followed_tag, account: follower)
+      TagFollows.find_or_create!(account: follower, tag: followed_tag)
+      TagFollows.find_or_create!(account: follower, tag: unchanged_followed_tag)
 
       FeedManager.instance.push_to_home(follower, status_from_followed, update: false)
       FeedManager.instance.push_to_home(follower, tagged_status, update: false)
       FeedManager.instance.push_to_home(follower, unchanged_tagged_status, update: false)
 
-      tag_follow.destroy!
+      TagFollows.delete_for(follower, followed_tag)
     end
 
     it 'removes the expected status from the feed' do
       expect { subject.perform(followed_tag.id, follower.id) }
-        .to change { HomeFeed.new(follower).get(10).pluck(:id) }
+        .to change { HomeFeed.new(follower).kept_rows(10).map(&:id) }
         .from([unchanged_tagged_status.id, tagged_status.id, status_from_followed.id])
         .to([unchanged_tagged_status.id, status_from_followed.id])
     end

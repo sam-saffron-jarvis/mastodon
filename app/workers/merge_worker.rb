@@ -16,7 +16,7 @@ class MergeWorker
     when 'list'
       merge_into_list!(into_id)
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 
@@ -36,7 +36,7 @@ class MergeWorker
 
   def merge_into_list!(into_list_id)
     with_primary do
-      @into_list = List.find(into_list_id)
+      @into_list = Lists::List.find!(into_list_id)
     end
 
     with_read_replica do

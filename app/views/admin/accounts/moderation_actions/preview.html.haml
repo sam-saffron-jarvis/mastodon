@@ -50,7 +50,7 @@
           %strong= t('user_mailer.warning.statuses')
 
         .strike-card__statuses-list
-          - status_map = @report.statuses.includes(:application, :media_attachments).index_by(&:id)
+          - status_map = @report.statuses_for_review.index_by(&:id)
 
           - @report.status_ids.each do |status_id|
             .strike-card__statuses-list__item

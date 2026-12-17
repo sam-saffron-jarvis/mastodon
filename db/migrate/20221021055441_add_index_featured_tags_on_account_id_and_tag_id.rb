@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
 class AddIndexFeaturedTagsOnAccountIdAndTagId < ActiveRecord::Migration[6.1]
+  # The app model is qsql-backed now; migrations must not depend on it.
+  class FeaturedTag < ApplicationRecord; end
+
   disable_ddl_transaction!
 
   def up

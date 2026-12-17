@@ -14,6 +14,6 @@ class Api::V1::FeaturedTags::SuggestionsController < Api::BaseController
   private
 
   def set_recently_used_tags
-    @recently_used_tags = Tag.suggestions_for_account(current_account).limit(RECENT_TAGS_LIMIT)
+    @recently_used_tags = TagDiscovery.suggestions(current_account.id, limit: RECENT_TAGS_LIMIT)
   end
 end

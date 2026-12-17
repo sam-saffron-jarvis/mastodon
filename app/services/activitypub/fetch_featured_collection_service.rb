@@ -35,7 +35,7 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
       next unless status&.account_id == @account.id
 
       status.id
-    rescue ActiveRecord::RecordInvalid => e
+    rescue Mastodon::Persistence::RecordInvalid => e
       Rails.logger.debug { "Invalid pinned status #{uri}: #{e.message}" }
       nil
     end
@@ -43,7 +43,7 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
     to_remove = []
     to_add    = status_ids
 
-    StatusPin.where(account: @account).pluck(:status_id).each do |status_id|
+    StatusPins.status_ids(@account.id).each do |status_id|
       if status_ids.include?(status_id)
         to_add.delete(status_id)
       else
@@ -51,10 +51,12 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
       end
     end
 
-    StatusPin.where(account: @account, status_id: to_remove).delete_all unless to_remove.empty?
+    to_remove.each do |status_id|
+      StatusPins.unpin(account_id: @account.id, status_id:)
+    end
 
     to_add.each do |status_id|
-      StatusPin.create!(account: @account, status_id: status_id)
+      StatusPins.pin!(account: @account, status_id:)
     end
   end
 
@@ -63,7 +65,7 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
     to_remove = []
     to_add    = names
 
-    FeaturedTag.where(account: @account).map(&:name).each do |name|
+    FeaturedTags.names_for(@account).each do |name|
       if names.include?(name)
         to_add.delete(name)
       else
@@ -71,16 +73,16 @@ class ActivityPub::FetchFeaturedCollectionService < BaseService
       end
     end
 
-    FeaturedTag.includes(:tag).where(account: @account, tags: { name: to_remove }).delete_all unless to_remove.empty?
+    FeaturedTags.destroy_for_tag_names(@account, to_remove)
 
     to_add.each do |name|
-      FeaturedTag.create!(account: @account, name: name)
+      FeaturedTags.create!(@account, name)
     end
   end
 
   def local_follower
     return @local_follower if defined?(@local_follower)
 
-    @local_follower = @account.followers.local.without_suspended.first
+    @local_follower = Relationships::Follows::Audience.local_follower(@account.id, available: true)
   end
 end

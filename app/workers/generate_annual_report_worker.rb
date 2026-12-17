@@ -4,12 +4,11 @@ class GenerateAnnualReportWorker
   include Sidekiq::Worker
 
   def perform(account_id, year)
-    async_refresh = AsyncRefresh.new("wrapstodon:#{account_id}:#{year}")
+    account = Account.find_by(id: account_id)
+    return true unless account
 
-    AnnualReport.new(Account.find(account_id), year).generate
-
-    async_refresh&.finish!
-  rescue ActiveRecord::RecordNotFound, ActiveRecord::RecordNotUnique
-    true
+    report = AnnualReport.new(account, year)
+    report.generate
+    AsyncRefresh.new(report.refresh_key).finish!
   end
 end

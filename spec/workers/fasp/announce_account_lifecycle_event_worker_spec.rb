@@ -45,9 +45,7 @@ RSpec.describe Fasp::AnnounceAccountLifecycleEventWorker do
   end
 
   context 'when `data_sharing` is disabled for provider' do
-    before do
-      provider.fasp_capabilities.where(name: 'data_sharing').update_all(enabled: false)
-    end
+    let(:provider) { Fabricate(:confirmed_fasp) }
 
     it 'does not send anything to the provider' do
       subject

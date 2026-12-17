@@ -15,6 +15,18 @@ RSpec.describe ResolveAccountService do
     stub_request(:get, 'https://example.com/.well-known/webfinger?resource=acct:hoge@example.com').to_return(status: 410)
   end
 
+  context 'with a placeholder handle' do
+    let(:account) { Fabricate(:remote_account) }
+
+    it 'returns only the invalidated remote account and requires a canonical numeric ID' do
+      expect(subject.call("#{account.id}@handle.invalid", skip_webfinger: true)).to be_nil
+      account.invalidate_username!
+
+      expect(subject.call("#{account.id}@handle.invalid", skip_webfinger: true)).to eq(account)
+      expect(subject.call("0#{account.id}@handle.invalid", skip_webfinger: true)).to be_nil
+    end
+  end
+
   context 'when using skip_webfinger' do
     context 'when account is known' do
       let!(:remote_account) { Fabricate(:account, username: 'foo', domain: 'ap.example.com', protocol: 'activitypub') }
@@ -210,9 +222,24 @@ RSpec.describe ResolveAccountService do
 
       expect(status.reload.account_id)
         .to eq account.id
-      expect(Account.where(uri: account.uri).count)
-        .to eq 1
+      expect(Account.find(account.id)).to eq(account)
+      expect(AccountMerge::Consolidate.duplicates_of(account)).to be_empty
     end
+  end
+
+  it 'removes other rows for the same actor URI while retaining the chosen survivor' do
+    survivor = Fabricate(:remote_account, uri: 'https://merge.test/actor')
+    duplicate = Fabricate(:remote_account)
+    # Old databases can contain duplicates; today's unique URI index forbids
+    # creating them. Supply the historical result at the lookup boundary.
+    allow(AccountMerge::Consolidate).to receive(:duplicates_of).with(survivor).and_return([duplicate])
+    status = Fabricate(:status, account: duplicate)
+
+    AccountMergingWorker.new.perform(survivor.id)
+
+    expect(Account.find(survivor.id)).to eq(survivor)
+    expect(Account.find_by(id: duplicate.id)).to be_nil
+    expect(status.reload.account_id).to eq(survivor.id)
   end
 
   context 'with an already-known acct: URI changing ActivityPub id' do

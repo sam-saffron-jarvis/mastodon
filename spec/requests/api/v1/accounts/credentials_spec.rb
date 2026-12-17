@@ -135,6 +135,19 @@ RSpec.describe 'credentials API' do
       end
     end
 
+    context 'with only one source preference' do
+      let(:params) { { source: { sensitive: false } } }
+
+      it 'does not turn omitted defaults into explicit settings', :aggregate_failures do
+        user.update!(settings_attributes: { default_sensitive: true })
+
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(user.reload.settings.as_json).to eq(default_sensitive: false)
+      end
+    end
+
     describe 'with invalid data' do
       let(:params) { { note: 'a' * 2 * Account::NOTE_LENGTH_LIMIT } }
 
@@ -177,7 +190,7 @@ RSpec.describe 'credentials API' do
       expect(user.reload)
         .to have_attributes(
           setting_default_privacy: eq('unlisted'),
-          setting_default_sensitive: be(true)
+          settings: have_attributes(default_sensitive: be(true))
         )
       expect(ActivityPub::UpdateDistributionWorker)
         .to have_enqueued_sidekiq_job(user.account_id)

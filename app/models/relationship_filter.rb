@@ -10,113 +10,55 @@ class RelationshipFilter
     location
   ).freeze
 
-  IGNORED_PARAMS = %w(relationship page).freeze
-
-  attr_reader :params, :account
-
   def initialize(account, params)
     @account = account
-    @params  = params
-
-    set_defaults!
+    @params = params.to_h.symbolize_keys
   end
 
-  def results
-    scope = scope_for('relationship', params['relationship'].to_s.strip)
-
-    params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key)
-
-      scope.merge!(scope_for(key.to_s, value.to_s.strip)) if value.present?
+  def page(number, limit:)
+    offset = ([number.to_i, 1].max - 1) * limit
+    parts, binds = predicates
+    page_parts = @params[:order].to_s.strip == 'active' ? parts + [:active] : parts
+    total, rows = Account.read do |db|
+      [RelationshipFilterQueries::Count.variant(*parts).call(db, **binds),
+       RelationshipFilterQueries::Page.variant(*page_parts).call(db, **binds, limit:, offset:)]
     end
-
-    scope
+    accounts = rows.map { |row| Account.instantiate(row.account_attributes) }
+    Kaminari.paginate_array(accounts, total_count: total, limit:, offset:)
   end
 
   private
 
-  def set_defaults!
-    params['relationship'] = 'following' if params['relationship'].blank?
-    params['order']        = 'recent' if params['order'].blank?
-  end
-
-  def scope_for(key, value)
-    case key
-    when 'relationship'
-      relationship_scope(value)
-    when 'by_domain'
-      by_domain_scope(value)
-    when 'location'
-      location_scope(value)
-    when 'status'
-      status_scope(value)
-    when 'order'
-      order_scope(value)
-    when 'activity'
-      activity_scope(value)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
-    end
-  end
-
-  def relationship_scope(value)
-    case value
-    when 'following'
-      account.following.includes(:account_stat).reorder(nil)
-    when 'followed_by'
-      account.followers.includes(:account_stat).reorder(nil)
-    when 'mutual'
-      account.followers.includes(:account_stat).reorder(nil).merge(Account.where(id: account.following))
+  def predicates
+    relationship = (@params[:relationship].presence || 'following').to_s.strip
+    case relationship
+    when 'following', 'followed_by', 'mutual'
+      binds = { account_id: @account.id }
     when 'invited'
-      Account.joins(user: :invite).merge(Invite.where(user: account.user)).includes(:account_stat).reorder(nil)
+      binds = { inviter_id: @account.user&.id }
     else
-      raise Mastodon::InvalidParameterError, "Unknown relationship: #{value}"
+      raise Mastodon::InvalidParameterError, "Unknown relationship: #{relationship}"
     end
-  end
+    parts = [relationship.to_sym]
+    @params.each do |key, raw|
+      next if raw.blank? || %i(page relationship).include?(key)
 
-  def by_domain_scope(value)
-    Account.where(domain: value)
-  end
-
-  def location_scope(value)
-    case value
-    when 'local'
-      Account.local
-    when 'remote'
-      Account.remote
-    else
-      raise Mastodon::InvalidParameterError, "Unknown location: #{value}"
+      value = raw.to_s.strip
+      case [key, value]
+      in [:by_domain, String]
+        parts << :domain
+        binds[:domain] = value
+      in [:location, 'local' | 'remote'] | [:status, 'moved' | 'primary']
+        parts << value.to_sym
+      in [:activity, 'dormant']
+        parts << :dormant
+        binds[:dormant_cutoff] = 1.month.ago
+      in [:order, 'active' | 'recent']
+        next
+      else
+        raise Mastodon::InvalidParameterError, "Unknown #{key}: #{value}"
+      end
     end
-  end
-
-  def status_scope(value)
-    case value
-    when 'moved'
-      Account.where.not(moved_to_account_id: nil)
-    when 'primary'
-      Account.where(moved_to_account_id: nil)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown status: #{value}"
-    end
-  end
-
-  def order_scope(value)
-    case value
-    when 'active'
-      Account.by_recent_status
-    when 'recent'
-      params[:relationship] == 'invited' ? Account.recent : Follow.recent
-    else
-      raise Mastodon::InvalidParameterError, "Unknown order: #{value}"
-    end
-  end
-
-  def activity_scope(value)
-    case value
-    when 'dormant'
-      Account.dormant
-    else
-      raise Mastodon::InvalidParameterError, "Unknown activity: #{value}"
-    end
+    [parts, binds]
   end
 end

@@ -38,8 +38,11 @@ class ActivityPub::SynchronizeFollowersService < BaseService
   end
 
   def remove_unexpected_local_followers!
-    @account.followers.local.where.not(id: @expected_followers_ids).reorder(nil).find_each do |unexpected_follower|
-      UnfollowService.new.call(unexpected_follower, @account)
+    rows = Account.read do |db|
+      FederationAccountQueries::UnexpectedLocalFollowerAccounts.call(db, account_id: @account.id, expected_ids: @expected_followers_ids)
+    end
+    rows.each do |row|
+      UnfollowService.new.call(Account.instantiate(row.account_attributes), @account)
     end
   end
 
@@ -49,7 +52,8 @@ class ActivityPub::SynchronizeFollowersService < BaseService
 
       if expected_follower.requested?(@account)
         # For some reason the follow request went through but we missed it
-        expected_follower.follow_requests.find_by(target_account: @account)&.authorize!
+        request = FollowRequests.find_pair(expected_follower.id, @account.id)
+        FollowRequests.authorize!(request) if request
       else
         # Since we were not aware of the follow from our side, we do not have an
         # ID for it that we can include in the Undo activity. For this reason,

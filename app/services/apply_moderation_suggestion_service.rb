@@ -1,14 +1,12 @@
 # frozen_string_literal: true
 
 class ApplyModerationSuggestionService < BaseService
-  include AccountableConcern
-
   def call(moderation_suggestion, confirm_downgrade: false, confirm: false)
     case [moderation_suggestion.target_type, moderation_suggestion.action]
     when ['domain', 'accept']
       apply_domain_accept!(moderation_suggestion)
     when ['domain', 'reject'], ['domain', 'limit']
-      apply_domain_block!(moderation_suggestion, confirm_downgrade:, confirm:)
+      apply_moderation_suggestion!(moderation_suggestion, confirm_downgrade:, confirm:)
     when ['domain', 'retract']
       apply_domain_retraction!(moderation_suggestion)
     end
@@ -54,11 +52,12 @@ class ApplyModerationSuggestionService < BaseService
     # Require explicit confirmation on block
     return :reject_confirmation_required if requires_confirmation?(domain_block) && !confirm
 
-    domain_block.save!
-    # TODO: is this the way we want to log it?
-    log_action (update ? :update : :create), domain_block, moderation_subscription_id: domain_block.moderation_subscription_id
+    ApplicationRecord.transaction do
+      domain_block.save!
+      Admin::ActionLog.create!(account_id: Account.representative.id, action: update ? 'update' : 'create', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
+      moderation_suggestion.mark_as_applied!
+    end
     DomainBlockWorker.perform_async(domain_block.id, update)
-    moderation_suggestion.mark_as_applied!
 
     :applied
   end
@@ -66,18 +65,18 @@ class ApplyModerationSuggestionService < BaseService
   def apply_domain_retraction!(moderation_suggestion)
     ApplicationRecord.transaction do
       if Rails.configuration.x.mastodon.limited_federation_mode
-        domain_allow = DomainAllow.find_by(domain: moderation_suggestion.target_key)
+        domain_allow = NativeDomainAllow.find_by(domain: moderation_suggestion.target_key)
         UnallowDomainService.new.call(domain_allow)
         # TODO: is this the way we want to log it?
-        log_action :destroy, domain_allow, moderation_subscription_id: domain_block.moderation_subscription_id
+        Admin::ActionLog.create!(account_id: Account.representative.id, action: 'destroy', target: domain_allow, moderation_subscription_id: domain_allow.moderation_subscription_id)
       else
-        domain_block = DomainBlock.find_by(domain: moderation_suggestion.target_key)
+        domain_block = DomainBlock.exact_rule(moderation_suggestion.target_key)
         UnblockDomainService.new.call(domain_block)
         # TODO: is this the way we want to log it?
-        log_action :destroy, domain_block, moderation_subscription_id: domain_block.moderation_subscription_id
+        Admin::ActionLog.create!(account_id: Account.representative.id, action: 'destroy', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
       end
 
-      mmoderation_suggestion.mark_as_applied!
+      moderation_suggestion.mark_as_applied!
     end
 
     :retracted

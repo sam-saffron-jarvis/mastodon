@@ -22,6 +22,8 @@ RSpec.describe 'Admin Users Roles' do
       expect(page)
         .to have_title I18n.t('admin.accounts.change_role.title', username: user.account.username)
 
+      expect(page).to have_select(I18n.t('simple_form.labels.user.role'), with_options: [I18n.t('admin.accounts.change_role.no_role')])
+
       # Fails to assign not allowed role
       select too_high_role.name, from: 'user_role_id'
       expect { click_on submit_button }
@@ -33,6 +35,9 @@ RSpec.describe 'Admin Users Roles' do
       select usable_role.name, from: 'user_role_id'
       expect { click_on submit_button }
         .to(change { user.reload.role_id }.to(usable_role.id))
+
+      visit admin_user_role_path(user)
+      expect(page).to have_select('user_role_id', selected: usable_role.name)
     end
   end
 end

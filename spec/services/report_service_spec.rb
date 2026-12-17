@@ -40,6 +40,15 @@ RSpec.describe ReportService do
           .to have_been_made
       end
 
+      it 'does not carry forwarding domains across calls on the same service' do
+        first = subject.call(source_account, remote_account, forward: true, forward_to_domains: ['elsewhere.example'])
+        second = subject.call(source_account, remote_account, forward: true)
+
+        expect(first).not_to be_forwarded
+        expect(second).to be_forwarded
+        expect(a_request(:post, 'http://example.com/inbox')).to have_been_made.once
+      end
+
       context 'when reporting a reply on a different remote server' do
         let(:remote_thread_account) { Fabricate(:account, domain: 'foo.com', protocol: :activitypub, inbox_url: 'http://foo.com/inbox') }
         let(:reported_status) { Fabricate(:status, account: remote_account, thread: Fabricate(:status, account: remote_thread_account)) }
@@ -49,10 +58,12 @@ RSpec.describe ReportService do
         end
 
         context 'when forward_to_domains includes both the replied-to domain and the origin domain' do
-          it 'sends ActivityPub payload to both the author of the replied-to post and the reported user' do
-            subject.call(source_account, remote_account, status_ids: [reported_status.id], forward: forward, forward_to_domains: [remote_account.domain, remote_thread_account.domain])
+          it 'sends one serialized flag to both the author of the replied-to post and the reported user' do
+            allow(subject).to receive(:serialize_payload).and_call_original
+            report = subject.call(source_account, remote_account, status_ids: [reported_status.id], forward: forward, forward_to_domains: [remote_account.domain, remote_thread_account.domain])
             expect(a_request(:post, 'http://foo.com/inbox')).to have_been_made
             expect(a_request(:post, 'http://example.com/inbox')).to have_been_made
+            expect(subject).to have_received(:serialize_payload).with(report, ActivityPub::FlagSerializer, hash_including(:account)).once
           end
         end
 
@@ -118,14 +129,14 @@ RSpec.describe ReportService do
 
     context 'when it is addressed to the reporter' do
       before do
-        status.mentions.create(account: source_account)
+        status.build_mention(account: source_account).save!
       end
 
       it 'creates a report and attaches the DM to the report' do
         expect { subject.call }
-          .to change { target_account.targeted_reports.count }.from(0).to(1)
+          .to change { Report.targeting_account(target_account.id).count }.from(0).to(1)
 
-        expect(target_account.targeted_reports.pluck(:status_ids))
+        expect(Report.targeting_account(target_account.id).pluck(:status_ids))
           .to eq [[status.id]]
       end
     end
@@ -141,14 +152,14 @@ RSpec.describe ReportService do
 
       context 'when it is addressed to the reporter' do
         before do
-          status.mentions.create(account: source_account)
+          status.build_mention(account: source_account).save!
         end
 
         it 'creates a report and attaches DM to report' do
           expect { subject.call }
-            .to change { target_account.targeted_reports.count }.from(0).to(1)
+            .to change { Report.targeting_account(target_account.id).count }.from(0).to(1)
 
-          expect(target_account.targeted_reports.pluck(:status_ids))
+          expect(Report.targeting_account(target_account.id).pluck(:status_ids))
             .to eq [[status.id]]
         end
       end
@@ -156,7 +167,7 @@ RSpec.describe ReportService do
       context 'when it is not addressed to the reporter' do
         it 'does not add the DM to the report' do
           subject.call
-          expect(target_account.targeted_reports.pluck(:status_ids)).to eq [[]]
+          expect(Report.targeting_account(target_account.id).pluck(:status_ids)).to eq [[]]
         end
       end
     end

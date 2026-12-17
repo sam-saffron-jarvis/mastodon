@@ -62,9 +62,10 @@ class StatusesController < ApplicationController
   end
 
   def set_status
-    @status = @account.statuses.find(params[:id])
+    @status = Status.find_for_account(@account.id, params[:id]) || raise(Mastodon::Persistence::RecordNotFound)
+    @status.preload_account(@account)
     authorize @status, :show?
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 

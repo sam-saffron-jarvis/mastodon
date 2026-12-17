@@ -32,9 +32,13 @@ class ActivityPub::FeaturedCollectionsController < ApplicationController
 
   def set_collections
     authorize @account, :index_collections?
-    @collections = @account.collections
-      .includes(:accepted_collection_items)
-      .page(params[:page]).per(PER_PAGE)
+    @total = Collection.owned_count(@account.id)
+    return unless page_requested?
+
+    offset = ([params[:page].to_i, 1].max - 1) * PER_PAGE
+    rows = Collection.read { |db| Admin::CollectionQueries::Page.call(db, account_id: @account.id, limit: PER_PAGE, offset:) }
+    records = rows.map { |row| Collection.instantiate(row.to_h).preload_account(@account) }
+    @collections = Kaminari.paginate_array(records, limit: PER_PAGE, offset:, total_count: @total)
   rescue Mastodon::NotPermittedError
     not_found
   end
@@ -56,7 +60,7 @@ class ActivityPub::FeaturedCollectionsController < ApplicationController
       ActivityPub::CollectionPresenter.new(
         id: ap_account_featured_collections_url(@account.id, page: params.fetch(:page, 1)),
         type: :unordered,
-        size: @account.collections.count,
+        size: @total,
         items: @collections,
         part_of: ap_account_featured_collections_url(@account.id),
         next: next_page_url,
@@ -66,7 +70,7 @@ class ActivityPub::FeaturedCollectionsController < ApplicationController
       ActivityPub::CollectionPresenter.new(
         id: ap_account_featured_collections_url(@account.id),
         type: :unordered,
-        size: @account.collections.count,
+        size: @total,
         first: ap_account_featured_collections_url(@account.id, page: 1)
       )
     end

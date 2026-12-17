@@ -6,30 +6,27 @@ class Admin::Disputes::AppealsController < Admin::BaseController
   def index
     authorize :appeal, :index?
 
-    @pending_appeals_count = Appeal.pending.async_count
-    @appeals = filtered_appeals.page(params[:page])
+    @pending_appeals_count = Appeal.pending_count
+    @appeals = Admin::AppealFilter.new(filter_params.with_defaults(status: 'pending')).page(params[:page])
   end
 
   def approve
     authorize @appeal, :approve?
-    log_action :approve, @appeal
-    ApproveAppealService.new.call(@appeal, current_account)
+    ApproveAppealService.new.call(@appeal, current_account) { log_action :approve, @appeal }
     redirect_to admin_disputes_strike_path(@appeal.strike)
   end
 
   def reject
     authorize @appeal, :reject?
-    log_action :reject, @appeal
-    @appeal.reject!(current_account)
+    ApplicationRecord.transaction do
+      @appeal.reject!(current_account)
+      log_action :reject, @appeal
+    end
     UserMailer.appeal_rejected(@appeal.account.user, @appeal).deliver_later
     redirect_to admin_disputes_strike_path(@appeal.strike)
   end
 
   private
-
-  def filtered_appeals
-    Admin::AppealFilter.new(filter_params.with_defaults(status: 'pending')).results.includes(strike: :account)
-  end
 
   def filter_params
     params.slice(:page, *Admin::AppealFilter::KEYS).permit(:page, *Admin::AppealFilter::KEYS)

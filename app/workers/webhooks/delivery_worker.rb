@@ -12,7 +12,7 @@ class Webhooks::DeliveryWorker
     @response  = nil
 
     perform_request
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

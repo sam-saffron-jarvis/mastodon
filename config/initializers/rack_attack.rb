@@ -2,71 +2,8 @@
 
 require 'doorkeeper/grape/authorization_decorator'
 
-class Rack::Attack
-  class Request
-    def authenticated_token
-      return @authenticated_token if defined?(@authenticated_token)
-
-      @authenticated_token = Doorkeeper::OAuth::Token.authenticate(
-        Doorkeeper::Grape::AuthorizationDecorator.new(self),
-        *Doorkeeper.configuration.access_token_methods
-      )
-    end
-
-    def remote_ip
-      @remote_ip ||= (@env['action_dispatch.remote_ip'] || ip).to_s
-    end
-
-    def throttleable_remote_ip
-      @throttleable_remote_ip ||= begin
-        ip = IPAddr.new(remote_ip)
-
-        if ip.ipv6?
-          ip.mask(64)
-        else
-          ip
-        end
-      end.to_s
-    end
-
-    def authenticated_user_id
-      authenticated_token&.resource_owner_id
-    end
-
-    def authenticated_token_id
-      authenticated_token&.id
-    end
-
-    def warden_user_id
-      @env['warden']&.user&.id
-    end
-
-    def unauthenticated?
-      !authenticated_user_id
-    end
-
-    def api_request?
-      path.start_with?('/api')
-    end
-
-    def path_matches?(other_path)
-      /\A#{Regexp.escape(other_path)}(\..*)?\z/ =~ path
-    end
-
-    def web_request?
-      !api_request?
-    end
-
-    def paging_request?
-      params['page'].present? || params['min_id'].present? || params['max_id'].present? || params['since_id'].present?
-    end
-
-    def normalized_email
-      CanonicalEmailBlock.canonicalize_email(params.dig('user', 'email')) if params.dig('user', 'email').present?
-    end
-  end
-
-  Rack::Attack.blocklist('deny from blocklist') do |req|
+class MastodonRequestThrottle
+  blocklist('deny from blocklist') do |req|
     IpBlock.blocked?(req.remote_ip)
   end
 

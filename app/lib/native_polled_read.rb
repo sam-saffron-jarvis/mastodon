@@ -1,0 +1,71 @@
+# frozen_string_literal: true
+
+module NativePolledRead
+  Queries = NativePolledReadQueries
+
+  module_function
+
+  def lookup(handle, viewer_id:, configuration:)
+    return unless handle.is_a?(String) && handle.bytesize <= 512 && !handle.blank?
+
+    username, domain = handle.strip.sub(/\A@/, '').split('@')
+    domain = TagManager.instance.local_domain?(domain) ? nil : TagManager.instance.normalize_domain(domain)
+    return if !username || domain == 'handle.invalid' || configuration.send(:domain_not_allowed?, domain)
+
+    Qsql.with do |db|
+      row = Queries::AccountByHandle.call(db, username: username.downcase, domain: domain&.downcase)
+      next :missing if !row || row.requested_deletion_at
+
+      render_account(db, row.id, viewer_id)
+    end
+  rescue Addressable::URI::InvalidURIError
+    nil
+  end
+
+  def credentials(user)
+    account = user.account
+    Qsql.with do |db|
+      follow_requests = nil
+      payload = render_account(db, account.id, account.id) do |batch|
+        follow_requests = batch.call(Queries::FollowRequests, account_id: account.id)
+      end
+      next unless payload
+
+      association_keys = %i(moved emojis roles fields)
+      associations = payload.extract!(*association_keys)
+      payload[:source] = {
+        privacy: user.setting_default_privacy, sensitive: user.settings.default_sensitive,
+        language: user.settings.default_language, note: account.note, fields: account.fields.map(&:to_h),
+        follow_requests_count: follow_requests.value,
+        hide_collections: account.hide_collections, discoverable: account.discoverable,
+        indexable: account.indexable, attribution_domains: account.attribution_domains,
+        quote_policy: user.setting_default_quote_policy,
+      }
+      error = user.nonfunctional_reason
+      payload[:state] = { functional: user.functional?, confirmed: user.confirmed?, approved: user.approved?,
+                          error_code: error, error: (I18n.t(error, scope: 'accounts.api_errors') unless error.nil?) }
+      payload.merge!(associations)
+      role = account.user_role
+      payload[:role] = role && { id: role.id.to_s, name: role.name, permissions: role.computed_permissions.to_s,
+                                color: role.color, highlighted: role.highlighted, collection_limit: role.collection_limit }
+      payload
+    end
+  end
+
+  def render_account(db, id, viewer_id, &enqueue)
+    render_loaded_account(db, NativeTimeline::Accounts.new(db, [id], viewer_id), id, &enqueue)
+  end
+
+  def render_loaded_account(db, accounts, id)
+    account = accounts[id]
+    return if !account || account.invalidated_username?
+
+    extras = db.pipeline do |batch|
+      results = [accounts.enqueue_emojis(batch, {}), accounts.enqueue_profile_mentions(batch)]
+      yield batch if block_given?
+      results
+    end
+    accounts.resolve_extras(*extras)
+    accounts.render(id)&.dup
+  end
+end

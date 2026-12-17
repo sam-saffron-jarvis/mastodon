@@ -13,26 +13,10 @@ module Auth::TwoFactorAuthenticationConcern
     find_user(allow_unverified: true)&.two_factor_enabled?
   end
 
-  def valid_webauthn_credential?(user, webauthn_credential)
-    user_credential = user.webauthn_credentials.find_by!(external_id: webauthn_credential.id)
-
-    begin
-      webauthn_credential.verify(
-        session[:webauthn_challenge],
-        public_key: user_credential.public_key,
-        sign_count: user_credential.sign_count
-      )
-
-      user_credential.update!(sign_count: webauthn_credential.sign_count)
-    rescue WebAuthn::Error
-      false
-    end
-  end
-
   def valid_otp_attempt?(user)
     user.validate_and_consume_otp!(user_params[:otp_attempt]) ||
       user.invalidate_otp_backup_code!(user_params[:otp_attempt])
-  rescue OpenSSL::Cipher::CipherError
+  rescue OpenSSL::Cipher::CipherError, ActiveRecord::Encryption::Errors::Decryption
     false
   end
 
@@ -50,7 +34,7 @@ module Auth::TwoFactorAuthenticationConcern
   def authenticate_with_two_factor_via_webauthn(user)
     webauthn_credential = WebAuthn::Credential.from_get(user_params[:credential])
 
-    if valid_webauthn_credential?(user, webauthn_credential)
+    if UserSecurity::SecurityKeys.verify_assertion(user.id, webauthn_credential, challenge: session[:webauthn_challenge])
       on_authentication_success(user, :webauthn)
       render json: { redirect_path: after_sign_in_path_for(user) }, status: 200
     else

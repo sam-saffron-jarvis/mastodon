@@ -16,7 +16,7 @@
     %p
       %strong= t('user_mailer.warning.statuses')
     .strike-card__statuses-list
-      - status_map = strike.statuses.includes(:application, :media_attachments).index_by(&:id)
+      - status_map = strike.statuses_for_review.index_by(&:id)
       - strike.status_ids.each do |status_id|
         .strike-card__statuses-list__item
           - if (status = status_map[status_id.to_i])

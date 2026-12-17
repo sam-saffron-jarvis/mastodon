@@ -23,7 +23,7 @@ RSpec.describe AccountMigration do
       let(:target_account) { Fabricate(:account, username: 'target', domain: 'remote.org') }
 
       before do
-        target_account.aliases.create!(acct: source_account.acct)
+        AccountAliases::Form.new(account: target_account, acct: source_account.acct).save!
 
         service_double = instance_double(ResolveAccountService)
         allow(ResolveAccountService).to receive(:new).and_return(service_double)
@@ -69,6 +69,30 @@ RSpec.describe AccountMigration do
       let(:created_at) { 150.days.ago }
 
       it { is_expected.to be_negative }
+    end
+  end
+
+  describe 'migration history and cooldown reads' do
+    it 'returns only the owner’s history in reverse ID order and keeps the last move on cooldown' do
+      account = Fabricate(:account)
+      previous = Fabricate(:account_migration, account: account, created_at: 60.days.ago)
+      recent = Fabricate(:account_migration, account: account, created_at: 1.day.ago)
+      Fabricate(:account_migration, created_at: 1.day.ago)
+
+      history = described_class.history_for_account(account.id)
+      expect(history.map(&:id)).to eq([recent.id, previous.id])
+      expect(history.first.target_account).to eq(recent.target_account)
+      expect(described_class.latest_for_account(account.id)).to eq(recent)
+      expect(described_class.cooldown_for_account(account.id)).to eq(recent)
+    end
+
+    it 'keeps history but does not distribute a Move when the destination is deleted' do
+      migration = Fabricate(:account_migration)
+      Account.by_ids(migration.target_account_id).each(&:delete)
+
+      history = described_class.history_for_account(migration.account_id)
+      expect(history.sole).to have_attributes(acct: migration.acct, target_account: nil)
+      expect(described_class.delivery_record(migration.id)).to be_nil
     end
   end
 end

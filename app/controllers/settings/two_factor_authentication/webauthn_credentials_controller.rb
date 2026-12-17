@@ -15,15 +15,13 @@ module Settings
       def new; end
 
       def options
-        current_user.update(webauthn_id: WebAuthn.generate_user_id) unless current_user.webauthn_id
-
         options_for_create = WebAuthn::Credential.options_for_create(
           user: {
             name: current_user.account.username,
             display_name: current_user.account.username,
-            id: current_user.webauthn_id,
+            id: UserSecurity::SecurityKeys.ensure_handle!(current_user),
           },
-          exclude: current_user.webauthn_credentials.pluck(:external_id),
+          exclude: WebauthnCredential.allowed_ids_for(current_user.id),
           authenticator_selection: { user_verification: 'discouraged' }
         )
 
@@ -36,23 +34,20 @@ module Settings
         webauthn_credential = WebAuthn::Credential.from_create(JSON.parse(params.require(:credential)))
 
         if webauthn_credential.verify(session[:webauthn_challenge])
-          user_credential = current_user.webauthn_credentials.build(
+          enrollment = UserSecurity::SecurityKeys.enroll(
+            current_user,
             external_id: webauthn_credential.id,
             public_key: webauthn_credential.public_key,
             nickname: params[:nickname],
             sign_count: webauthn_credential.sign_count
           )
 
-          if user_credential.save
-            if current_user.otp_backup_codes.blank?
-              @recovery_codes = current_user.generate_otp_backup_codes!
-              current_user.save!
-            end
-
-            if current_user.webauthn_credentials.size == 1
+          if enrollment.credential.persisted?
+            @recovery_codes = enrollment.recovery_codes
+            if enrollment.first_key
               UserMailer.webauthn_enabled(current_user).deliver_later!
             else
-              UserMailer.webauthn_credential_added(current_user, user_credential).deliver_later!
+              UserMailer.webauthn_credential_added(current_user, nickname: enrollment.credential.nickname).deliver_later!
             end
 
             if @recovery_codes
@@ -72,22 +67,17 @@ module Settings
       end
 
       def destroy
-        credential = current_user.webauthn_credentials.find_by(id: params[:id])
-        if credential
-          credential.destroy
-          if credential.destroyed?
-            flash[:success] = I18n.t('webauthn_credentials.destroy.success')
+        removal = UserSecurity::SecurityKeys.remove(current_user, params[:id])
+        if removal
+          flash[:success] = I18n.t('webauthn_credentials.destroy.success')
 
-            if !current_user.otp_enabled? && current_user.webauthn_credentials.empty?
-              current_user.disable_two_factor!
-              UserMailer.two_factor_disabled(current_user).deliver_later!
-            elsif current_user.webauthn_credentials.empty?
-              UserMailer.webauthn_disabled(current_user).deliver_later!
-            else
-              UserMailer.webauthn_credential_deleted(current_user, credential).deliver_later!
-            end
-          else
-            flash[:error] = I18n.t('webauthn_credentials.destroy.error')
+          case removal.event
+          when :credential_deleted
+            UserMailer.webauthn_credential_deleted(current_user, nickname: removal.credential.nickname).deliver_later!
+          when :webauthn_disabled
+            UserMailer.webauthn_disabled(current_user).deliver_later!
+          when :two_factor_disabled
+            UserMailer.two_factor_disabled(current_user).deliver_later!
           end
         else
           flash[:error] = I18n.t('webauthn_credentials.destroy.error')

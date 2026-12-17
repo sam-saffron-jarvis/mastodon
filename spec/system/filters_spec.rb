@@ -27,7 +27,7 @@ RSpec.describe 'Filters' do
       click_on I18n.t('filters.new.title')
       fill_in_filter_form
       expect { click_on I18n.t('filters.new.save') }
-        .to change { user.account.custom_filters.count }.by(1)
+        .to change { FilterRepository.new(user.account).count }.by(1)
       expect(page).to have_text(filter_title)
     end
 
@@ -48,8 +48,8 @@ RSpec.describe 'Filters' do
       end
 
       expect { click_on I18n.t('filters.new.save') }
-        .to change { user.account.custom_filters.count }.by(1)
-      expect(user.account.custom_filters.last.keywords.count).to eq(2)
+        .to change { FilterRepository.new(user.account).count }.by(1)
+      expect(FilterRepository.new(user.account).categories.last.keywords.count).to eq(2)
       expect(page)
         .to have_text(filter_title)
     end
@@ -59,7 +59,7 @@ RSpec.describe 'Filters' do
       click_on I18n.t('filters.new.title')
 
       expect { click_on I18n.t('filters.new.save') }
-        .to_not change(CustomFilter, :count)
+        .to_not(change { FilterRepository.new(user.account).count })
       expect(page)
         .to have_text("can't be blank")
     end
@@ -82,8 +82,8 @@ RSpec.describe 'Filters' do
       custom_filter_keywords_fields.last.fill_in with: 'Wilderness'
 
       expect { click_on submit_button }
-        .to change { keyword_one.reload.keyword }.to(/New value/)
-        .and(change { keyword_two.reload.keyword }.to(/Wilderness/))
+        .to change { FilterRepository.new(user.account).keyword(keyword_one.id).keyword }.to(/New value/)
+        .and(change { FilterRepository.new(user.account).keyword(keyword_two.id).keyword }.to(/Wilderness/))
 
       expect(page).to have_text(new_title)
     end
@@ -95,7 +95,7 @@ RSpec.describe 'Filters' do
       fill_in filter_title_field, with: ''
 
       expect { click_on submit_button }
-        .to_not(change { custom_filter.reload.updated_at })
+        .to_not(change { FilterRepository.new(user.account).find(custom_filter.id).updated_at })
       expect(page)
         .to have_text("can't be blank")
     end
@@ -110,7 +110,7 @@ RSpec.describe 'Filters' do
       expect(page).to have_text filter_title
       expect do
         click_on I18n.t('filters.index.delete')
-      end.to change(CustomFilter, :count).by(-1)
+      end.to change { FilterRepository.new(user.account).count }.by(-1)
 
       expect(page).to have_no_text(filter_title)
     end

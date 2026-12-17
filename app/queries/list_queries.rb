@@ -1,0 +1,266 @@
+# frozen_string_literal: true
+
+# Every list/membership statement used by the native list model. Reads lease the
+# current ApplicationRecord connection so role switching and an open Rails
+# transaction stay authoritative.
+module ListQueries
+  extend Qsql::Queries
+
+  Owned = many(<<~SQL)
+    SELECT l.* FROM lists l WHERE l.account_id = :account_id
+  SQL
+
+  # The index renders these four fields without hydrating mutable lists.
+  OwnedSummaries = many(<<~SQL).row do
+    SELECT l.id, l.title, l.replies_policy AS replies_policy_code, l.exclusive
+    FROM lists l WHERE l.account_id = :account_id
+  SQL
+    alias_method :read_attribute_for_serialization, :public_send
+
+    def self.model_name
+      Lists::List.model_name
+    end
+
+    def replies_policy
+      Lists::List::REPLIES_POLICIES.key(replies_policy_code)
+    end
+  end
+
+  OwnedById = one(<<~SQL)
+    SELECT l.* FROM lists l WHERE l.account_id = :account_id AND l.id = :id
+  SQL
+
+  FindById = one(<<~SQL)
+    SELECT l.* FROM lists l WHERE l.id = :id
+  SQL
+
+  OwnedIds = column(<<~SQL)
+    SELECT l.id FROM lists l WHERE l.account_id = :account_id ORDER BY l.id
+  SQL
+
+  OwnedCount = value(<<~SQL)
+    SELECT COUNT(*) FROM lists WHERE account_id = :account_id
+  SQL
+
+  CountWithTitle = value(<<~SQL)
+    SELECT COUNT(*) FROM lists WHERE title = :title
+  SQL
+
+  OwnedByTitle = one(<<~SQL)
+    SELECT l.* FROM lists l
+    WHERE l.account_id = :account_id AND l.title IS NOT DISTINCT FROM :title
+    LIMIT 1
+  SQL
+
+  # Stock where.not(title: titles) handles nil with IS NULL. Titles are NOT
+  # NULL, so ignore nil array elements instead of poisoning the comparisons.
+  OwnedIdsExceptTitles = column(<<~SQL)
+    SELECT l.id FROM lists l
+    WHERE l.account_id = :account_id AND l.title <> ALL(array_remove(:titles::varchar[], NULL))
+    ORDER BY l.id
+  SQL
+
+  MembershipTarget = one <<~SQL
+    SELECT id, suspended_at FROM accounts WHERE id = :id AND requested_deletion_at IS NULL
+  SQL
+
+  # The stock account-lists endpoint: lists containing the target account, owned
+  # by the viewer. No sort and no follow filter (pending memberships count too).
+  OwnedWithMember = many(<<~SQL)
+    SELECT l.* FROM lists l
+    INNER JOIN list_accounts la ON la.list_id = l.id
+    WHERE l.account_id = :account_id AND la.account_id = :target_id
+  SQL
+
+  OwnedIdsWithMember = column(<<~SQL)
+    SELECT l.id FROM lists l
+    INNER JOIN list_accounts la ON la.list_id = l.id
+    WHERE l.account_id = :account_id AND la.account_id = :target_id
+  SQL
+
+  # Select Accounts in the membership query rather than fetching them again
+  # by ID. Visibility is applied before the limit, like the stock association.
+  fragment :members, <<~SQL
+    SELECT to_jsonb(a) - 'private_key' AS account_attributes,
+           to_jsonb(stats) AS stat_attributes, to_jsonb(owner) AS owner_attributes
+    FROM accounts a
+    INNER JOIN list_accounts m ON m.account_id = a.id
+    LEFT JOIN account_stats stats ON stats.account_id = a.id
+    LEFT JOIN LATERAL (
+      SELECT id, account_id, role_id, settings FROM users WHERE account_id = a.id ORDER BY id LIMIT 1
+    ) owner ON a.domain IS NULL
+    WHERE m.list_id = :list_id AND a.suspended_at IS NULL AND a.requested_deletion_at IS NULL
+  SQL
+
+  MemberPage = many(<<~SQL)
+    {members} /*before*/ /*after*/
+    ORDER BY a.id DESC
+    LIMIT :limit
+  SQL
+  MemberPage
+    .optional(:before, 'AND a.id < :max_id')
+    .optional(:after, 'AND a.id > :since_id')
+
+  # The unlimited stock arm has no order and no limit.
+  Members = many('{members}')
+
+  ActiveMemberIdsForAccounts = column(<<~SQL)
+    SELECT la.account_id FROM list_accounts la
+    WHERE la.list_id = :list_id AND la.account_id = ANY(:account_ids::bigint[])
+      AND la.follow_id IS NOT NULL
+  SQL
+
+  MemberAccountIds = column(<<~SQL)
+    SELECT la.account_id FROM list_accounts la WHERE la.list_id = :list_id
+  SQL
+
+  MembershipExists = value(<<~SQL)
+    SELECT 1 AS one FROM list_accounts WHERE list_id = :list_id AND account_id = :account_id LIMIT 1
+  SQL
+
+  MembershipExistsForAccountTitle = value(<<~SQL)
+    SELECT 1 AS one FROM list_accounts la
+    INNER JOIN lists l ON l.id = la.list_id
+    WHERE la.account_id = :account_id AND l.title = :title
+    LIMIT 1
+  SQL
+
+  MembershipExistsById = value(<<~SQL)
+    SELECT 1 AS one FROM list_accounts WHERE id = :id LIMIT 1
+  SQL
+
+  MembershipById = one(<<~SQL)
+    SELECT la.id, la.list_id, la.account_id, la.follow_id, la.follow_request_id
+    FROM list_accounts la WHERE la.id = :id
+  SQL
+
+  InsertList = one(<<~SQL)
+    INSERT INTO lists (account_id, title, replies_policy, exclusive, created_at, updated_at)
+    VALUES (:account_id, :title, :replies_policy, :exclusive, :now, :now)
+    RETURNING *
+  SQL
+
+  UpdateList = one(<<~SQL)
+    UPDATE lists
+    SET updated_at = :now /*title*/ /*replies_policy*/ /*exclusive*/
+    WHERE id = :list_id AND account_id = :account_id
+    RETURNING *
+  SQL
+  UpdateList
+    .optional(:title, ', title = :title')
+    .optional(:replies_policy, ', replies_policy = :replies_policy')
+    .optional(:exclusive, ', exclusive = :exclusive')
+
+  LockOwnedId = value(<<~SQL)
+    SELECT id FROM lists WHERE id = :id AND account_id = :account_id FOR UPDATE
+  SQL
+
+  DeleteMembershipsForListAccounts = exec(<<~SQL)
+    DELETE FROM list_accounts
+    WHERE list_id = :list_id AND account_id = ANY(:account_ids::bigint[])
+  SQL
+
+  PURGE_BATCH_SIZE = 1_000
+  fragment :purge_batch_size, PURGE_BATCH_SIZE.to_s
+
+  PurgeMembershipIds = column(<<~SQL)
+    SELECT id FROM list_accounts WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT {purge_batch_size}
+  SQL
+  PurgeMembershipIds.optional(:after, 'AND id > :after_id')
+
+  PurgeMembershipBatch = exec(<<~SQL)
+    DELETE FROM list_accounts WHERE account_id = :account_id AND id = ANY(:ids::bigint[])
+  SQL
+
+  PurgeOwnedIds = column(<<~SQL)
+    SELECT id FROM lists WHERE account_id = :account_id /*after*/ ORDER BY id LIMIT {purge_batch_size}
+  SQL
+  PurgeOwnedIds.optional(:after, 'AND id > :after_id')
+
+  PurgeOwnedBatch = exec(<<~SQL)
+    DELETE FROM lists WHERE account_id = :account_id AND id = ANY(:ids::bigint[])
+  SQL
+
+  PurgeFeedIds = column(<<~SQL)
+    SELECT id FROM lists WHERE account_id = :account_id
+  SQL
+
+  DeleteMembershipsForOwnedLists = exec(<<~SQL)
+    DELETE FROM list_accounts
+    WHERE list_id IN (SELECT id FROM lists WHERE account_id = :account_id)
+  SQL
+
+  DeleteList = exec(<<~SQL)
+    DELETE FROM lists WHERE id = :list_id AND account_id = :account_id
+  SQL
+
+  InsertMembership = value(<<~SQL)
+    INSERT INTO list_accounts (list_id, account_id, follow_id, follow_request_id)
+    VALUES (:list_id, :account_id, :follow_id, :follow_request_id)
+    RETURNING id
+  SQL
+
+  AllMemberships = many(<<~SQL)
+    SELECT la.id, la.list_id, la.account_id, la.follow_id, la.follow_request_id
+    FROM list_accounts la ORDER BY la.id
+  SQL
+
+  MembershipRowsForList = many(<<~SQL)
+    SELECT la.id, la.list_id, la.account_id, la.follow_id, la.follow_request_id
+    FROM list_accounts la WHERE la.list_id = :list_id
+  SQL
+
+  MembershipRowsForAccount = many(<<~SQL)
+    SELECT la.id, la.list_id, la.account_id, la.follow_id, la.follow_request_id
+    FROM list_accounts la WHERE la.account_id = :account_id ORDER BY la.id
+  SQL
+
+  ReassignMembershipsForFollows = exec(<<~SQL)
+    UPDATE list_accounts SET account_id = :account_id
+    WHERE follow_id = ANY(:follow_ids::bigint[])
+  SQL
+
+  # Exact stock relation: membership of the account, active follow or self-owned,
+  # limited to owners whose user signed in within User::ACTIVE_DURATION.
+  LocalDistribution = many(<<~SQL)
+    SELECT l.*
+    FROM lists l
+    INNER JOIN list_accounts la ON la.list_id = l.id
+    INNER JOIN accounts a ON a.id = l.account_id
+    INNER JOIN users u ON u.account_id = a.id
+    WHERE la.account_id = :account_id
+      AND (la.follow_id IS NOT NULL OR l.account_id = :account_id)
+      AND u.current_sign_in_at >= :active_since
+    ORDER BY l.id
+  SQL
+
+  LocalDistributionIds = column(<<~SQL)
+    SELECT l.id
+    FROM lists l
+    INNER JOIN list_accounts la ON la.list_id = l.id
+    INNER JOIN accounts a ON a.id = l.account_id
+    INNER JOIN users u ON u.account_id = a.id
+    WHERE la.account_id = :account_id
+      AND (la.follow_id IS NOT NULL OR l.account_id = :account_id)
+      AND u.current_sign_in_at >= :active_since
+      /*after*/
+    ORDER BY l.id ASC
+    LIMIT :limit
+  SQL
+  LocalDistributionIds.optional(:after, 'AND l.id > :after_id')
+
+  KnownFeedIds = column(<<~SQL)
+    SELECT l.id FROM lists l
+    WHERE l.id = ANY(:ids::bigint[])
+      AND l.account_id IN (
+        SELECT u.account_id FROM users u
+        WHERE u.confirmed_at IS NOT NULL AND u.current_sign_in_at >= :cutoff
+      )
+  SQL
+
+  def self.db(&block)
+    Mastodon::Persistence.with_pg_errors(translate_cancellation: false) do
+      Qsql.source.with(connection_owner: ApplicationRecord, &block)
+    end
+  end
+end

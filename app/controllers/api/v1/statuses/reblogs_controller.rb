@@ -16,27 +16,15 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
       @status = ReblogService.new.call(current_account, @reblog, reblog_params)
     end
 
-    render json: @status, serializer: REST::StatusSerializer
+    render json: @status, serializer: REST::StatusSerializer, bookmark_flags: {}
   end
 
   def destroy
-    @status = current_account.statuses.find_by(reblog_of_id: params[:status_id])
-
-    if @status
-      authorize @status, :unreblog?
-      @reblog = @status.reblog
-      count = [@reblog.reblogs_count - 1, 0].max
-      @status.discard
-      RemovalWorker.perform_async(@status.id)
-    else
-      @reblog = Status.find(params[:status_id])
-      count = @reblog.reblogs_count
-      authorize @reblog, :show?
-    end
-
-    relationships = StatusRelationshipsPresenter.new([@status], current_account.id, reblogs_map: { @reblog.id => false }, attributes_map: { @reblog.id => { reblogs_count: count } })
-    render json: @reblog, serializer: REST::StatusSerializer, relationships: relationships
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+    result = Reblogs::Undo.new.call(current_account, params[:status_id])
+    original = result.original
+    relationships = StatusRelationshipsPresenter.new([result.owned_boost], current_account.id, reblogs_map: { original.id => false }, attributes_map: { original.id => { reblogs_count: result.count } })
+    render json: original, serializer: REST::StatusSerializer, relationships: relationships
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 
@@ -45,7 +33,7 @@ class Api::V1::Statuses::ReblogsController < Api::V1::Statuses::BaseController
   def set_reblog
     @reblog = Status.find(params[:status_id])
     authorize @reblog, :show?
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 

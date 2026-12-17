@@ -17,6 +17,22 @@ RSpec.describe UpdateCollectionService do
           .and enqueue_sidekiq_job(ActivityPub::CollectionRawDistributionWorker)
       end
 
+      it 'queues only accepted local members in position order without loading membership rows' do
+        first = Fabricate(:collection_item, collection:, position: 1)
+        collection_item.update!(position: 2)
+        Fabricate(:collection_item, collection:, position: 3, state: :pending)
+        Fabricate(:collection_item, collection:, position: 4, account: Fabricate(:remote_account))
+        allow(CollectionItem).to receive(:instantiate).and_call_original
+
+        NotifyOfCollectionUpdateService.new.call(collection, changed: true)
+
+        expect(CollectionItem).not_to have_received(:instantiate)
+        expect(LocalNotificationWorker.jobs.pluck('args')).to eq([
+          [first.account_id, collection.id, 'Collection', 'collection_update'],
+          [collection_item.account_id, collection.id, 'Collection', 'collection_update'],
+        ])
+      end
+
       context 'when nothing changed' do
         it 'does not federate an activity' do
           subject.call(collection, { name: collection.name })

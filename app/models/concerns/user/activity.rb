@@ -11,18 +11,16 @@ module User::Activity
   # amount of background processing that happens when people become active.
   ACTIVE_DURATION = ENV.fetch('USER_ACTIVE_DAYS', 7).to_i.days
 
-  included do
-    scope :signed_in_recently, -> { where(current_sign_in_at: ACTIVE_DURATION.ago..) }
-    scope :not_signed_in_recently, -> { where(current_sign_in_at: ...ACTIVE_DURATION.ago) }
+  class_methods do
+    def each_earlier_sign_in
+      return enum_for(__method__) unless block_given?
+
+      each_user_batch(UserQueries::EarlierSignInsBatch, cutoff: ACTIVE_DURATION.ago) { |row| yield instantiate(row.user_attributes) }
+    end
   end
 
   def signed_in_recently?
     current_sign_in_at.present? && current_sign_in_at >= ACTIVE_DURATION.ago
   end
 
-  private
-
-  def inactive_since_duration?
-    last_sign_in_at < ACTIVE_DURATION.ago
-  end
 end

@@ -9,15 +9,20 @@ class Scheduler::RepairRemoteCollectionsScheduler
   sidekiq_options retry: 0, lock: :until_executed, lock_ttl: 1.day.to_i
 
   def perform
-    max_id = Collection.maximum(:id)
+    max_id = Collection.read { |db| CollectionMaintenanceQueries::MaxId.call(db) }
     last_known_good = redis.get('remote_collection_repair:last_known_good')
 
-    affected_collections = Collection.joins(:account).where(local: false)
-      .where("substring(collections.uri from '/ap/users/\\d+/') != substring(accounts.collections_url from '/ap/users/\\d+/')")
-    affected_collections = affected_collections.where(id: last_known_good...) if last_known_good
+    query = CollectionMaintenanceQueries::AffectedRemoteCollections
+    binds = {}
+    if last_known_good.present?
+      query = query.variant(:from_id)
+      binds[:from_id] = last_known_good.to_i
+    end
+    rows = Collection.read { |db| query.call(db, **binds) }
 
     successful = true
-    affected_collections.find_each do |collection|
+    rows.each do |row|
+      collection = Collection.instantiate(row.to_h.stringify_keys)
       json = fetch_resource(collection.uri)
       if json.nil? || !json.is_a?(Hash) || !json.key?('attributedTo')
         successful = false

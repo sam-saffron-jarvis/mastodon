@@ -9,7 +9,7 @@ class Api::V1::FiltersController < Api::BaseController
   before_action -> { doorkeeper_authorize! :write, :'write:filters' }, except: [:index, :show]
   before_action :require_user!
   before_action :set_filters, only: :index
-  before_action :set_filter, only: [:show, :update, :destroy]
+  before_action :set_filter, only: :show
 
   def index
     render json: @filters, each_serializer: REST::V1::FilterSerializer
@@ -20,39 +20,34 @@ class Api::V1::FiltersController < Api::BaseController
   end
 
   def create
-    ApplicationRecord.transaction do
-      filter_category = current_account.custom_filters.create!(filter_params)
-      @filter = filter_category.keywords.create!(keyword_params)
-    end
+    @filter = filter_repository.create_legacy!(filter_params, keyword_params)
 
     render json: @filter, serializer: REST::V1::FilterSerializer
   end
 
   def update
-    ApplicationRecord.transaction do
-      @filter.update!(keyword_params)
-      @filter.custom_filter.assign_attributes(filter_params)
-      raise Mastodon::ValidationError, I18n.t('filters.errors.deprecated_api_multiple_keywords') if @filter.custom_filter.changed? && @filter.custom_filter.keywords.many?
-
-      @filter.custom_filter.save!
-    end
+    @filter = filter_repository.update_legacy!(params[:id], filter_params, keyword_params)
 
     render json: @filter, serializer: REST::V1::FilterSerializer
   end
 
   def destroy
-    @filter.destroy!
+    filter_repository.destroy_keyword!(params[:id])
     render_empty
   end
 
   private
 
   def set_filters
-    @filters = CustomFilterKeyword.includes(:custom_filter).where(custom_filter: { account: current_account })
+    @filters = filter_repository.legacy_keywords
   end
 
   def set_filter
-    @filter = CustomFilterKeyword.includes(:custom_filter).where(custom_filter: { account: current_account }).find(params[:id])
+    @filter = filter_repository.legacy_keyword(params[:id])
+  end
+
+  def filter_repository
+    @filter_repository ||= FilterRepository.new(current_account)
   end
 
   def resource_params

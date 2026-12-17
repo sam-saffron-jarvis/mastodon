@@ -25,7 +25,7 @@ module Admin
     end
 
     def set_user
-      @user = Account.find(params[:account_id]).user || raise(ActiveRecord::RecordNotFound)
+      @user = Account.find(params[:account_id]).user || raise(Mastodon::Persistence::RecordNotFound)
     end
   end
 end

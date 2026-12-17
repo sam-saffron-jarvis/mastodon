@@ -43,8 +43,8 @@ class ActivityPub::Activity::Delete < ActivityPub::Activity
   end
 
   def delete_status
-    @status   = Status.find_by(uri: object_uri, account: @account)
-    @status ||= Status.find_by(uri: @object['atomUri'], account: @account) if @object.is_a?(Hash) && @object['atomUri'].present?
+    @status   = Posting::FederatedUri.find_by_author(@account.id, object_uri)
+    @status ||= Posting::FederatedUri.find_by_author(@account.id, @object['atomUri']) if @object.is_a?(Hash) && @object['atomUri'].present?
 
     return if @status.nil?
 
@@ -56,7 +56,7 @@ class ActivityPub::Activity::Delete < ActivityPub::Activity
   end
 
   def revoke_quote
-    @quote = Quote.find_by(approval_uri: object_uri, quoted_account: @account, state: [:pending, :accepted])
+    @quote = Quote.find_revocable_approval(object_uri, quoted_account_id: @account.id)
     return if @quote.nil?
 
     ActivityPub::Forwarder.new(@account, @options[:forwardable_json], @quote.status).forward! if @quote.status.present?
@@ -74,6 +74,6 @@ class ActivityPub::Activity::Delete < ActivityPub::Activity
   def feature_authorization_from_object
     return @collection_item if instance_variable_defined?(:@collection_item)
 
-    @collection_item = CollectionItem.local.find_by(approval_uri: value_or_id(@object), account_id: @account.id)
+    @collection_item = CollectionItem.local_authorization(approval_uri: value_or_id(@object), account_id: @account.id)
   end
 end

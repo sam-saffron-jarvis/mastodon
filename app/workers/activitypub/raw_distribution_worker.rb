@@ -16,7 +16,7 @@ class ActivityPub::RawDistributionWorker
     @exclude_inboxes = exclude_inboxes
 
     distribute!
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 
@@ -39,7 +39,7 @@ class ActivityPub::RawDistributionWorker
   end
 
   def inboxes
-    @inboxes ||= @account.followers.inboxes - @exclude_inboxes
+    @inboxes ||= Relationships::Follows::Audience.inboxes(@account.id) - @exclude_inboxes
   end
 
   def options

@@ -91,6 +91,55 @@ RSpec.describe 'Interaction policies' do
       end
     end
 
+    context 'when the post changes after lookup' do
+      def after_lookup(&change)
+        expect(Status).to receive(:find).with(status.id.to_s).once.and_wrap_original do |find, id|
+          find.call(id).tap { change.call }
+        end
+      end
+
+      it 'does not enable quotes after a post becomes private', :aggregate_failures do
+        after_lookup { StatusFixture.write_row(status, visibility: :private) }
+        subject
+
+        expect(response).to have_http_status(200)
+        expect(status.reload).to have_attributes(visibility: 'private', quote_approval_policy: 0)
+        expect(DistributionWorker).not_to have_enqueued_sidekiq_job
+        expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job
+      end
+
+      it 'cannot change the policy of a post transferred to a different author', :aggregate_failures do
+        new_author = Fabricate(:account)
+        after_lookup { StatusFixture.write_row(status, account_id: new_author.id) }
+        subject
+
+        expect(response).to have_http_status(404)
+        expect(status.reload).to have_attributes(account_id: new_author.id, quote_approval_policy: 0)
+        expect(DistributionWorker).not_to have_enqueued_sidekiq_job
+        expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job
+      end
+    end
+
+    context 'when the status fails validation' do
+      before do
+        StatusFixture.write_row(status, text: 'a' * (StatusLengthValidator::MAX_CHARS + 1))
+      end
+
+      it 'rejects the change and does not schedule distribution jobs' do
+        expect { subject }
+          .to_not(change { status.reload.quote_approval_policy }.from(0))
+
+        expect(response).to have_http_status(422)
+        expect(response.content_type)
+          .to start_with('application/json')
+
+        expect(DistributionWorker)
+          .to_not have_enqueued_sidekiq_job
+        expect(ActivityPub::StatusUpdateDistributionWorker)
+          .to_not have_enqueued_sidekiq_job
+      end
+    end
+
     context 'when trying to change the interaction policy of a private post' do
       let(:status) { Fabricate(:status, account: user.account, visibility: :private) }
       let(:params) { { quote_approval_policy: 'public' } }

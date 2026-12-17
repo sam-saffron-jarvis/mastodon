@@ -12,7 +12,7 @@ RSpec.describe 'Admin::Reset' do
       expect { submit_reset }
         .to send_email(to: account.user.email, subject: password_change_subject)
         .and send_email(to: account.user.email, subject: reset_instructions_subject)
-    end.to change(Admin::ActionLog.where(target: account.user), :count).by(1)
+    end.to change { Admin::ActionLog.count_for_target(account.user) }.by(1)
 
     expect(page)
       .to have_text(account.username)

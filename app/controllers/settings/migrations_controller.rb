@@ -8,11 +8,11 @@ class Settings::MigrationsController < Settings::BaseController
   before_action :set_cooldown
 
   def show
-    @migration = current_account.migrations.build
+    @migration = AccountMigration.new(account: current_account)
   end
 
   def create
-    @migration = current_account.migrations.build(resource_params)
+    @migration = AccountMigration.new(resource_params.to_h.merge(account: current_account))
 
     if @migration.save_with_challenge(current_user)
       MoveService.new.call(@migration)
@@ -31,11 +31,11 @@ class Settings::MigrationsController < Settings::BaseController
   end
 
   def set_migrations
-    @migrations = current_account.migrations.includes(:target_account).order(id: :desc).reject(&:new_record?)
+    @migrations = AccountMigration.history_for_account(current_account.id)
   end
 
   def set_cooldown
-    @cooldown = current_account.migrations.within_cooldown.first
+    @cooldown = AccountMigration.cooldown_for_account(current_account.id)
   end
 
   def on_cooldown?

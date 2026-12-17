@@ -33,6 +33,42 @@ RSpec.describe 'API V1 Trends Statuses' do
           .to start_with('application/json')
       end
 
+      it 'applies per-author maximum scores before pagination, even if the maximum is unapproved' do
+        author = Fabricate(:account)
+        trend_for(Fabricate(:status, account: author), score: 100, allowed: false)
+        trend_for(Fabricate(:status, account: author), score: 90)
+        first = Fabricate(:status)
+        second = Fabricate(:status, account: first.account)
+        trend_for(first, score: 20)
+        trend_for(second, score: 20)
+        trend_for(Fabricate(:status, account: first.account), score: 10)
+
+        get '/api/v1/trends/statuses', params: { limit: 2 }
+
+        expect(response).to have_http_status(200)
+        expect(response.parsed_body.pluck('id')).to contain_exactly(first.id.to_s, second.id.to_s)
+      end
+
+      it 'does not expose stale trends for private posts or authors no longer eligible' do
+        private_status = Fabricate(:status, visibility: :private)
+        undiscoverable_status = Fabricate(:status, account: Fabricate(:account, discoverable: false))
+        suspended_status = Fabricate(:status, account: Fabricate(:account, suspended: true))
+        public_status = Fabricate(:status)
+        trend_for(private_status, score: 100)
+        trend_for(undiscoverable_status, score: 90)
+        trend_for(suspended_status, score: 80)
+        trend_for(public_status, score: 10)
+
+        get '/api/v1/trends/statuses', params: { limit: 1 }
+
+        expect(response).to have_http_status(200)
+        expect(response.parsed_body.pluck('id')).to eq([public_status.id.to_s])
+      end
+
+      def trend_for(status, score:, allowed: true)
+        Fabricate(:status_trend, status: status, account: status.account, score: score, allowed: allowed)
+      end
+
       def prepare_trends
         Fabricate.times(3, :status, trendable: true, language: 'en').each do |status|
           2.times { |i| Trends.statuses.add(status, i) }
@@ -49,7 +85,7 @@ RSpec.describe 'API V1 Trends Statuses' do
             status_stat.favourites_count = 0
             status_stat.untrusted_reblogs_count = 1_000_000_000
             status_stat.untrusted_favourites_count = 1_000_000_000
-            status_stat.save
+            StatusFixture.counts(status_stat)
           end
           real_remote_account = Fabricate(:account, domain: 'other.com')
           real_status = Fabricate(:status, account: real_remote_account, text: 'I make real friends online', trendable: true, language: 'en')
@@ -58,7 +94,7 @@ RSpec.describe 'API V1 Trends Statuses' do
             status_stat.favourites_count = 10
             status_stat.untrusted_reblogs_count = 10
             status_stat.untrusted_favourites_count = 10
-            status_stat.save
+            StatusFixture.counts(status_stat)
           end
           Trends.statuses.add(fake_status, 100)
           Trends.statuses.add(real_status, 101)

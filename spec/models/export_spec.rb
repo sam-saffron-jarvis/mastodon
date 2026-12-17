@@ -23,12 +23,11 @@ RSpec.describe Export do
       bookmark_of_soft_deleted.status.discard
     end
 
-    it 'returns a csv of bookmarks' do
-      expect(export)
-        .to contain_exactly(
-          [ActivityPub::TagManager.instance.uri_for(bookmark.status)],
-          [ActivityPub::TagManager.instance.uri_for(second_bookmark.status)]
-        )
+    it 'returns a csv of bookmarks in descending bookmark order' do
+      expect(export).to eq([
+        [ActivityPub::TagManager.instance.uri_for(second_bookmark.status)],
+        [ActivityPub::TagManager.instance.uri_for(bookmark.status)],
+      ])
     end
   end
 
@@ -77,21 +76,35 @@ RSpec.describe Export do
   end
 
   describe '#to_lists_csv' do
-    before do
-      target_accounts.each do |target_account|
-        account.follow!(target_account)
-        Fabricate(:list, account: account).accounts << target_account
-      end
+    it 'exports only owned memberships and their handles in one projected statement', :aggregate_failures do
+      local, remote = target_accounts
+      account.follow!(local)
+      fabricate_follow_request(account: account, target_account: remote)
+      list = Fabricate(:list, account: account, title: 'A, list')
+      list.add_members!([local, remote])
+      Fabricate(:list, account: account, title: 'Empty list')
+      foreign = Fabricate(:list, account: remote, title: 'Foreign list')
+      foreign.add_members!(remote)
+      remote.update_column(:requested_deletion_at, Time.current)
+
+      csv = nil
+      expect(statement_dispatches { csv = subject.to_lists_csv }).to eq(1)
+      expect(CSV.parse(csv)).to contain_exactly(['A, list', local.local_username_and_domain], ['A, list', 'one@local.host'])
     end
 
-    let(:export) { CSV.parse(subject.to_lists_csv) }
+    it 'continues across lists and within a list without repeating members', :aggregate_failures do
+      stub_const('Lists::Export::BATCH_SIZE', 2)
+      first = Fabricate(:list, account: account, title: 'First')
+      second = Fabricate(:list, account: account, title: 'Second')
+      target_accounts.each { |member| account.follow!(member) }
+      first.add_members!([account, *target_accounts])
+      second.add_members!(account)
 
-    it 'returns a csv of the lists' do
-      expect(export)
-        .to contain_exactly(
-          include('one@local.host'),
-          include(be_present)
-        )
+      expected = [account, *target_accounts].sort_by(&:id).map do |member|
+        ['First', member.local? ? member.local_username_and_domain : member.acct]
+      end
+      expected << ['Second', account.local_username_and_domain]
+      expect(CSV.parse(subject.to_lists_csv)).to eq(expected)
     end
   end
 

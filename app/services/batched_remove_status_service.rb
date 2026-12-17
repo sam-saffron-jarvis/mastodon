@@ -8,33 +8,31 @@ class BatchedRemoveStatusService < BaseService
   # @param [Hash] options
   # @option [Boolean] :skip_side_effects Do not modify feeds and send updates to streaming API
   def call(statuses, **options)
-    ActiveRecord::Associations::Preloader.new(
-      records: statuses,
-      associations: options[:skip_side_effects] ? :reblogs : [:account, :tags, reblogs: :account]
-    ).call
-
-    statuses_and_reblogs = statuses.flat_map { |status| [status] + status.reblogs }
+    statuses_and_reblogs = statuses.flat_map { |status| [status] + Reblogs::Removal.kept_boosts_for(status.id) }
 
     # The conversations for direct visibility statuses also need
     # to be manually updated. This part is not efficient but we
     # rely on direct visibility statuses being relatively rare.
     statuses_with_account_conversations = statuses.select(&:direct_visibility?)
-
-    ActiveRecord::Associations::Preloader.new(
-      records: statuses_with_account_conversations,
-      associations: [mentions: :account]
-    ).call
-
-    statuses_with_account_conversations.each(&:unlink_from_conversations!)
+    statuses_with_account_conversations.each { |status| AccountConversations::RemoveStatus.call(status) }
 
     # We do not batch all deletes into one to avoid having a long-running
     # transaction lock the database, but we use the delete method instead
     # of destroy to avoid all callbacks. We rely on foreign keys to
     # cascade the delete faster without loading the associations.
-    statuses_and_reblogs.each_slice(50) { |slice| Status.unscoped.where(id: slice.pluck(:id)).delete_all }
+    statuses_and_reblogs.each_slice(50) do |slice|
+      Status.write do |db|
+        BatchedRemoveStatusQueries::DeleteStatusesByIds.call(db, ids: slice.map(&:id))
+      end
+    end
 
     # TODO: remove later, when we have added appropriate foreign keys
-    PreviewCardsStatus.where(status_id: statuses_and_reblogs.pluck(:id)).in_batches.delete_all
+    status_ids = statuses_and_reblogs.map(&:id)
+    unless status_ids.empty?
+      Status.write do |db|
+        BatchedRemoveStatusQueries::DeletePreviewCardsStatusesByStatusIds.call(db, ids: status_ids)
+      end
+    end
 
     # Since we skipped all callbacks, we also need to manually
     # deindex the statuses
@@ -67,7 +65,7 @@ class BatchedRemoveStatusService < BaseService
   private
 
   def unpush_from_home_timelines(account, statuses)
-    account.followers_for_local_distribution.includes(:user).reorder(nil).find_each do |follower|
+    account.each_local_follower do |follower|
       statuses.each do |status|
         FeedManager.instance.unpush_from_home(follower, status)
       end
@@ -75,7 +73,7 @@ class BatchedRemoveStatusService < BaseService
   end
 
   def unpush_from_list_timelines(account, statuses)
-    account.lists_for_local_distribution.select(:id, :account_id).includes(account: :user).reorder(nil).find_each do |list|
+    Lists::List.local_distribution(account.id, with_accounts: true).each do |list|
       statuses.each do |status|
         FeedManager.instance.unpush_from_list(list, status)
       end

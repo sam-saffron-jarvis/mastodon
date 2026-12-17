@@ -18,6 +18,6 @@ class BackupsController < ApplicationController
   private
 
   def set_backup
-    @backup = current_user.backups.find(params[:id])
+    @backup = Backup.find_owned!(current_user.id, params[:id])
   end
 end

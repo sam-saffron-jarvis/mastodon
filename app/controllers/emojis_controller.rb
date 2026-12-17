@@ -13,6 +13,6 @@ class EmojisController < ApplicationController
   private
 
   def set_emoji
-    @emoji = CustomEmoji.local.find(params[:id])
+    @emoji = CustomEmoji.find_local!(params[:id])
   end
 end

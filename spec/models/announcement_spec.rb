@@ -179,4 +179,127 @@ RSpec.describe Announcement do
       end
     end
   end
+
+  describe 'publication visibility' do
+    it 'does not resolve a scheduled row through a public lookup, even by exact ID' do
+      scheduled = Fabricate(:announcement, published: false, scheduled_at: 1.day.from_now)
+      expect(Announcement.find(scheduled.id)).to eq(scheduled)
+      expect { Announcement.find_published!(scheduled.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      scheduled.publish!
+      expect(Announcement.find_published!(scheduled.id)).to eq(scheduled)
+    end
+
+    it 'treats IDs beyond the bigint range as absent' do
+      expect { described_class.find_published!((2**63).to_s) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(described_class.exists?(2**63)).to be(false)
+    end
+
+    it 'does not offer relation methods that accept and discard filters' do
+      expect(Announcement).not_to respond_to(:find_by, :where, :unscoped)
+      expect(Announcement.published).to be_an(Array)
+    end
+  end
+
+  describe Announcements::AdminPage do
+    it 'filters in SQL before paging, but shows the live count across pages' do
+      allow(Kaminari.config).to receive(:default_per_page).and_return(1)
+      older = Fabricate(:announcement, published_at: 2.days.ago, starts_at: 2.days.ago, ends_at: 1.day.from_now)
+      Fabricate(:announcement, starts_at: 1.day.ago, ends_at: 1.day.from_now)
+      scheduled = Fabricate(:announcement, scheduled_at: 1.day.from_now, published: false)
+
+      page = described_class.load(filters: { published: '1' }, number: 2)
+      expect(page.records.to_a).to eq([older])
+      expect(page.records.total_count).to eq(2)
+      expect(page.published_count).to eq(2)
+      drafts = described_class.load(filters: { unpublished: '1' }, number: 1)
+      expect(drafts.records.to_a).to eq([scheduled])
+      expect(drafts.published_count).to eq(2)
+      expect(described_class.load(filters: { published: '1', unpublished: '1' }, number: 1).records).to be_empty
+    end
+  end
+
+  describe 'administrative changes' do
+    it 'preserves the publication and distribution state across a stale form edit' do
+      announcement = Fabricate(:announcement, scheduled_at: 1.day.from_now, published: false)
+      stale = Announcement.find(announcement.id)
+      announcement.publish!
+      Announcements::Distribution.enqueue!(announcement.id)
+      stale.edit(text: 'Corrected')
+
+      expect(announcement.reload).to have_attributes(text: 'Corrected', published: true, scheduled_at: nil)
+      expect(announcement.notification_sent_at).to be_present
+      expect { stale.edit(published: false) }.to raise_error(ArgumentError)
+    end
+
+    it 'preserves changes made by another admin and does not touch an unchanged record', :aggregate_failures do
+      announcement = Fabricate(:announcement, text: 'Original', scheduled_at: 1.day.from_now, published: false)
+      stale = Announcement.find(announcement.id)
+      rescheduled = 2.days.from_now.change(usec: 0)
+      announcement.edit(scheduled_at: rescheduled)
+      stale.edit(text: 'New text')
+
+      expect(announcement.reload).to have_attributes(text: 'New text', scheduled_at: rescheduled, published: false)
+      expect { announcement.edit(text: 'New text') }.not_to change { announcement.reload.updated_at }
+    end
+
+    it 'rolls back the edit and does not enqueue when the audit entry fails' do
+      announcement = Fabricate(:announcement, text: 'Original')
+      manager = Announcements::Manage.new(announcement, actor_id: Fabricate(:admin_user).account_id)
+      allow(Admin::ActionLog).to receive(:create!).and_raise('audit unavailable')
+      expect(PublishScheduledAnnouncementWorker).not_to receive(:perform_async)
+
+      expect { ApplicationRecord.transaction(requires_new: true) { manager.edit(text: 'Correction') } }.to raise_error('audit unavailable')
+      expect(announcement.reload.text).to eq('Original')
+    end
+  end
+
+  describe 'standalone announcement lifecycle', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'commits scoped mutations and their jobs through the deployed grants', :aggregate_failures do
+      admin = Fabricate(:admin_user)
+      viewer = Fabricate(:account)
+      other = Fabricate(:account)
+      announcement = described_class.new(text: 'Server news', scheduled_at: 1.day.from_now)
+      manager = Announcements::Manage.new(announcement, actor_id: admin.account_id)
+
+      with_standalone_writer do |source|
+        expect(manager.create).to be(true)
+        expect(announcement).not_to be_published
+        expect(manager.edit(text: 'Planned server news')).to be(true)
+        expect(manager.publish!).to be(true)
+        expect(announcement).to be_published
+
+        mute = AnnouncementMutes.dismiss!(account_id: viewer.id, announcement_id: announcement.id)
+        expect(AnnouncementMutes.dismiss!(account_id: viewer.id, announcement_id: announcement.id)).to eq(mute)
+        expect(AnnouncementMutes.muted?(account_id: other.id, announcement_id: announcement.id)).to be(false)
+
+        source.transaction(connection_owner: ApplicationRecord) do
+          AnnouncementReactions.create!(account_id: viewer.id, announcement_id: announcement.id, name: '❤️')
+          raise Mastodon::Persistence::Rollback
+        end
+        expect(announcement.reactions).to be_empty
+        expect(PublishAnnouncementReactionWorker.jobs).to be_empty
+
+        reaction_id = AnnouncementReactions.create!(account_id: viewer.id, announcement_id: announcement.id, name: '👍')
+        expect { AnnouncementReactions.find_id!(account_id: other.id, announcement_id: announcement.id, name: '👍') }
+          .to raise_error(Mastodon::Persistence::RecordNotFound)
+        expect(Announcements::Page.load(viewer.id).reactions.fetch(announcement.id).sole).to have_attributes(name: '👍', count: 1, me: true)
+        AnnouncementReactions.destroy!(id: reaction_id, announcement_id: announcement.id, name: '👍')
+
+        Announcements::Distribution.enqueue!(announcement.id)
+        expect { Announcements::Distribution.enqueue!(announcement.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+        expect(manager.unpublish!).to be(true)
+        expect(manager.destroy!).to be(true)
+      end
+
+      expect(Announcement.exists?(announcement.id)).to be(false)
+      expect(AnnouncementMutes.muted?(account_id: viewer.id, announcement_id: announcement.id)).to be(false)
+      expect(PublishAnnouncementReactionWorker.jobs.pluck('args')).to eq([[announcement.id, '👍'], [announcement.id, '👍']])
+      expect(PublishScheduledAnnouncementWorker).to have_enqueued_sidekiq_job(announcement.id).once
+      expect(UnpublishAnnouncementWorker).to have_enqueued_sidekiq_job(announcement.id).once
+      expect(Admin::DistributeAnnouncementNotificationWorker).to have_enqueued_sidekiq_job(announcement.id).once
+    end
+  end
+
 end

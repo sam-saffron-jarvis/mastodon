@@ -77,6 +77,19 @@ RSpec.describe ActivityPub::ProcessAccountService do
         header_remote_url: 'https://foo.test/image.png'
       )
     end
+
+    it 'retries an unavailable avatar without preventing the header and profile update' do
+      stub_request(:get, 'https://foo.test/icon.png').to_return(status: 503)
+
+      account = subject.call(payload)
+
+      expect(account.reload).to have_attributes(
+        avatar_remote_url: 'https://foo.test/icon.png', avatar_file_name: nil,
+        header_remote_url: 'https://foo.test/image.png', header_file_name: be_present
+      )
+      expect(RedownloadAvatarWorker).to have_enqueued_sidekiq_job(account.id)
+      expect(RedownloadHeaderWorker.jobs).to be_empty
+    end
   end
 
   context 'with a single property value not wrapped in an array' do
@@ -133,6 +146,31 @@ RSpec.describe ActivityPub::ProcessAccountService do
 
       expect(account.fields)
         .to contain_exactly(have_attributes(name: 'Pronouns', value: 'They/them'))
+    end
+  end
+
+  context 'with verifiable profile links' do
+    let(:payload) do
+      {
+        id: 'https://foo.test',
+        type: 'Actor',
+        inbox: 'https://foo.test/inbox',
+        preferredUsername: 'alice',
+        attachment: [
+          { type: 'PropertyValue', name: 'Home', value: '<a href="https://home.test/">https://home.test/</a>', verified_at: '2025-01-01' },
+          *Array.new(50) { |index| { type: 'PropertyValue', name: "Field #{index}", value: index.to_s } },
+        ],
+      }.deep_stringify_keys
+    end
+
+    before { stub_webfinger! }
+
+    it 'bounds remote fields, ignores claimed verification and queues the verification job' do
+      account = subject.call(payload)
+
+      expect(account.fields.size).to eq(50)
+      expect(account.fields.first).to have_attributes(name: 'Home', verified_at: nil)
+      expect(VerifyAccountLinksWorker).to have_enqueued_sidekiq_job(account.id)
     end
   end
 
@@ -207,7 +245,7 @@ RSpec.describe ActivityPub::ProcessAccountService do
       it 'invalidates the legacy key and stores the new key' do
         expect { subject.call(payload) }
           .to change { alice.reload.public_key }.to('')
-          .and change { alice.reload.keypairs.to_a }.from([]).to(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa', public_key: })))
+          .and change { alice.reload.keypairs }.from([]).to(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa', public_key: })))
       end
     end
 
@@ -215,13 +253,13 @@ RSpec.describe ActivityPub::ProcessAccountService do
       let!(:alice) { Fabricate(:account, uri: 'https://foo.test/actor', domain: 'foo.test', username: 'alice') }
 
       before do
-        alice.keypairs.delete_all
+        Keypair.delete_for_account(alice.id)
         Fabricate(:keypair, account: alice, uri: 'https://foo.test/actor#old-key', type: :rsa)
       end
 
       it 'invalidates the old key and stores the new key' do
         expect { subject.call(payload) }
-          .to change { alice.reload.keypairs.to_a }.from(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#old-key' }))).to(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa', public_key: })))
+          .to change { alice.reload.keypairs }.from(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#old-key' }))).to(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa', public_key: })))
 
         expect(alice.reload.public_key)
           .to eq ''
@@ -306,7 +344,7 @@ RSpec.describe ActivityPub::ProcessAccountService do
       it 'invalidates the legacy key and stores the new key' do
         expect { subject.call(payload) }
           .to change { alice.reload.public_key }.to('')
-          .and change { alice.reload.keypairs.to_a }.from([]).to(contain_exactly(have_attributes({ uri: key_id, type: 'rsa', public_key: })))
+          .and change { alice.reload.keypairs }.from([]).to(contain_exactly(have_attributes({ uri: key_id, type: 'rsa', public_key: })))
       end
     end
 
@@ -314,13 +352,13 @@ RSpec.describe ActivityPub::ProcessAccountService do
       let!(:alice) { Fabricate(:account, uri: 'https://foo.test/actor', domain: 'foo.test', username: 'alice') }
 
       before do
-        alice.keypairs.delete_all
+        Keypair.delete_for_account(alice.id)
         Fabricate(:keypair, account: alice, uri: 'https://foo.test/actor#old-key', type: :rsa)
       end
 
       it 'invalidates the legacy key and stores the new key' do
         expect { subject.call(payload) }
-          .to change { alice.reload.keypairs.to_a }.from(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#old-key' }))).to(contain_exactly(have_attributes({ uri: key_id, type: 'rsa', public_key: })))
+          .to change { alice.reload.keypairs }.from(contain_exactly(have_attributes({ uri: 'https://foo.test/actor#old-key' }))).to(contain_exactly(have_attributes({ uri: key_id, type: 'rsa', public_key: })))
 
         expect(alice.reload.public_key)
           .to eq ''
@@ -376,7 +414,7 @@ RSpec.describe ActivityPub::ProcessAccountService do
       it 'invalidates the legacy key and stores the new keys' do
         expect { subject.call(payload) }
           .to change { alice.reload.public_key }.to('')
-          .and change { alice.keypairs.to_a }.from([]).to(
+          .and change { alice.keypairs }.from([]).to(
             contain_exactly(
               have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa', public_key: 'foo' }),
               have_attributes({ uri: 'https://foo.test/actor#key2', type: 'rsa', public_key: 'bar' })
@@ -434,7 +472,7 @@ RSpec.describe ActivityPub::ProcessAccountService do
       it 'invalidates the legacy key and stores the new keys' do
         expect { subject.call(payload) }
           .to change { alice.reload.public_key }.to('')
-          .and change { alice.keypairs.to_a }.from([]).to(
+          .and change { alice.keypairs }.from([]).to(
             contain_exactly(
               have_attributes({ uri: 'https://foo.test/actor#key1', type: 'rsa' }),
               have_attributes({ uri: 'https://foo.test/actor#key2', type: 'rsa' })
@@ -795,7 +833,7 @@ RSpec.describe ActivityPub::ProcessAccountService do
 
       allow(Admin::UnsuspensionWorker).to receive(:perform_async)
 
-      account.suspend!(origin: suspension_origin)
+      AccountLifecycle::Availability.suspend!(account, origin: suspension_origin)
     end
 
     context 'when locally' do
@@ -962,10 +1000,10 @@ RSpec.describe ActivityPub::ProcessAccountService do
   private
 
   def create_some_remote_accounts
-    change(Account.remote, :count).by_at_least(2)
+    change { AccountMaintenance.remote_count }.by_at_least(2)
   end
 
   def create_fewer_than_rate_limit_accounts
-    change(Account.remote, :count).by_at_most(5)
+    change { AccountMaintenance.remote_count }.by_at_most(5)
   end
 end

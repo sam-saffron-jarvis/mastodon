@@ -37,7 +37,7 @@ class TagsController < ApplicationController
   private
 
   def set_tag
-    @tag = Tag.usable.find_normalized!(params[:id])
+    @tag = Tag.find_usable_normalized!(params[:id])
   end
 
   def set_local

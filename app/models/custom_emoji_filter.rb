@@ -1,53 +1,58 @@
 # frozen_string_literal: true
 
 class CustomEmojiFilter
-  KEYS = %i(
-    local
-    remote
-    by_domain
-    shortcode
-  ).freeze
-
-  IGNORED_PARAMS = %w(page).freeze
-
-  attr_reader :params
+  KEYS = %i(local remote by_domain shortcode).freeze
 
   def initialize(params)
     @params = params
   end
 
-  def results
-    scope = CustomEmoji.alphabetic
+  def page(number, limit: CustomEmoji.default_per_page)
+    offset = ([number.to_i, 1].max - 1) * limit
+    parts, binds = selection
+    order = parts.include?(:local) ? :category_order : :alphabetic
 
-    relevant_params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key.to_s)
-
-      scope.merge!(scope_for(key, value)) if value.present?
+    count, rows = CustomEmoji.read do |db|
+      total = CustomEmojiQueries::MatchingCount.variant(*parts).call(db, **binds)
+      entries = if offset < total
+                  CustomEmojiQueries::Page.variant(*parts, order).call(db, **binds, limit:, offset:)
+                else
+                  []
+                end
+      [total, entries]
     end
 
-    scope
+    records = rows.map { |row| CustomEmoji.instantiate(row.to_h) }
+    Kaminari.paginate_array(records, total_count: count, limit:, offset:)
   end
 
   private
 
-  def relevant_params
-    params.tap do |args|
-      args.delete(:by_domain) if args[:local].present?
-    end
-  end
+  def selection
+    parts = []
+    binds = {}
 
-  def scope_for(key, value)
-    case key.to_s
-    when 'local'
-      CustomEmoji.local.left_joins(:category).reorder(CustomEmojiCategory.arel_table[:name].asc.nulls_first).order(shortcode: :asc)
-    when 'remote'
-      CustomEmoji.remote
-    when 'by_domain'
-      CustomEmoji.where(domain: value)
-    when 'shortcode'
-      CustomEmoji.search(value.strip)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
+    @params.each do |key, value|
+      next if key.to_s == 'page' || value.blank?
+
+      case key.to_s
+      when 'local'
+        parts << :local
+      when 'remote'
+        parts << :remote unless @params[:local].present?
+      when 'by_domain'
+        next if @params[:local].present?
+
+        parts << :domain
+        binds[:domain] = value
+      when 'shortcode'
+        parts << :pattern
+        binds[:pattern] = "%#{value.strip}%"
+      else
+        raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
+      end
     end
+
+    [parts, binds]
   end
 end

@@ -6,13 +6,13 @@ module Admin
 
     def index
       authorize :audit_log, :index?
-      @auditable_accounts = Account.auditable.select(:id, :username).order(username: :asc)
+      @auditable_accounts = Admin::ActionLog.auditable_accounts
     end
 
     private
 
     def set_action_logs
-      @action_logs = Admin::ActionLogFilter.new(filter_params).results.page(params[:page])
+      @action_logs = Admin::ActionLogFilter.new(filter_params).page(params[:page])
     end
 
     def filter_params

@@ -25,18 +25,24 @@ class TagFeed < PublicFeed
   def get(limit, max_id = nil, since_id = nil, min_id = nil)
     return [] if incompatible_feed_settings?
 
-    scope = public_scope
+    parts = []
+    binds = { limit: limit.to_i }
+    apply_topic_filters!(parts, binds)
 
-    scope.merge!(tagged_with_any_scope)
-    scope.merge!(tagged_with_all_scope)
-    scope.merge!(tagged_with_none_scope)
-    scope.merge!(tagged_with_cursor_scope(max_id, since_id, min_id))
-    scope.merge!(local_only_scope) if local_only?
-    scope.merge!(remote_only_scope) if remote_only?
-    scope.merge!(account_filters_scope) if account?
-    scope.merge!(media_only_scope) if media_only?
+    tag_ids = match_tag_ids
+    return [] if tag_ids[:any].empty?
 
-    scope.to_a_paginated_by_id(limit, max_id: max_id, since_id: since_id, min_id: min_id)
+    binds[:any_tag_ids] = tag_ids[:any]
+    unless tag_ids[:all].empty?
+      parts << :all_tags
+      binds[:all_tag_ids] = tag_ids[:all]
+    end
+    unless tag_ids[:none].empty?
+      parts << :none_tags
+      binds[:none_tag_ids] = tag_ids[:none]
+    end
+
+    load_feed_rows(PublicFeeds::Queries::TaggedStatuses, parts, binds, max_id, since_id, min_id)
   end
 
   private
@@ -49,27 +55,41 @@ class TagFeed < PublicFeed
     Setting.remote_topic_feed_access
   end
 
-  def tagged_with_any_scope
-    Status.group(:id).tagged_with(tags_for(Array(@tag.name) | Array(options[:any])))
+  def apply_topic_filters!(parts, binds)
+    # Hashtag discovery includes public replies and does not apply the
+    # generic live-feed language or reply filters.
+    parts << :local if local_only?
+    parts << :remote if remote_only?
+    parts << :media if media_only?
+    return unless account?
+
+    parts << :exclude_accounts
+    binds[:excluded_account_ids] = account.excluded_from_timeline_account_ids
+    return if local_only?
+
+    parts << :exclude_domains
+    binds[:excluded_domains] = account.excluded_from_timeline_domains
   end
 
-  def tagged_with_all_scope
-    Status.group(:id).tagged_with_all(tags_for(options[:all]))
+  def match_tag_ids
+    any_names = normalize_names([@tag.name] | Array(options[:any]))
+    all_names = normalize_names(options[:all])
+    none_names = normalize_names(options[:none])
+    names = any_names | all_names | none_names
+    ids = { any: [], all: [], none: [] }
+    return ids if any_names.empty?
+
+    Tag.read do |db|
+      PublicFeeds::Queries::MatchingTagIds.call(db, names:, any_names:, all_names:, none_names:)
+    end.each do |row|
+      ids[:any] << row.id if row.matches_any
+      ids[:all] << row.id if row.matches_all
+      ids[:none] << row.id if row.matches_none
+    end
+    ids
   end
 
-  def tagged_with_none_scope
-    Status.group(:id).tagged_with_none(tags_for(options[:none]))
-  end
-
-  def tagged_with_cursor_scope(max_id, since_id, min_id)
-    lower_id = min_id.presence || since_id.presence
-    scope = Status.all
-    scope = scope.where(statuses_tags: { status_id: ...max_id }) if max_id.present?
-    scope = scope.where('statuses_tags.status_id > ?', lower_id) if lower_id.present?
-    scope
-  end
-
-  def tags_for(names)
-    Tag.matching_name(Array(names).take(LIMIT_PER_MODE)).pluck(:id) if names.present?
+  def normalize_names(names)
+    Array(names).take(LIMIT_PER_MODE).filter_map { |name| Tag.normalize_value_for(:name, name) }
   end
 end

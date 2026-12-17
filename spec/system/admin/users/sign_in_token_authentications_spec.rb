@@ -15,7 +15,7 @@ RSpec.describe 'Admin Users SignInTokenAuthentications' do
         visit admin_account_path(user.account.id)
 
         expect { disable_sign_in_token }
-          .to change { user.reload.suspicious_inactive_sign_in? }.to(false)
+          .to change { UserSecurity::SignInChallenge.required?(user.reload) }.to(false)
         expect(page)
           .to have_title(user.account.pretty_acct)
       end
@@ -30,14 +30,14 @@ RSpec.describe 'Admin Users SignInTokenAuthentications' do
     context 'when user has been inactive for too long' do
       before do
         user.update(current_sign_in_at: 95.days.ago)
-        user.disable_sign_in_token!
+        UserSecurity::SignInChallenge.disable!(user)
       end
 
       it 'enables sign in token and redirects to admin account page' do
         visit admin_account_path(user.account.id)
 
         expect { enable_sign_in_token }
-          .to change { user.reload.suspicious_inactive_sign_in? }.to(true)
+          .to change { UserSecurity::SignInChallenge.required?(user.reload) }.to(true)
         expect(page)
           .to have_title(user.account.pretty_acct)
       end

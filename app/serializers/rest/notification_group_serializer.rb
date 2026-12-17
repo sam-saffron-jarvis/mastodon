@@ -23,7 +23,7 @@ class REST::NotificationGroupSerializer < ActiveModel::Serializer
   belongs_to :target_collection, key: :collection, if: :collection_type?, serializer: REST::CollectionSerializer
 
   def sample_account_ids
-    object.sample_accounts.pluck(:id).map(&:to_s)
+    object.sample_accounts.map { |account| account.id.to_s }
   end
 
   def status_id

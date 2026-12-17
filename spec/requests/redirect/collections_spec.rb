@@ -40,7 +40,7 @@ RSpec.describe 'Redirect page for collections' do
     context 'with a remote collection owned by a suspended account' do
       let(:collection) { Fabricate :remote_collection }
 
-      before { collection.account.suspend! }
+      before { AccountLifecycle::Availability.suspend!(collection.account) }
 
       it 'renders not found' do
         get redirect_collection_path(id: collection.id)

@@ -5,7 +5,7 @@
         = link_to t('admin.reports.mark_as_resolved'), resolve_admin_report_path(report), method: :post, class: 'button'
       .report-actions__item__description
         = t('admin.reports.actions.resolve_description_html')
-    - if report.collections.any? || statuses.any? { |status| (status.with_media? || status.with_preview_card?) && !status.discarded? }
+    - if collections.any? || statuses.any? { |status| (status.with_media? || status.with_preview_card?) && !status.discarded? }
       .report-actions__item
         .report-actions__item__button
           = link_to t('admin.reports.mark_as_sensitive'), new_admin_account_moderation_action_path(report.target_account_id, report_id: report.id, type: 'mark_as_sensitive'), name: :mark_as_sensitive, class: 'button'
@@ -16,8 +16,8 @@
         = link_to t('admin.reports.delete_and_resolve'), new_admin_account_moderation_action_path(report.target_account_id, report_id: report.id, type: 'delete'),
                   name: :delete,
                   class: 'button button--destructive',
-                  disabled: (report.collections + statuses).empty?,
-                  title: (report.collections + statuses).empty? ? t('admin.reports.actions_no_posts') : ''
+                  disabled: (collections + statuses).empty?,
+                  title: (collections + statuses).empty? ? t('admin.reports.actions_no_posts') : ''
       .report-actions__item__description
         = t('admin.reports.actions.delete_description_html')
     - if report.target_account.local? && report.target_account.user_approved?

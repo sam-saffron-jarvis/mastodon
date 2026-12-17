@@ -128,6 +128,32 @@ RSpec.describe 'Account actions' do
       end
     end
 
+    context 'with a report belonging to another account' do
+      let(:report) { Fabricate(:report) }
+      let(:params) { { type: 'none', report_id: report.id } }
+
+      it 'rejects the action without attaching the report to a warning' do
+        expect { subject }.not_to change(AccountWarning, :count)
+
+        expect(response).to have_http_status(404)
+        expect(report.reload).not_to be_action_taken
+      end
+    end
+
+    context 'when the account manager cannot review reports' do
+      let(:role) { Fabricate(:user_role, position: 1, permissions: UserRole::FLAGS.fetch(:manage_users)) }
+      let(:user) { Fabricate(:user, role: role) }
+      let(:report) { Fabricate(:report, target_account: target_account, action_taken_at: 1.day.ago) }
+      let(:params) { { type: 'sensitive', report_id: report.id } }
+
+      it 'does not act on the account or attach evidence from the closed report' do
+        expect { subject }.not_to change(AccountWarning, :count)
+
+        expect(response).to have_http_status(403)
+        expect(target_account.reload).not_to be_sensitized
+      end
+    end
+
     context 'with no type' do
       let(:params) { {} }
 

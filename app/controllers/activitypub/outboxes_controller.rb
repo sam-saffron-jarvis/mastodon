@@ -15,7 +15,8 @@ class ActivityPub::OutboxesController < ActivityPub::BaseController
       expires_in(3.minutes, public: public_fetch_mode?)
     end
 
-    render json: outbox_presenter, serializer: ActivityPub::OutboxSerializer, adapter: ActivityPub::Adapter, content_type: 'application/activity+json'
+    render json: outbox_presenter, serializer: ActivityPub::OutboxSerializer, adapter: ActivityPub::Adapter,
+           content_type: 'application/activity+json', outbox_self_replies: @outbox_self_replies
   end
 
   private
@@ -56,12 +57,9 @@ class ActivityPub::OutboxesController < ActivityPub::BaseController
   def set_statuses
     return unless page_requested?
 
-    @statuses = preload_collection_paginated_by_id(
-      AccountStatusesFilter.new(@account, signed_request_account).results,
-      Status,
-      LIMIT,
-      params_slice(:max_id, :min_id, :since_id)
-    )
+    filter = AccountStatusesFilter.new(@account, signed_request_account)
+    @statuses = filter.page(LIMIT, **params_slice(:max_id, :min_id, :since_id).to_h.symbolize_keys)
+    @outbox_self_replies = FederationReplies::OutboxSelfReplies.load(@statuses, limit: ActivityPub::NoteSerializer::SELF_REPLIES_LIMIT)
   end
 
   def page_requested?

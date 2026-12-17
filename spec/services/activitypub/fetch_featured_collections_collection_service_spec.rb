@@ -52,7 +52,7 @@ RSpec.describe ActivityPub::FetchFeaturedCollectionsCollectionService do
 
     shared_examples 'collection creation' do
       it 'creates the expected collections' do
-        expect { subject }.to change(account.collections, :count).by(2)
+        expect { subject }.to change { account.collections.count }.by(2)
         expect(account.collections.pluck(:name)).to contain_exactly('Incredible people', 'Even cooler people')
       end
     end

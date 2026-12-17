@@ -2,8 +2,8 @@
 
 require 'rails_helper'
 
-RSpec.describe Status::ThreadingConcern do
-  describe '#ancestors' do
+RSpec.describe StatusThreads do
+  describe '.ancestors' do
     let!(:alice)  { Fabricate(:account, username: 'alice') }
     let!(:bob)    { Fabricate(:account, username: 'bob', domain: 'example.com') }
     let!(:jeff)   { Fabricate(:account, username: 'jeff') }
@@ -14,34 +14,34 @@ RSpec.describe Status::ThreadingConcern do
     let!(:viewer) { Fabricate(:account, username: 'viewer') }
 
     it 'returns conversation history' do
-      expect(reply_to_second_reply.ancestors(4)).to include(status, reply_to_status, reply_to_first_reply)
+      expect(described_class.ancestors(reply_to_second_reply, nil, limit: 4).map(&:id)).to include(status.id, reply_to_status.id, reply_to_first_reply.id)
     end
 
     it 'does not return conversation history user is not allowed to see' do
-      reply_to_status.update(visibility: :private)
-      status.update(visibility: :direct)
+      StatusFixture.write_row(reply_to_status, visibility: :private)
+      StatusFixture.write_row(status, visibility: :direct)
 
-      expect(reply_to_second_reply.ancestors(4, viewer)).to_not include(reply_to_status, status)
+      expect(described_class.ancestors(reply_to_second_reply, viewer, limit: 4).map(&:id)).to_not include(reply_to_status.id, status.id)
     end
 
     it 'does not return conversation history from blocked users' do
       viewer.block!(jeff)
-      expect(reply_to_second_reply.ancestors(4, viewer)).to_not include(reply_to_status)
+      expect(described_class.ancestors(reply_to_second_reply, viewer, limit: 4).map(&:id)).to_not include(reply_to_status.id)
     end
 
     it 'does not return conversation history from muted users' do
       viewer.mute!(jeff)
-      expect(reply_to_second_reply.ancestors(4, viewer)).to_not include(reply_to_status)
+      expect(described_class.ancestors(reply_to_second_reply, viewer, limit: 4).map(&:id)).to_not include(reply_to_status.id)
     end
 
     it 'does not return conversation history from silenced and not followed users' do
       jeff.silence!
-      expect(reply_to_second_reply.ancestors(4, viewer)).to_not include(reply_to_status)
+      expect(described_class.ancestors(reply_to_second_reply, viewer, limit: 4).map(&:id)).to_not include(reply_to_status.id)
     end
 
     it 'does not return conversation history from blocked domains' do
       viewer.block_domain!('example.com')
-      expect(reply_to_second_reply.ancestors(4, viewer)).to_not include(reply_to_first_reply)
+      expect(described_class.ancestors(reply_to_second_reply, viewer, limit: 4).map(&:id)).to_not include(reply_to_first_reply.id)
     end
 
     it 'ignores deleted records' do
@@ -49,10 +49,10 @@ RSpec.describe Status::ThreadingConcern do
       second_status = Fabricate(:status, thread: first_status, account: alice)
 
       # Create cache and delete cached record
-      second_status.ancestors(4)
+      described_class.ancestors(second_status, nil, limit: 4)
       first_status.destroy
 
-      expect(second_status.ancestors(4)).to eq([])
+      expect(described_class.ancestors(second_status, nil, limit: 4)).to eq([])
     end
 
     it 'can return more records than previously requested' do
@@ -60,10 +60,10 @@ RSpec.describe Status::ThreadingConcern do
       second_status = Fabricate(:status, thread: first_status, account: alice)
       third_status = Fabricate(:status, thread: second_status, account: alice)
 
-      # Create cache
-      second_status.ancestors(1)
+      # Warm the same root's cache with an undersized slice.
+      expect(described_class.ancestors(third_status, nil, limit: 1).map(&:id)).to eq([second_status.id])
 
-      expect(third_status.ancestors(2)).to eq([first_status, second_status])
+      expect(described_class.ancestors(third_status, nil, limit: 2).map(&:id)).to eq([first_status.id, second_status.id])
     end
 
     it 'can return fewer records than previously requested' do
@@ -71,14 +71,14 @@ RSpec.describe Status::ThreadingConcern do
       second_status = Fabricate(:status, thread: first_status, account: alice)
       third_status = Fabricate(:status, thread: second_status, account: alice)
 
-      # Create cache
-      second_status.ancestors(2)
+      # Warm the same root's cache and slice from the end for a smaller request.
+      expect(described_class.ancestors(third_status, nil, limit: 2).map(&:id)).to eq([first_status.id, second_status.id])
 
-      expect(third_status.ancestors(1)).to eq([second_status])
+      expect(described_class.ancestors(third_status, nil, limit: 1).map(&:id)).to eq([second_status.id])
     end
   end
 
-  describe '#descendants' do
+  describe '.descendants' do
     let!(:alice)  { Fabricate(:account, username: 'alice') }
     let!(:bob)    { Fabricate(:account, username: 'bob', domain: 'example.com') }
     let!(:jeff)   { Fabricate(:account, username: 'jeff') }
@@ -89,34 +89,34 @@ RSpec.describe Status::ThreadingConcern do
     let!(:viewer) { Fabricate(:account, username: 'viewer') }
 
     it 'returns replies' do
-      expect(status.descendants(4)).to include(reply_to_status_from_alice, reply_to_status_from_bob, reply_to_alice_reply_from_jeff)
+      expect(described_class.descendants(status.id, nil, limit: 4).map(&:id)).to include(reply_to_status_from_alice.id, reply_to_status_from_bob.id, reply_to_alice_reply_from_jeff.id)
     end
 
     it 'does not return replies user is not allowed to see' do
-      reply_to_status_from_alice.update(visibility: :private)
-      reply_to_alice_reply_from_jeff.update(visibility: :direct)
+      StatusFixture.write_row(reply_to_status_from_alice, visibility: :private)
+      StatusFixture.write_row(reply_to_alice_reply_from_jeff, visibility: :direct)
 
-      expect(status.descendants(4, viewer)).to_not include(reply_to_status_from_alice, reply_to_alice_reply_from_jeff)
+      expect(described_class.descendants(status.id, viewer, limit: 4).map(&:id)).to_not include(reply_to_status_from_alice.id, reply_to_alice_reply_from_jeff.id)
     end
 
     it 'does not return replies from blocked users' do
       viewer.block!(jeff)
-      expect(status.descendants(4, viewer)).to_not include(reply_to_alice_reply_from_jeff)
+      expect(described_class.descendants(status.id, viewer, limit: 4).map(&:id)).to_not include(reply_to_alice_reply_from_jeff.id)
     end
 
     it 'does not return replies from muted users' do
       viewer.mute!(jeff)
-      expect(status.descendants(4, viewer)).to_not include(reply_to_alice_reply_from_jeff)
+      expect(described_class.descendants(status.id, viewer, limit: 4).map(&:id)).to_not include(reply_to_alice_reply_from_jeff.id)
     end
 
     it 'does not return replies from silenced and not followed users' do
       jeff.silence!
-      expect(status.descendants(4, viewer)).to_not include(reply_to_alice_reply_from_jeff)
+      expect(described_class.descendants(status.id, viewer, limit: 4).map(&:id)).to_not include(reply_to_alice_reply_from_jeff.id)
     end
 
     it 'does not return replies from blocked domains' do
       viewer.block_domain!('example.com')
-      expect(status.descendants(4, viewer)).to_not include(reply_to_status_from_bob)
+      expect(described_class.descendants(status.id, viewer, limit: 4).map(&:id)).to_not include(reply_to_status_from_bob.id)
     end
 
     it 'promotes self-replies to the top while leaving the rest in order' do
@@ -126,7 +126,7 @@ RSpec.describe Status::ThreadingConcern do
       c = Fabricate(:status, account: alice, thread: a)
       f = Fabricate(:status, account: bob, thread: c)
 
-      expect(a.descendants(20)).to eq [c, d, e, f]
+      expect(described_class.descendants(a.id, nil, limit: 20).map(&:id)).to eq [c.id, d.id, e.id, f.id]
     end
   end
 end

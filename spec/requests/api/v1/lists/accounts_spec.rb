@@ -25,7 +25,7 @@ RSpec.describe 'Accounts' do
 
     before do
       accounts.each { |account| user.account.follow!(account) }
-      list.accounts << accounts
+      list.add_members!(accounts)
     end
 
     it_behaves_like 'forbidden for wrong scope', 'write write:lists'
@@ -46,6 +46,37 @@ RSpec.describe 'Accounts' do
         subject
 
         expect(response.parsed_body.size).to eq(params[:limit])
+      end
+    end
+
+    context 'with an out-of-range cursor' do
+      let(:overflow) { '9223372036854775808' }
+      let(:underflow) { '-9223372036854775809' }
+
+      context 'when both cursors overflow' do
+        let(:params) { { max_id: overflow, since_id: underflow } }
+
+        it 'raises for max_id first' do
+          expect { subject }.to raise_error(ActiveModel::RangeError, /\A#{overflow} is out of range/)
+        end
+      end
+
+      context 'when max_id is not numeric' do
+        let(:params) { { max_id: 'abc', since_id: underflow } }
+
+        it 'still raises for the out-of-range since_id' do
+          expect { subject }.to raise_error(ActiveModel::RangeError, /\A#{underflow} is out of range/)
+        end
+      end
+
+      context 'with an unlimited page' do
+        let(:params) { { limit: 0, max_id: overflow, since_id: underflow } }
+
+        it 'returns the list without applying either cursor' do
+          subject
+
+          expect(response.parsed_body).to match_array(expected_response)
+        end
       end
     end
   end
@@ -72,13 +103,13 @@ RSpec.describe 'Accounts' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(list.accounts).to include(bob)
+        expect(Account.by_ids(list.member_account_ids)).to include(bob)
       end
     end
 
     context 'when the added account has been sent a follow request' do
       before do
-        user.account.follow_requests.create!(target_account: bob)
+        user.account.request_follow!(bob)
       end
 
       it 'adds account to the list', :aggregate_failures do
@@ -87,7 +118,7 @@ RSpec.describe 'Accounts' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(list.accounts).to include(bob)
+        expect(Account.by_ids(list.member_account_ids)).to include(bob)
       end
     end
 
@@ -98,7 +129,7 @@ RSpec.describe 'Accounts' do
         expect(response).to have_http_status(422)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(list.accounts).to_not include(bob)
+        expect(Account.by_ids(list.member_account_ids)).to_not include(bob)
       end
     end
 
@@ -121,7 +152,7 @@ RSpec.describe 'Accounts' do
     context 'when account is already in the list' do
       before do
         user.account.follow!(bob)
-        list.accounts << bob
+        list.add_members!(bob)
       end
 
       it 'returns http unprocessable entity' do
@@ -148,7 +179,7 @@ RSpec.describe 'Accounts' do
       before do
         user.account.follow!(bob)
         user.account.follow!(peter)
-        list.accounts << [bob, peter]
+        list.add_members!([bob, peter])
       end
 
       it 'removes the specified account from the list but keeps other accounts in the list', :aggregate_failures do
@@ -157,8 +188,8 @@ RSpec.describe 'Accounts' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(list.accounts).to_not include(bob)
-        expect(list.accounts).to include(peter)
+        expect(Account.by_ids(list.member_account_ids)).to_not include(bob)
+        expect(Account.by_ids(list.member_account_ids)).to include(peter)
       end
 
       context 'when the specified account is not in the list' do
@@ -170,7 +201,7 @@ RSpec.describe 'Accounts' do
           expect(response).to have_http_status(200)
           expect(response.content_type)
             .to start_with('application/json')
-          expect(list.accounts).to contain_exactly(bob, peter)
+          expect(Account.by_ids(list.member_account_ids)).to contain_exactly(bob, peter)
         end
       end
     end

@@ -24,7 +24,7 @@ class Admin::Fasp::CapabilityActivationsController < Admin::BaseController
   private
 
   def set_capability_and_provider
-    @capability = Fasp::Capability.includes(:fasp_provider).find(params[:capability_id])
+    @capability = Fasp::Capability.find(params[:capability_id])
     @provider = @capability.fasp_provider
   end
 end

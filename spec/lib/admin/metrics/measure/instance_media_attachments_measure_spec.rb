@@ -18,17 +18,21 @@ RSpec.describe Admin::Metrics::Measure::InstanceMediaAttachmentsMeasure do
   before do
     travel_to 2.days.ago do
       # We specify the `id` because `travel_to` doesn't affect the database
-      remote_account.media_attachments.create!(id: Mastodon::Snowflake.id_at(Time.now.utc), file: attachment_fixture('attachment.jpg'))
+      MediaAttachment.create!(account_id: remote_account.id, id: Mastodon::Snowflake.id_at(Time.now.utc), file: attachment_fixture('attachment.jpg'))
     end
 
-    remote_account.media_attachments.create!(file: attachment_fixture('attachment.jpg'))
-    remote_account_on_subdomain.media_attachments.create!(file: attachment_fixture('attachment.jpg'))
+    MediaAttachment.create!(account_id: remote_account.id, file: attachment_fixture('attachment.jpg'))
+    MediaAttachment.create!(account_id: remote_account_on_subdomain.id, file: attachment_fixture('attachment.jpg'))
+  end
+
+  def stored_bytes(media)
+    media.file_file_size.to_i + media.thumbnail_file_size.to_i
   end
 
   describe '#total' do
     context 'without include_subdomains' do
       it 'returns the expected number of accounts' do
-        expected_total = remote_account.media_attachments.sum(:file_file_size) + remote_account.media_attachments.sum(:thumbnail_file_size)
+        expected_total = MediaAttachment.each_for_account(remote_account.id).sum { |media| stored_bytes(media) }
         expect(subject.total).to eq expected_total
       end
     end
@@ -38,7 +42,7 @@ RSpec.describe Admin::Metrics::Measure::InstanceMediaAttachmentsMeasure do
 
       it 'returns the expected number of accounts' do
         expected_total = [remote_account, remote_account_on_subdomain].sum do |account|
-          account.media_attachments.sum(:file_file_size) + account.media_attachments.sum(:thumbnail_file_size)
+          MediaAttachment.each_for_account(account.id).sum { |media| stored_bytes(media) }
         end
 
         expect(subject.total).to eq expected_total
@@ -59,8 +63,9 @@ RSpec.describe Admin::Metrics::Measure::InstanceMediaAttachmentsMeasure do
     end
 
     def expected_domain_only_total_on(date)
-      attachments = remote_account.media_attachments.where(created_at: date.all_day)
-      attachments.sum(:file_file_size) + attachments.sum(:thumbnail_file_size)
+      MediaAttachment.each_for_account(remote_account.id).sum do |media|
+        date.all_day.cover?(media.created_at) ? stored_bytes(media) : 0
+      end
     end
   end
 end

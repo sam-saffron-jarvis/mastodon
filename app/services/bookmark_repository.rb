@@ -1,0 +1,227 @@
+# frozen_string_literal: true
+
+# Typed access to the `bookmarks` table. Bookmark used to be an ActiveRecord
+# model; this repository keeps the same visibility, ownership, callback and
+# Chewy effects without an AR class or association.
+class BookmarkRepository
+  Queries = Bookmarks::Queries
+  PAIR_INDEX = 'index_bookmarks_on_account_id_and_status_id'
+  PairConflict = Class.new(StandardError)
+  private_constant :PAIR_INDEX, :PairConflict
+  DEFAULT_BATCH_SIZE = 1000
+
+  class << self
+    def find(account_id:, status_id:)
+      row = run(Queries::Find, account_id: bigint(account_id), status_id: bigint(status_id))
+      entry(row) if row
+    end
+
+    def find_entry(id)
+      row = run(Queries::ById, id: bigint(id))
+      entry(row) if row
+    end
+
+    def exists?(account_id:, status_id:)
+      run(Queries::Exists, account_id: bigint(account_id), status_id: bigint(status_id))
+    end
+
+    # Mirrors `account.bookmarks.find_or_create_by!(account: account, status:
+    # status)`: the raw store-first hit wins, a boost is normalised before its
+    # insert, and a normalised duplicate raises the same uniqueness error.
+    def create_or_find!(account:, status:)
+      validate_associations!(account, status)
+
+      stored = find(account_id: account.id, status_id: status.id)
+      return stored if stored
+
+      original = original_status!(account, status)
+      outer_transaction = ApplicationRecord.current_transaction.open?
+      Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |db|
+        insert!(db, account, original, check_pair: original.id != status.id) { update_index(original) }
+      end
+    rescue PairConflict
+      # The INSERT lost a race on the pair index. Only re-read the raw key
+      # after its savepoint has rolled back; never repeat the write.
+      row = run(outer_transaction ? Queries::LockedFind : Queries::Find, account_id: account.id, status_id: status.id)
+      concurrent_entry!(row, account, status)
+    end
+
+    def destroy(bookmark, account: nil, status: nil)
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
+        Queries::Delete.call(db, id: bigint(bookmark.id))
+        status ||= bookmark.status
+        update_index(status)
+        invalidate_cleanup_info(bookmark, account, status)
+      end
+      bookmark
+    end
+
+    def destroy_for_status(status)
+      Qsql.source.transaction(connection_owner: ApplicationRecord) do |db|
+        result = Queries::DeleteForStatus.call(db, status_id: status.id, author_id: status.account_id)
+        result.bookmark_count.times { update_index(status) }
+        AccountStatusesCleanupPolicy.instantiate(result.cleanup_policy)&.invalidate_last_inspected(status, :unbookmark)
+      end
+    end
+
+    def destroy_for_account(account)
+      run(Queries::ForAccount, account_id: account.id).each { |row| destroy(entry(row), account:) }
+    end
+
+    def status_ids(account_id, status_ids)
+      ids = Array(status_ids).filter_map { |status_id| bigint(status_id) }.uniq
+      return [] if ids.empty?
+
+      run(Queries::StatusIds, account_id: bigint(account_id), status_ids: ids).map(&:status_id)
+    end
+
+    def local_account_ids(status_id)
+      run(Queries::LocalAccountIds, status_id: bigint(status_id)).map(&:account_id)
+    end
+
+    def count_for_account(account_id)
+      run(Queries::CountForAccount, account_id: bigint(account_id))
+    end
+
+    # Match the stock export's whole collection and separate Status preload,
+    # dropping discarded rows and preserving descending bookmark order.
+    def each_export_status(account_id)
+      return enum_for(:each_export_status, account_id) unless block_given?
+
+      ids = run(Queries::ExportStatusIds, account_id: bigint(account_id))
+      return if ids.empty?
+
+      statuses = Status.by_ids(ids).index_by(&:id)
+      ids.each do |id|
+        status = statuses[id]
+        yield status if status
+      end
+    end
+
+    def each_account_batch(account_id, limit: DEFAULT_BATCH_SIZE, descending: false, with_statuses: false)
+      return enum_for(:each_account_batch, account_id, limit:, descending:, with_statuses:) unless block_given?
+
+      cursor = nil
+      loop do
+        rows = if descending
+                 run(Queries::AccountBatchDown, account_id: bigint(account_id), limit:,
+                                                before_id: cursor, has_before: !cursor.nil?)
+               else
+                 run(Queries::AccountBatchUp, account_id: bigint(account_id), limit:,
+                                              after_id: cursor, has_after: !cursor.nil?)
+               end
+        break if rows.empty?
+
+        entries = rows.map { |row| entry(row) }
+        attach_statuses(entries) if with_statuses
+        yield entries
+        break if rows.size < limit
+
+        cursor = rows.last.id
+      end
+    end
+
+    # The statuses-index importer reads every bookmark row, so this is an
+    # all-row batch rather than an account batch.
+    def each_local_batch(limit: DEFAULT_BATCH_SIZE)
+      return enum_for(:each_local_batch, limit:) unless block_given?
+
+      sql_limit = limit.is_a?(Float) ? limit.to_i : limit
+      cursor = nil
+      loop do
+        rows = run(Queries::Batch, limit: sql_limit, after_id: cursor, has_after: !cursor.nil?)
+        break if rows.empty?
+
+        yield rows.map { |row| entry(row) }
+        break if rows.size < limit
+
+        cursor = rows.last.id
+      end
+    end
+
+    def purge_batch(account_id, ids)
+      run(Queries::Purge, account_id: bigint(account_id), ids: ids.map { |id| bigint(id) })
+    end
+
+    private
+
+    def original_status!(account, status)
+      original = status.reblog? ? status.reblog : status
+      raise_record_invalid(account, original, :status, :required) unless original&.persisted?
+      original
+    end
+
+    def insert!(db, account, status, check_pair:)
+      raise_record_invalid(account, status, :status_id, :taken) if check_pair && Queries::Exists.call(db, account_id: account.id, status_id: status.id)
+
+      row = insert_pair(db, account.id, status.id)
+      yield
+      entry(row, account:, status:)
+    end
+
+    def insert_pair(db, account_id, status_id)
+      Queries::Insert.call(db, account_id:, status_id:, now: Time.current.floor(6))
+    rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique => e
+      violation = e.is_a?(PG::UniqueViolation) ? e : e.cause
+      raise unless violation.is_a?(PG::UniqueViolation) && violation.result&.error_field(PG::Result::PG_DIAG_CONSTRAINT_NAME) == PAIR_INDEX
+
+      raise PairConflict, e.message
+    end
+
+    def concurrent_entry!(row, account, status)
+      raise Mastodon::Persistence::RecordNotFound.new('Could not find the concurrently inserted bookmark', 'Bookmark') unless row
+
+      entry(row, account:, status:)
+    end
+
+    def entry(row, account: nil, status: nil)
+      BookmarkEntry.new(row, account:, status:)
+    end
+
+    def attach_statuses(entries)
+      return if entries.empty?
+
+      statuses = Status.by_ids(entries.map(&:status_id)).index_by(&:id)
+      entries.each { |bookmark| bookmark.status = statuses[bookmark.status_id] }
+    end
+
+    def validate_associations!(account, status)
+      candidate = BookmarkEntry.new(account:, status:)
+      candidate.errors.add(:account, :required) unless account&.persisted?
+      candidate.errors.add(:status, :required) unless status&.persisted?
+      raise Mastodon::Persistence::RecordInvalid, candidate if candidate.errors.any?
+    end
+
+    def raise_record_invalid(account, status, attribute, error)
+      candidate = BookmarkEntry.new(account:, status:)
+      candidate.errors.add(attribute, error)
+      raise Mastodon::Persistence::RecordInvalid, candidate
+    end
+
+    # Mirrors Bookmark#invalidate_cleanup_info without loading the account
+    # unless the bookmark belongs to the status author.
+    def invalidate_cleanup_info(bookmark, account, status)
+      return unless status&.account_id == bookmark.account_id
+
+      account ||= bookmark.account
+      return unless account&.local?
+
+      account.statuses_cleanup_policy&.invalidate_last_inspected(status, :unbookmark)
+    end
+
+    # Mirrors the model's `update_index('statuses', :status)` callback.
+    def update_index(status)
+      StatusesIndex.update_index(status) if Chewy.enabled? && Chewy.strategy.current.name != :bypass
+    end
+
+    def run(statement, **binds)
+      Qsql.source.with(connection_owner: ApplicationRecord) { |db| statement.call(db, **binds) }
+    end
+
+    def bigint(value)
+      StatusGraph::Record::ID_TYPE.serialize(value)
+    rescue ActiveModel::RangeError
+      nil
+    end
+  end
+end

@@ -11,9 +11,14 @@ class InstancePresenter < ActiveModelSerializers::Model
       Setting.site_contact_email
     end
 
-    def account
-      username, domain = Setting.site_contact_username.strip.gsub(/\A@/, '').split('@', 2)
+    def self.account_address(handle)
+      username, domain = handle.strip.gsub(/\A@/, '').split('@', 2)
       domain = nil if TagManager.instance.local_domain?(domain)
+      [username, domain]
+    end
+
+    def account
+      username, domain = self.class.account_address(Setting.site_contact_username)
       Account.find_remote(username, domain) if username.present?
     end
   end
@@ -22,8 +27,16 @@ class InstancePresenter < ActiveModelSerializers::Model
     ContactPresenter.new
   end
 
+  def setting(key)
+    Setting[key]
+  end
+
+  def terms_of_service?
+    TermsOfService.current.present?
+  end
+
   def description
-    Setting.site_short_description
+    setting('site_short_description')
   end
 
   def extended_description
@@ -31,7 +44,7 @@ class InstancePresenter < ActiveModelSerializers::Model
   end
 
   def status_page_url
-    Setting.status_page_url
+    setting('status_page_url')
   end
 
   def domain
@@ -39,19 +52,23 @@ class InstancePresenter < ActiveModelSerializers::Model
   end
 
   def title
-    Setting.site_title
+    setting('site_title')
   end
 
   def languages
     [I18n.default_locale]
   end
 
+  def wrapstodon
+    AnnualReport.current_campaign
+  end
+
   def rules
-    Rule.ordered.includes(:translations)
+    Rule.ordered_with_translations
   end
 
   def user_count
-    Rails.cache.fetch('user_count') { User.confirmed.joins(:account).merge(Account.without_suspended).count }
+    Rails.cache.fetch('user_count') { Instance.read { |db| InstanceQueries::LocalUserCount.call(db) } }.to_i
   end
 
   def active_user_count(num_weeks = 4)
@@ -59,7 +76,7 @@ class InstancePresenter < ActiveModelSerializers::Model
   end
 
   def status_count
-    Rails.cache.fetch('local_status_count') { Account.local.joins(:account_stat).sum('account_stats.statuses_count') }.to_i
+    Rails.cache.fetch('local_status_count') { Instance.read { |db| InstanceQueries::LocalStatusCount.call(db) } }.to_i
   end
 
   def domain_count
@@ -75,22 +92,22 @@ class InstancePresenter < ActiveModelSerializers::Model
   end
 
   def thumbnail
-    @thumbnail ||= Rails.cache.fetch('site_uploads/thumbnail') { SiteUpload.find_by(var: 'thumbnail') }
+    @thumbnail ||= Rails.cache.fetch('site_uploads/thumbnail') { SiteUpload.for_slot('thumbnail') }
   end
 
   def mascot
-    @mascot ||= Rails.cache.fetch('site_uploads/mascot') { SiteUpload.find_by(var: 'mascot') }
+    @mascot ||= Rails.cache.fetch('site_uploads/mascot') { SiteUpload.for_slot('mascot') }
   end
 
   def favicon
     return @favicon if defined?(@favicon)
 
-    @favicon ||= Rails.cache.fetch('site_uploads/favicon') { SiteUpload.find_by(var: 'favicon') }
+    @favicon ||= Rails.cache.fetch('site_uploads/favicon') { SiteUpload.for_slot('favicon') }
   end
 
   def app_icon
     return @app_icon if defined?(@app_icon)
 
-    @app_icon ||= Rails.cache.fetch('site_uploads/app_icon') { SiteUpload.find_by(var: 'app_icon') }
+    @app_icon ||= Rails.cache.fetch('site_uploads/app_icon') { SiteUpload.for_slot('app_icon') }
   end
 end

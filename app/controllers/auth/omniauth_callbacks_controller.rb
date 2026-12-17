@@ -7,7 +7,7 @@ class Auth::OmniauthCallbacksController < Devise::OmniauthCallbacksController
   def self.provides_callback_for(provider)
     define_method provider do
       @provider = provider
-      @user = User.find_for_omniauth(request.env['omniauth.auth'], current_user)
+      @user = UserRegistration::ProviderSignIn.resolve(request.env['omniauth.auth'], signed_in_user: current_user)
 
       if @user.persisted?
         record_login_activity
@@ -17,7 +17,7 @@ class Auth::OmniauthCallbacksController < Devise::OmniauthCallbacksController
         session["devise.#{provider}_data"] = request.env['omniauth.auth']
         redirect_to new_user_registration_url
       end
-    rescue ActiveRecord::RecordInvalid
+    rescue Mastodon::Persistence::RecordInvalid
       flash[:alert] = I18n.t('devise.failure.omniauth_user_creation_failure') if is_navigational_format?
       redirect_to new_user_session_url
     end
@@ -28,7 +28,7 @@ class Auth::OmniauthCallbacksController < Devise::OmniauthCallbacksController
   end
 
   def after_sign_in_path_for(resource)
-    if resource.email_present?
+    if UserRegistration::ProviderSignIn.email_present?(resource.email)
       stored_location_for(resource) || root_path
     else
       auth_setup_path(missing_email: '1')
@@ -38,7 +38,8 @@ class Auth::OmniauthCallbacksController < Devise::OmniauthCallbacksController
   private
 
   def record_login_activity
-    @user.login_activities.create(
+    LoginActivity.record_attempt(
+      user_id: @user.id,
       success: true,
       authentication_method: :omniauth,
       provider: @provider,

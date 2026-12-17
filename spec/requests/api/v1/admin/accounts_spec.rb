@@ -213,7 +213,7 @@ RSpec.describe 'Accounts' do
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(User.where(id: account.user.id)).to_not exist
+        expect(User.exists?(account.user.id)).to be false
 
         expect(latest_admin_action_log)
           .to be_present
@@ -290,7 +290,7 @@ RSpec.describe 'Accounts' do
 
     context 'when the account is suspended' do
       before do
-        account.suspend!
+        AccountLifecycle::Availability.suspend!(account)
       end
 
       it_behaves_like 'forbidden for wrong scope', 'write write:accounts read admin:read'
@@ -407,7 +407,7 @@ RSpec.describe 'Accounts' do
 
     context 'when account is suspended' do
       before do
-        account.suspend!
+        AccountLifecycle::Availability.suspend!(account)
       end
 
       it_behaves_like 'forbidden for wrong scope', 'write write:accounts read admin:read'
@@ -448,5 +448,28 @@ RSpec.describe 'Accounts' do
 
   def latest_admin_action_log
     Admin::ActionLog.last
+  end
+
+  describe 'access details on the account index' do
+    it 'loads IPs and registration reasons only for the accounts on the page', :aggregate_failures do
+      request_headers = headers
+      earlier = Fabricate(:user, sign_up_ip: '192.0.2.10')
+      recent = Fabricate(:user, sign_up_ip: '192.0.2.20')
+      User.write { |db| UserInviteRequest.record_for_registration!(db, user_id: recent.id, text: 'A registration reason') }
+
+      events = capture_notifications('sql.qsql') do
+        get '/api/v1/admin/accounts', headers: request_headers, params: { limit: 2 }
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to match([
+        hash_including(id: recent.account_id.to_s, invite_request: 'A registration reason', ips: [hash_including(ip: '192.0.2.20')]),
+        hash_including(id: earlier.account_id.to_s, invite_request: nil, ips: [hash_including(ip: '192.0.2.10')]),
+      ])
+      labels = events.filter_map { |event| event.payload[:label] }
+      expect(labels.count('UserQueries::AdminAccountAccessDetails')).to eq(1)
+      expect(labels.count('UserIpQueries::ForUsers')).to eq(1)
+      expect(labels).not_to include('UserIpQueries::ForUser', 'UserInviteRequestQueries::FindByUserId')
+    end
   end
 end

@@ -205,14 +205,14 @@ RSpec.describe Tag do
     before do
       stub_const 'Tag::RECENT_STATUS_LIMIT', 2
 
-      other_person_status.tags << used_tag_one
+      other_person_status.add_tag(used_tag_one)
 
-      out_of_range.tags << used_tag_on_out_of_range
+      out_of_range.add_tag(used_tag_on_out_of_range)
 
-      older_in_range.tags << used_tag_one
-      older_in_range.tags << used_tag_two
+      older_in_range.add_tag(used_tag_one)
+      older_in_range.add_tag(used_tag_two)
 
-      newer_in_range.tags << used_tag_one
+      newer_in_range.add_tag(used_tag_one)
     end
 
     it 'returns tags used by account within last X statuses ordered most used first' do
@@ -239,8 +239,8 @@ RSpec.describe Tag do
     let!(:games) { Fabricate(:tag, name: 'games') }
 
     before do
-      Fabricate :featured_tag, account: account, name: 'games'
-      Fabricate :featured_tag, name: 'fun'
+      create_featured_tag(account: account, name: 'games')
+      create_featured_tag(name: 'fun')
     end
 
     it 'returns tags not featured by the account' do
@@ -261,9 +261,14 @@ RSpec.describe Tag do
       expect(described_class.matches_name(upcase_string)).to eq [tag]
     end
 
-    it 'uses the LIKE operator' do
-      result = %q[SELECT "tags".* FROM "tags" WHERE LOWER("tags"."name") LIKE LOWER('100abc%')]
-      expect(described_class.matches_name('100%abc').to_sql).to eq result
+    it 'removes percent signs before the prefix lookup and treats underscores literally' do
+      match = Fabricate(:tag, name: '100abcDEF')
+      literal = Fabricate(:tag, name: '100_abc')
+      Fabricate(:tag, name: '100Xabc')
+      Fabricate(:tag, name: 'X100abc')
+
+      expect(described_class.matches_name('100%abc')).to eq([match])
+      expect(described_class.matches_name('100_abc')).to eq([literal])
     end
   end
 
@@ -313,7 +318,7 @@ RSpec.describe Tag do
         described_class.find_or_create_by_names(index.zero? ? tag_name_upper : tag_name_lower)
       end
 
-      tags = described_class.where('lower(name) = ?', tag_name_lower.downcase)
+      tags = described_class.matching_name(tag_name_lower)
       expect(tags.count).to eq(1)
       expect(tags.first.name.downcase).to eq(tag_name_lower.downcase)
     end

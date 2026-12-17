@@ -68,7 +68,7 @@ class Admin::ServerCheck::MediaPrivacyRunner
 
   def media_attachment
     @media_attachment ||= begin
-      attachment = Account.representative.media_attachments.take
+      attachment = MediaAttachment.first_for_account(Account.representative.id)
       if attachment.present?
         attachment.touch
         attachment
@@ -91,7 +91,7 @@ class Admin::ServerCheck::MediaPrivacyRunner
         )
       )
       tmp_file.flush
-      Account.representative.media_attachments.create!(file: tmp_file)
+      MediaAttachment.create!(account_id: Account.representative.id, file: tmp_file)
     end
   end
 end

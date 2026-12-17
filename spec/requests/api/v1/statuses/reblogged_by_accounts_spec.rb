@@ -29,8 +29,8 @@ RSpec.describe 'API V1 Statuses Reblogged by Accounts' do
         expect(response)
           .to have_http_status(200)
           .and include_pagination_headers(
-            prev: api_v1_status_reblogged_by_index_url(limit: 2, since_id: bob.statuses.first.id),
-            next: api_v1_status_reblogged_by_index_url(limit: 2, max_id: alice.statuses.first.id)
+            prev: api_v1_status_reblogged_by_index_url(limit: 2, since_id: Status.latest_for_account(bob.id).id),
+            next: api_v1_status_reblogged_by_index_url(limit: 2, max_id: Status.latest_for_account(alice.id).id)
           )
         expect(response.content_type)
           .to start_with('application/json')

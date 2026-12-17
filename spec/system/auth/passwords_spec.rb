@@ -21,6 +21,9 @@ RSpec.describe 'Auth Passwords' do
     end
 
     it 'initiates reset, sends link, resets password from form, clears data' do
+      # Capture the actual token while the session still exists. After reset
+      # a fresh lookup must not recover a revoked token from the database.
+      session_token_id = session_activation.access_token.id
       visit new_user_password_path
       expect(page)
         .to have_title(I18n.t('auth.reset_password'))
@@ -40,7 +43,9 @@ RSpec.describe 'Auth Passwords' do
 
       # Disables the token associated with the session
       expect(redis)
-        .to have_received(:publish).with("timeline:access_token:#{session_activation.access_token.id}", { event: :kill }.to_json).once
+        .to have_received(:publish).with("timeline:access_token:#{session_token_id}", { event: :kill }.to_json).once
+
+      expect(session_activation.access_token).to be_nil
 
       # Deactivate session
       expect(user_session_count)
@@ -78,16 +83,11 @@ RSpec.describe 'Auth Passwords' do
     end
 
     def user_token_count
-      Doorkeeper::AccessToken
-        .active_for(user)
-        .count
+      OAuthTokenCounts.active_for(user.id)
     end
 
     def push_subs_count
-      Web::PushSubscription
-        .where(user: user)
-        .or(Web::PushSubscription.where(access_token: access_token))
-        .count
+      (Web::PushSubscription.for_user(user.id) | access_token.web_push_subscriptions).size
     end
   end
 end

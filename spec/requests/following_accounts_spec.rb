@@ -24,7 +24,7 @@ RSpec.describe 'Following accounts' do
     shared_examples 'unavailable account responses' do
       context 'when account is permanently suspended' do
         before do
-          account.suspend!
+          AccountLifecycle::Availability.suspend!(account)
           account.deletion_request.destroy
         end
 
@@ -37,7 +37,7 @@ RSpec.describe 'Following accounts' do
       end
 
       context 'when account is temporarily suspended' do
-        before { account.suspend! }
+        before { AccountLifecycle::Availability.suspend!(account) }
 
         it 'returns http forbidden' do
           subject
@@ -49,7 +49,7 @@ RSpec.describe 'Following accounts' do
 
       context 'when account is permanently deleted' do
         before do
-          account.mark_deleted!
+          AccountLifecycle::Availability.request_deletion!(account)
           account.deletion_request.destroy
         end
 
@@ -62,7 +62,7 @@ RSpec.describe 'Following accounts' do
       end
 
       context 'when account is pending deletion' do
-        before { account.mark_deleted! }
+        before { AccountLifecycle::Availability.request_deletion!(account) }
 
         it 'returns http forbidden' do
           subject
@@ -104,6 +104,27 @@ RSpec.describe 'Following accounts' do
               totalItems: eq(2),
               partOf: be_present
             )
+        end
+
+        it 'paginates in follow order with next and previous links', :aggregate_failures do
+          newer = Fabricate.times(11, :account)
+          newer.each { |followee| account.follow!(followee) }
+          uri = ActivityPub::TagManager.instance
+
+          subject
+
+          expect(response.parsed_body).to include(
+            orderedItems: (newer.reverse + [followee_chris]).map { |followee| uri.uri_for(followee) },
+            next: uri.following_uri_for(account, page: 2)
+          )
+
+          get "/@#{account.username}/following", params: { page: 2 }, as: format
+
+          expect(response.parsed_body).to include(
+            orderedItems: [uri.uri_for(followee_bob)],
+            prev: uri.following_uri_for(account, page: 1)
+          )
+          expect(response.parsed_body).not_to have_key(:next)
         end
 
         context 'when account hides their network' do

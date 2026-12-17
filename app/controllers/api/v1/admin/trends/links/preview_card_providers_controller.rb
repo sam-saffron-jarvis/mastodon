@@ -23,7 +23,7 @@ class Api::V1::Admin::Trends::Links::PreviewCardProvidersController < Api::BaseC
     authorize :preview_card_provider, :review?
 
     provider = PreviewCardProvider.find(params[:id])
-    provider.update(trendable: true, reviewed_at: Time.now.utc)
+    provider.review!(true)
     render json: provider, serializer: REST::Admin::Trends::Links::PreviewCardProviderSerializer
   end
 
@@ -31,14 +31,15 @@ class Api::V1::Admin::Trends::Links::PreviewCardProvidersController < Api::BaseC
     authorize :preview_card_provider, :review?
 
     provider = PreviewCardProvider.find(params[:id])
-    provider.update(trendable: false, reviewed_at: Time.now.utc)
+    provider.review!(false)
     render json: provider, serializer: REST::Admin::Trends::Links::PreviewCardProviderSerializer
   end
 
   private
 
   def set_providers
-    @providers = PreviewCardProvider.all.to_a_paginated_by_id(limit_param(LIMIT), params_slice(:max_id, :since_id, :min_id))
+    @providers = Admin::IdPage.load(PreviewCardProvider, PreviewCardProviderQueries::AdminCursor, limit_param(LIMIT),
+                                   **params_slice(:max_id, :since_id, :min_id).to_h.symbolize_keys)
   end
 
   def next_path

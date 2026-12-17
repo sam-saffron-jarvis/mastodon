@@ -45,7 +45,7 @@ class ActivityPub::FetchRemoteStatusService < BaseService
 
     # If we fetched a status that already exists, then we need to treat the
     # activity as an update rather than create
-    activity_json['type'] = 'Update' if equals_or_includes_any?(activity_json['type'], %w(Create)) && Status.exists?(uri: object_uri, account_id: actor.id)
+    activity_json['type'] = 'Update' if equals_or_includes_any?(activity_json['type'], %w(Create)) && Posting::FederatedUri.exists_for_author?(actor.id, object_uri)
 
     with_redis do |redis|
       discoveries = redis.incr("status_discovery_per_request:#{@request_id}")
@@ -67,7 +67,7 @@ class ActivityPub::FetchRemoteStatusService < BaseService
 
   def account_from_uri(uri)
     actor = ActivityPub::TagManager.instance.uri_to_resource(uri, Account)
-    actor = ActivityPub::FetchRemoteAccountService.new.call(uri, request_id: @request_id) if actor.nil? || actor.possibly_stale?
+    actor = ActivityPub::FetchRemoteAccountService.new.call(uri, request_id: @request_id) if actor.nil? || AccountRefresh.stale?(actor)
     actor
   end
 
@@ -90,7 +90,8 @@ class ActivityPub::FetchRemoteStatusService < BaseService
       return unless e.response.code == 404
 
       # If this is a 404 from a public status from a remote account, delete it
-      existing_status = Status.remote.find_by(uri: uri)
+      row = Status.read { |db| ActivityPubReplyFilterQueries::RemoteStatusByUri.call(db, uri: uri) }
+      existing_status = row && Status.instantiate(row.to_h.stringify_keys)
       if existing_status&.distributable?
         Rails.logger.debug { "FetchRemoteStatusService - Got 404 for orphaned status with URI #{uri}, deleting" }
         RemoveStatusService.new.call(existing_status, redraft: false)

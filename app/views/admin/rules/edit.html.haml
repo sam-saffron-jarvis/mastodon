@@ -19,12 +19,18 @@
           %th= t('admin.rules.translation')
           %th
       %tbody
-        = form.simple_fields_for :translations do |translation|
+        = form.simple_fields_for :translations, (@translations_for_edit || @rule.translations) do |translation|
           = render 'translation_fields', f: translation
       %tfoot
         %tr
           %td{ colspan: 3 }
-            = link_to_add_association form, :translations, class: 'table-action-link', partial: 'translation_fields', 'data-association-insertion-node': '.keywords-table tbody', 'data-association-insertion-method': 'append' do
+            - translation_template = capture do
+              = form.simple_fields_for :translations, RuleTranslation.new, child_index: 'new_translation' do |translation|
+                = render 'translation_fields', f: translation
+            = link_to '#', class: 'table-action-link add_fields',
+                           data: { association: 'translation', associations: 'translations',
+                                   association_insertion_node: '.keywords-table tbody', association_insertion_method: 'append',
+                                   association_insertion_template: translation_template } do
               = safe_join([material_symbol('add'), t('admin.rules.add_translation')])
 
   .actions

@@ -179,3 +179,10 @@ Doorkeeper.configure do
   # WWW-Authenticate Realm (default "Doorkeeper").
   # realm "Doorkeeper"
 end
+
+# The OAuth models are plain ActiveModel value objects backed by explicit
+# qsql statements in app/models/doorkeeper/*.rb. Cancel Doorkeeper's lazy
+# ActiveRecord model autoloads before Zeitwerk wires the application models.
+%i(Application AccessToken AccessGrant RedirectUriValidator).each do |const|
+  Doorkeeper.send(:remove_const, const) if Doorkeeper.autoload?(const)
+end

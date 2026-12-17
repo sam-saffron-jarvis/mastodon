@@ -15,7 +15,12 @@ class MoveService < BaseService
   private
 
   def update_redirect!
-    @source_account.update!(moved_to_account: @target_account)
+    if @source_account.respond_to?(:moved_to_account=)
+      @source_account.update!(moved_to_account: @target_account)
+    else
+      @source_account.update!(moved_to_account_id: @target_account.id)
+      @source_account.preload_moved_to_account(@target_account) if @source_account.respond_to?(:preload_moved_to_account)
+    end
   end
 
   def process_local_relationships!

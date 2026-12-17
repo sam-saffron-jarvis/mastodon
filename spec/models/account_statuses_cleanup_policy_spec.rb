@@ -285,10 +285,10 @@ RSpec.describe AccountStatusesCleanupPolicy do
       Fabricate(:favourite, account: account, status: self_faved)
       Fabricate(:bookmark, account: account, status: self_bookmarked)
 
-      faved_primary.status_stat.update(favourites_count: 4)
-      faved_secondary.status_stat.update(favourites_count: 5)
-      reblogged_primary.status_stat.update(reblogs_count: 4)
-      reblogged_secondary.status_stat.update(reblogs_count: 5)
+      StatusFixture.counts(faved_primary.status_stat, favourites_count: 4)
+      StatusFixture.counts(faved_secondary.status_stat, favourites_count: 5)
+      StatusFixture.counts(reblogged_primary.status_stat, reblogs_count: 4)
+      StatusFixture.counts(reblogged_secondary.status_stat, reblogs_count: 5)
     end
 
     context 'when passed a max_id' do

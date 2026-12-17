@@ -79,7 +79,7 @@ RSpec.describe 'API V1 Accounts Statuses' do
 
         expect(response)
           .to have_http_status(200)
-          .and include_pagination_headers(prev: api_v1_account_statuses_url(pinned: true, min_id: Status.first.id))
+          .and include_pagination_headers(prev: api_v1_account_statuses_url(pinned: true, min_id: Status.latest_for_account(user.account_id).id))
         expect(response.content_type)
           .to start_with('application/json')
       end
@@ -97,8 +97,8 @@ RSpec.describe 'API V1 Accounts Statuses' do
         expect(response)
           .to have_http_status(200)
           .and include_pagination_headers(
-            prev: api_v1_account_statuses_url(pinned: true, min_id: Status.first.id),
-            next: api_v1_account_statuses_url(pinned: true, max_id: Status.first.id)
+            prev: api_v1_account_statuses_url(pinned: true, min_id: Status.latest_for_account(user.account_id).id),
+            next: api_v1_account_statuses_url(pinned: true, max_id: Status.latest_for_account(user.account_id).id)
           )
         expect(response.content_type)
           .to start_with('application/json')
@@ -155,7 +155,7 @@ RSpec.describe 'API V1 Accounts Statuses' do
       let(:account) { Fabricate(:account) }
 
       before do
-        account.mark_deleted!
+        AccountLifecycle::Availability.request_deletion!(account)
         account.deletion_request.destroy
       end
 
@@ -170,7 +170,7 @@ RSpec.describe 'API V1 Accounts Statuses' do
       let(:account) { Fabricate(:account) }
 
       before do
-        account.mark_deleted!
+        AccountLifecycle::Availability.request_deletion!(account)
       end
 
       it 'returns http not found' do

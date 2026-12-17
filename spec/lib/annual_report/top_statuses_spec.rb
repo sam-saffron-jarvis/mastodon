@@ -21,6 +21,38 @@ RSpec.describe AnnualReport::TopStatuses do
       end
     end
 
+    context 'with unlisted and non-distributable statuses' do
+      let(:account) { Fabricate :account }
+      let(:unlisted_status) { Fabricate :status, account: account, visibility: :unlisted }
+
+      before do
+        StatusFixture.counts(unlisted_status.status_stat, reblogs_count: -1)
+        StatusFixture.counts(Fabricate(:status, account: account).status_stat, reblogs_count: -9)
+        StatusFixture.counts(Fabricate(:status, account: account, visibility: :private).status_stat, reblogs_count: 99)
+      end
+
+      it 'chooses the distributable status using the stored share count' do
+        expect(subject.generate.fetch(:top_statuses))
+          .to eq(by_reblogs: unlisted_status.id.to_s, by_favourites: nil, by_replies: nil)
+      end
+    end
+
+    context 'with discarded posts or posts from other years' do
+      let(:account) { Fabricate(:account) }
+
+      it 'does not choose those posts, even with larger share counts' do
+        current = Fabricate(:status, account: account)
+        StatusFixture.counts(current.status_stat, reblogs_count: 1)
+        old = Fabricate(:status, account: account, id: Mastodon::Snowflake.id_at(Time.utc(Time.zone.now.year - 1, 12, 31, 12)))
+        discarded = Fabricate(:status, account: account)
+        StatusFixture.counts(discarded.status_stat, reblogs_count: 92)
+        discarded.discard!
+        StatusFixture.counts(old.status_stat, reblogs_count: 90)
+
+        expect(subject.generate.dig(:top_statuses, :by_reblogs)).to eq(current.id.to_s)
+      end
+    end
+
     context 'with an active account' do
       let(:account) { Fabricate :account }
 
@@ -30,9 +62,9 @@ RSpec.describe AnnualReport::TopStatuses do
 
       before do
         _other = Fabricate :status
-        reblogged_status.status_stat.update(reblogs_count: 123)
-        favourited_status.status_stat.update(favourites_count: 123)
-        replied_status.status_stat.update(replies_count: 123)
+        StatusFixture.counts(reblogged_status.status_stat, reblogs_count: 123)
+        StatusFixture.counts(favourited_status.status_stat, favourites_count: 123)
+        StatusFixture.counts(replied_status.status_stat, replies_count: 123)
       end
 
       it 'builds a report for an account' do

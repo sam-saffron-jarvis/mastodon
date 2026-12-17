@@ -3,9 +3,47 @@
 require 'rails_helper'
 
 RSpec.describe Follow do
-  describe 'Associations' do
-    it { is_expected.to belong_to(:account).required }
-    it { is_expected.to belong_to(:target_account).required }
+  describe 'relationship endpoints' do
+    it 'requires a source account' do
+      edge = described_class.new(target_account: Fabricate(:account))
+      expect(edge).not_to be_valid
+      expect(edge.errors[:account]).not_to be_empty
+    end
+
+    it 'requires a target account' do
+      edge = described_class.new(account: Fabricate(:account))
+      expect(edge).not_to be_valid
+      expect(edge.errors[:target_account]).not_to be_empty
+    end
+
+    it 'does not expose an earlier account after changing the endpoint id' do
+      edge = described_class.new(account: Fabricate(:account), target_account: Fabricate(:account))
+      replacement = Fabricate(:account)
+      edge.target_account_id = replacement.id
+      expect(edge.target_account).to eq(replacement)
+    end
+  end
+
+  describe 'persisted option changes' do
+    it 'writes modified languages in place without resetting untouched options', :aggregate_failures do
+      edge = Fabricate(:follow, languages: ['en'], notify: false)
+      original_timestamp = edge.updated_at
+      edit = described_class.find(edge.id)
+      edge.update!(notify: true)
+      after_options_change = 1.minute.from_now.floor(6)
+
+      travel_to(after_options_change, with_usec: true) do
+        edit.languages << 'fr'
+        expect(edit).to be_changed
+        expect(edit.changes).to eq('languages' => [%w(en), %w(en fr)])
+        expect(Relationships::Follows::Queries::UpdateAll).to receive(:call).with(anything, hash_including(changed: %w(languages updated_at))).once.and_call_original
+        edit.save!
+      end
+
+      expect(edit).not_to be_changed
+      expect(edit.reload).to have_attributes(languages: %w(en fr), notify: true, updated_at: after_options_change)
+      expect(edit.updated_at).to be > original_timestamp
+    end
   end
 
   describe 'Validations' do
@@ -26,15 +64,27 @@ RSpec.describe Follow do
     end
   end
 
-  describe '.recent' do
-    let!(:follow_earlier) { Fabricate(:follow) }
-    let!(:follow_later) { Fabricate(:follow) }
+  describe 'federated following pages' do
+    it 'uses newest follow edges first and excludes only the supplied targets', :aggregate_failures do
+      owner = Fabricate(:account)
+      older = Fabricate(:follow, account: owner)
+      newer = Fabricate(:follow, account: owner)
+      Fabricate(:follow)
 
-    it 'sorts with most recent follows first' do
-      results = described_class.recent
+      audience = Relationships::Follows::Audience
+      expect(audience.federation_following_page(owner.id, number: 1, limit: 2)).to eq([newer.target_account_id, older.target_account_id])
+      expect(audience.federation_following_page(owner.id, number: 1, limit: 2, excluded_ids: [newer.target_account_id])).to eq([older.target_account_id])
+    end
+  end
 
-      expect(results.size).to eq 2
-      expect(results).to eq [follow_later, follow_earlier]
+  describe 'federation URI ownership' do
+    it 'does not return an edge for a different owner or direction', :aggregate_failures do
+      edge = Fabricate(:follow, uri: 'https://example.test/follows/1')
+
+      expect(described_class.find_outgoing_by_uri(edge.account_id, edge.uri)).to eq(edge)
+      expect(described_class.find_incoming_by_uri(edge.target_account_id, edge.uri)).to eq(edge)
+      expect(described_class.find_incoming_by_uri(edge.account_id, edge.uri)).to be_nil
+      expect(described_class.find_outgoing_by_uri(edge.target_account_id, edge.uri)).to be_nil
     end
   end
 
@@ -99,10 +149,16 @@ RSpec.describe Follow do
       end
 
       describe 'destroying the follow' do
-        it 'decrements counters' do
+        before { subject.save! }
+
+        it 'decrements counters only when it removes a persisted follow' do
           expect { subject.destroy }
             .to change(account, :following_count).by(-1)
             .and(change(target_account, :followers_count).by(-1))
+
+          expect { subject.destroy }
+            .to not_change(account, :following_count)
+            .and(not_change(target_account, :followers_count))
         end
       end
     end

@@ -190,7 +190,7 @@ RSpec.describe AccountReachFilter do
       context 'with an account that does not have a reach filter' do
         let(:account) { Fabricate(:account) }
 
-        before { described_class.where(account_id: account.id).delete_all }
+        before { described_class.remove_for_account(account.id) }
 
         it 'does not create a filter nor schedule UpdateAccountReachWorker' do
           expect { subject }
@@ -220,7 +220,7 @@ RSpec.describe AccountReachFilter do
       context 'with an account that does not have a reach filter' do
         let(:account) { Fabricate(:account) }
 
-        before { described_class.where(account_id: account.id).delete_all }
+        before { described_class.remove_for_account(account.id) }
 
         it 'does not create any filter nor schedules UpdateAccountReachWorker' do
           expect { subject }
@@ -230,5 +230,43 @@ RSpec.describe AccountReachFilter do
         end
       end
     end
+  end
+
+  it 'does not enqueue more hosts for a saturated filter' do
+    filter = Fabricate(:account_reach_filter, saturated: true)
+    Setting.authorized_fetch = true
+
+    expect { described_class.record_reach_for(filter.account_id, 'https://example.com/inbox') }
+      .not_to enqueue_sidekiq_job(UpdateAccountReachWorker)
+    expect(described_class.for_account(filter.account_id)).to be_saturated
+  end
+
+  it 'refreshes the persisted filter under lock before consuming pending hosts' do
+    stale_filter = Fabricate(:account_reach_filter, salt: 'test')
+    latest = described_class.for_account(stale_filter.account_id)
+    latest.add('previous.example')
+    latest.save!
+    RedisConnection.with { |redis| redis.sadd("account_reach:#{latest.id}:to_add", 'queued.example') }
+    inboxes = %w(https://previous.example/inbox https://queued.example/inbox https://unrelated.example/inbox)
+
+    expect(stale_filter.filter_inboxes(inboxes)).to eq(inboxes.first(2))
+    expect(described_class.for_account(latest.account_id)).to include('previous.example', 'queued.example')
+  end
+
+  it 'filters against staged inboxes without modifying the persisted filter before account save' do
+    persisted = Fabricate(:account_reach_filter, salt: 'test')
+    account = persisted.account
+    persisted.add('previous.example')
+    persisted.save!
+    staged = account.build_reach_filter
+    staged.add('staged.example')
+    inboxes = %w(https://previous.example/inbox https://staged.example/inbox)
+
+    expect(staged.filter_inboxes(inboxes)).to eq([inboxes.last])
+    expect(described_class.for_account(account.id)).to include('previous.example')
+
+    account.save!
+
+    expect(described_class.for_account(account.id)).to include('staged.example')
   end
 end

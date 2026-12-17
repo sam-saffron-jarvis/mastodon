@@ -7,7 +7,18 @@ RSpec.describe TermsOfService do
     subject { Fabricate.build :terms_of_service }
 
     it { is_expected.to validate_presence_of(:text) }
-    it { is_expected.to validate_uniqueness_of(:effective_date) }
+
+    it 'rejects a duplicate effective date and accepts other dates' do
+      date = 2.days.from_now.to_date
+      existing = Fabricate(:terms_of_service, effective_date: date)
+      duplicate = Fabricate.build(:terms_of_service, effective_date: date)
+      other_date = Fabricate.build(:terms_of_service, effective_date: date + 1)
+
+      expect(existing.reload).to be_valid
+      expect(duplicate).to be_invalid
+      expect(duplicate.errors.added?(:effective_date, :taken)).to be true
+      expect(other_date).to be_valid
+    end
 
     it { is_expected.to allow_values(2.days.from_now).for(:effective_date) }
     it { is_expected.to_not allow_values(2.days.ago).for(:effective_date) }
@@ -49,7 +60,7 @@ RSpec.describe TermsOfService do
       let!(:effective_past) { travel_to(3.days.ago) { Fabricate :terms_of_service, effective_date: Time.zone.today } }
       let!(:effective_future) { Fabricate :terms_of_service, effective_date: 3.days.from_now }
 
-      before { pre_effective_date.update_attribute(:effective_date, nil) }
+      before { pre_effective_date.set_effective_date!(nil) }
 
       it 'returns records without effective or with past effective' do
         expect(described_class.live)
@@ -85,8 +96,8 @@ RSpec.describe TermsOfService do
     end
   end
 
-  describe '#scope_for_notification' do
-    subject { terms_of_service.scope_for_notification }
+  describe 'notification recipients' do
+    subject { InstanceTerms::Distribution.batches(terms_of_service, cursor: nil).flat_map { |ids, _| ids } }
 
     let(:published_at) { Time.now.utc }
     let(:terms_of_service) { Fabricate(:terms_of_service, published_at: published_at) }
@@ -96,14 +107,14 @@ RSpec.describe TermsOfService do
     let(:user_after) { Fabricate(:user, created_at: published_at + 1.hour) }
 
     before do
-      user_before_suspended.account.suspend!
+      AccountLifecycle::Availability.suspend!(user_before_suspended.account)
       user_before_unconfirmed
       user_before
       user_after
     end
 
     it 'includes only users created before the terms of service were published' do
-      expect(subject.pluck(:id)).to match_array(user_before.id)
+      expect(subject).to match_array([user_before.id])
     end
   end
 
@@ -173,6 +184,38 @@ RSpec.describe TermsOfService do
       it 'returns the terms that are upcoming next' do
         expect(described_class.current).to eq upcoming_terms
       end
+    end
+  end
+
+  describe 'publication boundaries' do
+    it 'never returns drafts by effective date or accepts stale edits after publication' do
+      terms = Fabricate(:terms_of_service, published_at: nil, notification_sent_at: nil)
+      stale = described_class.find(terms.id)
+      expect { described_class.published_on!(terms.effective_date) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      terms.update!(published_at: Time.now.utc)
+      expect(described_class.published_on!(terms.effective_date)).to eq(terms)
+      expect { stale.update!(text: 'replacement') }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(terms.reload.text).not_to eq('replacement')
+    end
+
+    it 'claims a published distribution once, and rejects drafts' do
+      terms = Fabricate(:terms_of_service, notification_sent_at: nil)
+      draft = Fabricate(:terms_of_service, published_at: nil, notification_sent_at: nil)
+      expect(Admin::DistributeTermsOfServiceNotificationWorker).to receive(:perform_async).once.with(terms.id)
+      InstanceTerms::Distribution.enqueue!(terms.id)
+      expect { InstanceTerms::Distribution.enqueue!(terms.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { InstanceTerms::Distribution.enqueue!(draft.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(draft.reload).not_to be_notification_sent
+    end
+
+    it 'continues after a user ID, even if a previous recipient drops out' do
+      stub_const 'InstanceTerms::Distribution::BATCH_SIZE', 1
+      a, b = Fabricate.times(2, :user, created_at: 2.days.ago, current_sign_in_at: 1.day.ago)
+      terms = Fabricate(:terms_of_service)
+      expect(InstanceTerms::Distribution.recipient_count(terms)).to eq(2)
+      expect(InstanceTerms::Distribution.batches(terms, cursor: nil).first).to eq([[a.id], a.id])
+      AccountLifecycle::Availability.suspend!(a.account)
+      expect(InstanceTerms::Distribution.batches(terms, cursor: a.id).to_a).to eq([[[b.id], b.id]])
     end
   end
 end

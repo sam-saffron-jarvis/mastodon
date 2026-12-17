@@ -3,6 +3,42 @@
 require 'rails_helper'
 
 RSpec.describe UserRole do
+  describe '.assignable' do
+    it 'omits Everyone and orders assignable roles by ascending position, then by ID' do
+      everyone = described_class.everyone
+      first = Fabricate(:user_role, position: -2)
+      second = Fabricate(:user_role, position: -2)
+      last = Fabricate(:user_role, position: -1)
+
+      expect(described_class.assignable).to start_with(first, second, last).and not_include(everyone)
+    end
+  end
+
+  describe '.with_email_subscription_permissions' do
+    it 'lists roles with the email permission or administrator flag, not unrelated roles' do
+      manager = Fabricate(:user_role, permissions: described_class::FLAGS[:manage_email_subscriptions])
+      admin = Fabricate(:user_role, permissions: described_class::FLAGS[:administrator])
+      unrelated = Fabricate(:user_role, permissions: described_class::FLAGS[:manage_users])
+
+      expect(described_class.with_email_subscription_permissions).to include(manager, admin).and not_include(unrelated)
+    end
+  end
+
+  describe '.that_can' do
+    it 'includes both explicit and inherited permissions' do
+      described_class.everyone.update!(permissions: described_class::Flags::NONE)
+      direct = Fabricate(:user_role, permissions: described_class::FLAGS[:invite_users])
+      inherited = Fabricate(:user_role, permissions: described_class::Flags::NONE)
+
+      expect(described_class.that_can(:invite_users)).to include(direct).and not_include(inherited)
+
+      everyone = described_class.everyone
+      everyone.update!(permissions: described_class::FLAGS[:invite_users])
+
+      expect(described_class.that_can(:invite_users)).to include(everyone, direct, inherited)
+    end
+  end
+
   describe 'Validations' do
     describe 'name' do
       context 'when everyone' do

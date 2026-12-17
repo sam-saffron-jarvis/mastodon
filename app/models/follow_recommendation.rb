@@ -10,64 +10,127 @@
 #  account_id :bigint(8)        not null, primary key
 #
 
-class FollowRecommendation < ApplicationRecord
-  self.primary_key = :account_id
-  self.table_name = :global_follow_recommendations
+class FollowRecommendation
+  include StatusGraph::Record
 
-  belongs_to :account_summary, foreign_key: :account_id, inverse_of: false
-  belongs_to :account
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  B = ActiveModel::Type::Boolean.new
+  S = StatusGraph::Record::ArrayType.new
 
-  scope :unsupressed, -> { where.not(FollowRecommendationSuppression.where(FollowRecommendationSuppression.arel_table[:account_id].eq(arel_table[:account_id])).select(1).arel.exists) }
-  scope :localized, ->(locale) { unsupressed.joins(:account_summary).merge(AccountSummary.localized(locale)) }
+  class RankType < ActiveModel::Type::Value
+    def cast(value)
+      return value if value.nil? || value.is_a?(Numeric) || value.is_a?(BigDecimal)
 
-  def self.refresh
-    return unless connection.table_exists?(table_name)
-
-    # TODO: somehow improve performances
-
-    in_batches.update_all(stale: true)
-
-    connection.execute(<<~SQL.squish)
-      INSERT INTO global_follow_recommendations (account_id, rank, reason)
-        SELECT
-          account_id,
-          sum(rank) AS rank,
-          array_agg(reason) AS reason
-        FROM (
-          SELECT
-            account_summaries.account_id AS account_id,
-            count(follows.id) / (1.0 + count(follows.id)) AS rank,
-            'most_followed' AS reason
-          FROM follows
-          INNER JOIN account_summaries ON account_summaries.account_id = follows.target_account_id
-          INNER JOIN users ON users.account_id = follows.account_id
-          WHERE users.current_sign_in_at >= (now() - interval '30 days')
-            AND account_summaries.sensitive = 'f'
-            AND NOT EXISTS (SELECT 1 FROM follow_recommendation_suppressions WHERE follow_recommendation_suppressions.account_id = follows.target_account_id)
-          GROUP BY account_summaries.account_id
-          HAVING count(follows.id) >= 5
-          UNION ALL
-          SELECT account_summaries.account_id AS account_id,
-                sum(status_stats.reblogs_count + status_stats.favourites_count) / (1.0 + sum(status_stats.reblogs_count + status_stats.favourites_count)) AS rank,
-                'most_interactions' AS reason
-          FROM status_stats
-          INNER JOIN statuses ON statuses.id = status_stats.status_id
-          INNER JOIN account_summaries ON account_summaries.account_id = statuses.account_id
-          WHERE statuses.id >= ((date_part('epoch', now() - interval '30 days') * 1000)::bigint << 16)
-            AND account_summaries.sensitive = 'f'
-            AND NOT EXISTS (SELECT 1 FROM follow_recommendation_suppressions WHERE follow_recommendation_suppressions.account_id = statuses.account_id)
-          GROUP BY account_summaries.account_id
-          HAVING sum(status_stats.reblogs_count + status_stats.favourites_count) >= 5
-        ) t0
-        GROUP BY account_id
-        ORDER BY rank DESC
-      ON CONFLICT (account_id) DO UPDATE SET rank = EXCLUDED.rank, reason = EXCLUDED.reason, stale = 'f'
-    SQL
-
-    where(stale: true).in_batches.delete_all
+      Float(value)
+    rescue ArgumentError, TypeError
+      nil
+    end
   end
 
-  def self.readonly?
+  attribute :account_id, I
+  attribute :rank, RankType.new
+  attribute :reason, S, default: []
+  attribute :stale, B, default: false
+
+  class << self
+    def from_row(row)
+      instantiate(
+        account_id: row.account_id, rank: row.rank,
+        reason: row.reason, stale: row.stale
+      )
+    end
+
+    def for_account(account_id)
+      cast = cast_id(account_id)
+      return unless cast
+
+      row = read { |db| FollowRecommendationQueries::Find.call(db, account_id: cast) }
+      from_row(row) if row
+    end
+
+    def count
+      read { |db| FollowRecommendationQueries::Count.call(db) }
+    end
+
+    def create!(attributes = nil, **kwargs)
+      record = new(attributes, **kwargs)
+      record.save!
+      record
+    end
+
+    def refresh
+      exists_table = read { |db| FollowRecommendationQueries::TableExists.call(db) }
+      return unless exists_table
+
+      write do |db|
+        FollowRecommendationQueries::MarkStale.call(db)
+        FollowRecommendationQueries::Refresh.call(db)
+        FollowRecommendationQueries::DeleteStale.call(db)
+      end
+    end
+  end
+
+  attr_writer :account, :account_summary
+
+  def id = account_id
+
+  def account
+    return @account if defined?(@account) && @account
+    return nil if account_id.nil?
+
+    @account = Account.find_by(id: account_id)
+  end
+
+  def preload_account(record)
+    @account = record
+    self
+  end
+
+  def account_summary
+    return @account_summary if defined?(@account_summary)
+    return nil if account_id.nil?
+
+    @account_summary = AccountSummary.for_account(account_id)
+  end
+
+  def preload_account_summary(record)
+    @account_summary = record
+    self
+  end
+
+  def save(validate: true)
+    return false if validate && !valid?
+
+    row = self.class.write do |db|
+      FollowRecommendationQueries::Insert.call(
+        db,
+        account_id: account_id,
+        rank: rank,
+        reason: Array(reason).map(&:to_s),
+        stale: stale? || false
+      )
+    end
+    assign_row(row)
+    mark_persisted
+    self
+  rescue PG::UniqueViolation
+    raise Mastodon::Persistence::RecordNotUnique, "Duplicate follow recommendation for account #{account_id}"
+  end
+
+  def save!
+    raise Mastodon::Persistence::RecordInvalid, self unless save
+
     true
+  end
+
+  def stale? = !!stale
+
+  private
+
+  def assign_row(row)
+    self.account_id = row.account_id
+    self.rank = row.rank
+    self.reason = row.reason
+    self.stale = row.stale
   end
 end

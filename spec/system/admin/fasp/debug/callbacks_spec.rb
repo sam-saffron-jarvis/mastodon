@@ -12,6 +12,13 @@ RSpec.describe 'Debug FASP Callback Management', feature: :fasp do
       Fabricate(:fasp_debug_callback, fasp_provider: provider, request_body: 'called back')
     end
 
+    it 'lists callbacks newest first without loading provider credentials' do
+      Fabricate(:fasp_debug_callback, fasp_provider: provider, request_body: 'older', created_at: 1.day.ago)
+      expect(Fasp::Provider).not_to receive(:find_by)
+      visit admin_fasp_debug_callbacks_path
+      expect(page.all('code').map(&:text)).to eq(['called back', 'older'])
+    end
+
     it 'displays callbacks and allows to delete them' do
       visit admin_fasp_debug_callbacks_path
 

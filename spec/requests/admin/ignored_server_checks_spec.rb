@@ -4,7 +4,7 @@ require 'rails_helper'
 
 RSpec.describe 'Admin Ignored Server Checks' do
   before do
-    Admin::ServerCheck.destroy_all
+    Admin::ServerCheck.checks.select(&:persisted?).each(&:destroy)
   end
 
   context 'when signed in as lower permissions user' do

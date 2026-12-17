@@ -20,6 +20,7 @@ class REST::ReportSerializer < ActiveModel::Serializer
   end
 
   def collection_ids
-    object.collection_ids.map(&:to_s)
+    ids = instance_options[:report_collection_ids]&.[](object.id) || object.collection_ids
+    ids.map(&:to_s)
   end
 end

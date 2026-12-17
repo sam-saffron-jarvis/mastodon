@@ -31,7 +31,7 @@ RSpec.describe ActivityPub::FetchFeaturedTagsCollectionService do
     end
 
     it 'sets expected tags as pinned tags' do
-      expect(actor.featured_tags.map(&:display_name)).to match_array %w(Foo bar baZ)
+      expect(FeaturedTags.for_account(actor).map(&:display_name)).to match_array %w(Foo bar baZ)
     end
   end
 
@@ -48,9 +48,9 @@ RSpec.describe ActivityPub::FetchFeaturedTagsCollectionService do
       before do
         stub_request(:get, collection_url).to_return(status: 200, body: payload.to_json, headers: { 'Content-Type': 'application/activity+json' })
 
-        actor.featured_tags.create!(name: 'FoO')
-        actor.featured_tags.create!(name: 'baz')
-        actor.featured_tags.create!(name: 'oh').update(name: nil)
+        FeaturedTags.create!(actor, 'FoO')
+        FeaturedTags.create!(actor, 'baz')
+        FeaturedTags.update_name!(FeaturedTags.create!(actor, 'oh'), nil)
       end
 
       it_behaves_like 'sets featured tags'

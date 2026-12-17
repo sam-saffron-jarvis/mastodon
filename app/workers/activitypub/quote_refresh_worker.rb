@@ -9,7 +9,8 @@ class ActivityPub::QuoteRefreshWorker
     quote = Quote.find_by(id: quote_id)
     return if quote.nil? || quote.updated_at > Quote::BACKGROUND_REFRESH_INTERVAL.ago
 
-    quote.touch
+    return unless quote.touch
+
     ActivityPub::VerifyQuoteService.new.call(quote, quote.approval_uri)
   end
 end

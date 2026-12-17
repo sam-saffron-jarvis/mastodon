@@ -3,13 +3,11 @@
 class Api::Web::PushSubscriptionsController < Api::Web::BaseController
   before_action :require_user!, except: :destroy
   before_action :set_push_subscription, only: :update
-  before_action :destroy_previous_subscriptions, only: :create, if: :prior_subscriptions?
-  after_action :update_session_with_subscription, only: :create
 
   skip_forgery_protection only: :destroy
 
   def create
-    @push_subscription = ::Web::PushSubscription.create!(web_push_subscription_params)
+    @push_subscription = BrowserSessions.replace_push_subscription!(active_session, **web_push_subscription_params)
 
     render json: @push_subscription, serializer: REST::WebPushSubscriptionSerializer
   end
@@ -29,16 +27,12 @@ class Api::Web::PushSubscriptionsController < Api::Web::BaseController
   private
 
   def active_session
-    @active_session ||= current_session
-  end
+    return @active_session if @active_session
 
-  def destroy_previous_subscriptions
-    active_session.web_push_subscription.destroy!
-    active_session.update!(web_push_subscription: nil)
-  end
+    session = current_session
+    raise Mastodon::Persistence::RecordNotFound unless session && session.user_id == current_user.id
 
-  def prior_subscriptions?
-    active_session.web_push_subscription.present?
+    @active_session = session
   end
 
   def subscription_data
@@ -59,12 +53,8 @@ class Api::Web::PushSubscriptionsController < Api::Web::BaseController
     active_session.detection.device.mobile? || active_session.detection.device.tablet?
   end
 
-  def update_session_with_subscription
-    active_session.update!(web_push_subscription: @push_subscription)
-  end
-
   def set_push_subscription
-    @push_subscription = ::Web::PushSubscription.where(user_id: active_session.user_id).find(params[:id])
+    @push_subscription = ::Web::PushSubscription.find_for_user!(active_session.user_id, params[:id])
   end
 
   def subscription_params
@@ -73,17 +63,15 @@ class Api::Web::PushSubscriptionsController < Api::Web::BaseController
 
   def web_push_subscription_params
     {
-      access_token_id: active_session.access_token_id,
       data: subscription_data,
       endpoint: subscription_params[:endpoint],
       key_auth: subscription_params[:keys][:auth],
       key_p256dh: subscription_params[:keys][:p256dh],
       standard: subscription_params[:standard] || false,
-      user_id: active_session.user_id,
     }
   end
 
   def data_params
-    @data_params ||= params.expect(data: [:policy, alerts: Notification::TYPES])
+    @data_params ||= params.expect(data: [:policy, alerts: Notification::TYPES]).to_h
   end
 end

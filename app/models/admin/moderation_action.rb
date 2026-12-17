@@ -19,18 +19,14 @@ class Admin::ModerationAction < Admin::BaseAction
   private
 
   def status_ids
-    report.status_ids
-  end
-
-  def statuses
-    @statuses ||= Status.with_discarded.where(id: status_ids).reorder(nil)
-  end
-
-  def collections
-    report.collections
+    @reviewed_status_ids
   end
 
   def process_action!
+    # Resolving the report refreshes it from the database. Evidence added or
+    # removed during this action must not change its warning or removal jobs.
+    @reviewed_status_ids = report.status_ids.dup.freeze
+
     case type
     when 'delete'
       handle_delete!
@@ -40,17 +36,19 @@ class Admin::ModerationAction < Admin::BaseAction
   end
 
   def handle_delete!
+    collections = report.reported_collections
+    statuses = ReportEvidence.statuses(status_ids)
     statuses.each { |status| authorize([:admin, status], :destroy?) }
     collections.each { |collection| authorize([:admin, collection], :destroy?) }
 
     ApplicationRecord.transaction do
-      delete_statuses!
-      delete_collections!
+      delete_statuses!(statuses)
+      delete_collections!(collections)
 
       resolve_report!
       process_strike!(:delete_statuses)
 
-      create_tombstones! unless target_account.local?
+      create_tombstones!(statuses + collections) unless target_account.local?
     end
 
     process_notification!
@@ -59,55 +57,66 @@ class Admin::ModerationAction < Admin::BaseAction
   end
 
   def handle_mark_as_sensitive!
+    collections = report.reported_collections
     collections.each { |collection| authorize([:admin, collection], :update?) }
 
     # Can't use a transaction here because UpdateStatusService queues
     # Sidekiq jobs
     mark_statuses_as_sensitive!
-    mark_collections_as_sensitive!
+    mark_collections_as_sensitive!(collections)
 
     resolve_report!
     process_strike!(:mark_statuses_as_sensitive)
     process_notification!
   end
 
-  def delete_statuses!
+  def delete_statuses!(statuses)
     statuses.each do |status|
-      status.discard_with_reblogs
+      Posting::Discard.call(status, include_already_discarded: true)
       log_action(:destroy, status)
     end
   end
 
-  def delete_collections!
+  def delete_collections!(collections)
     collections.each do |collection|
       collection.destroy!
       log_action(:destroy, collection)
     end
   end
 
-  def create_tombstones!
-    (statuses + collections).each { |record| Tombstone.find_or_create_by(uri: record.uri, account: target_account, by_moderator: true) }
+  def create_tombstones!(records)
+    records.each { |record| Tombstone.find_or_create_by(uri: record.uri, account: target_account, by_moderator: true) }
   end
 
   def mark_statuses_as_sensitive!
     representative_account = Account.representative
 
-    statuses.includes(:media_attachments, preview_cards_status: :preview_card).find_each do |status|
-      next if status.discarded? || !(status.with_media? || status.with_preview_card?)
+    ReportEvidence.for_review(status_ids).reverse_each do |status|
+      next if status.account_id != target_account.id || status.discarded? || !(status.with_media? || status.with_preview_card?)
 
       authorize([:admin, status], :update?)
 
       if target_account.local?
         UpdateStatusService.new.call(status, representative_account.id, sensitive: true)
-      else
-        status.update(sensitive: true)
+      elsif !mark_remote_sensitive(status)
+        next
       end
 
       log_action(:update, status)
     end
   end
 
-  def mark_collections_as_sensitive!
+  # Remote moderation is local metadata, not an edit by the remote author.
+  def mark_remote_sensitive(status)
+    Status.write do |db|
+      next false unless status.lock_for_edit(db) && (status.with_media? || status.with_preview_card?)
+
+      status.sensitive = true
+      Posting::Revision.call(status)
+    end
+  end
+
+  def mark_collections_as_sensitive!(collections)
     collections.each do |collection|
       UpdateCollectionService.new.call(collection, sensitive: true)
 
@@ -125,10 +134,10 @@ class Admin::ModerationAction < Admin::BaseAction
   end
 
   def text_for_warning
-    [warning_preset&.text, text].compact.join("\n\n")
+    [warning_preset_text, text].compact.join("\n\n")
   end
 
-  def warning_preset
-    @warning_preset ||= AccountWarningPreset.find(warning_preset_id) if warning_preset_id.present?
+  def warning_preset_text
+    @warning_preset_text ||= AccountWarningPreset.text_for_moderation!(warning_preset_id) if warning_preset_id.present?
   end
 end

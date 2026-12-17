@@ -116,4 +116,21 @@ RSpec.describe 'Domain blocks' do
       end
     end
   end
+
+  it 'uses both block ID cursors and excludes other accounts before applying the page limit' do
+    older = user.account.block_domain!('older.example')
+    user.account.block_domain!('middle.example')
+    expected = user.account.block_domain!('newer.example')
+    Fabricate(:account).block_domain!('someone-elses.example')
+    newest = user.account.block_domain!('newest.example')
+
+    get '/api/v1/domain_blocks', headers: headers, params: { limit: 1, max_id: newest.id, since_id: older.id }
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to eq(['newer.example'])
+    expect(response).to include_pagination_headers(
+      next: api_v1_domain_blocks_url(limit: 1, max_id: expected.id),
+      prev: api_v1_domain_blocks_url(limit: 1, since_id: expected.id)
+    )
+  end
 end

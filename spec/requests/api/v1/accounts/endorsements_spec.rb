@@ -8,7 +8,7 @@ RSpec.describe 'Accounts Pins API' do
   let(:kevin) { Fabricate(:user) }
 
   before do
-    kevin.account.followers << user.account
+    user.account.follow!(kevin.account)
   end
 
   describe 'GET /api/v1/accounts/:account_id/endorsements' do
@@ -17,7 +17,7 @@ RSpec.describe 'Accounts Pins API' do
     let(:scopes) { 'read:accounts' }
 
     before do
-      user.account.endorsed_accounts << kevin.account
+      AccountPin.endorse!(user.account, kevin.account)
     end
 
     it 'returns the expected accounts', :aggregate_failures do
@@ -39,7 +39,7 @@ RSpec.describe 'Accounts Pins API' do
     it 'creates account_pin', :aggregate_failures do
       expect do
         subject
-      end.to change { AccountPin.where(account: user.account, target_account: kevin.account).count }.by(1)
+      end.to change { AccountPin.find_pair(user.account_id, kevin.account_id) }.from(nil).to(be_persisted)
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
@@ -56,7 +56,7 @@ RSpec.describe 'Accounts Pins API' do
     it 'destroys account_pin', :aggregate_failures do
       expect do
         subject
-      end.to change { AccountPin.where(account: user.account, target_account: kevin.account).count }.by(-1)
+      end.to change { AccountPin.find_pair(user.account_id, kevin.account_id) }.from(be_persisted).to(nil)
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')

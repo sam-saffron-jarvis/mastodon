@@ -5,16 +5,16 @@ require 'rails_helper'
 RSpec.describe REST::FeaturedTagSerializer do
   subject do
     serialized_record_json(
-      featured_tag,
+      FeaturedTags.find(featured_tag.id),
       described_class
     )
   end
 
-  let(:featured_tag) { Fabricate :featured_tag }
+  let(:featured_tag) { create_featured_tag }
 
   context 'when last_status_at is populated' do
     before do
-      featured_tag.increment(DateTime.new(2024, 11, 28, 16, 20, 0))
+      FeaturedTags.increment_for(featured_tag.account, [featured_tag.tag_id], DateTime.new(2024, 11, 28, 16, 20, 0))
     end
 
     it 'is serialized as yyyy-mm-dd' do

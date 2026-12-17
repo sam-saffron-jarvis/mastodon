@@ -22,9 +22,9 @@ class BulkImportService < BaseService
       import_custom_filters!
     end
 
-    @import.update!(state: :finished, finished_at: Time.now.utc) if @import.processing_complete?
+    @import.finish_processing!
   rescue
-    @import.update!(state: :finished, finished_at: Time.now.utc)
+    @import.finish_processing!(force: true)
 
     raise
   end
@@ -33,14 +33,14 @@ class BulkImportService < BaseService
 
   def extract_rows_by_acct
     local_domain_suffix = "@#{Rails.configuration.x.local_domain}"
-    @import.rows.to_a.index_by { |row| row.data['acct'].delete_suffix(local_domain_suffix) }
+    @import.stored_rows.index_by { |row| row.data['acct'].delete_suffix(local_domain_suffix) }
   end
 
   def import_follows!
     rows_by_acct = extract_rows_by_acct
 
     if @import.overwrite?
-      @account.following.reorder(nil).find_each do |followee|
+      Relationships::Follows::Audience.following_batches(@account.id).lazy.flat_map(&:itself).each do |followee|
         row = rows_by_acct.delete(followee.acct)
 
         if row.nil?
@@ -69,7 +69,7 @@ class BulkImportService < BaseService
     rows_by_acct = extract_rows_by_acct
 
     if @import.overwrite?
-      @account.blocking.reorder(nil).find_each do |blocked_account|
+      @account.blocking.each do |blocked_account|
         row = rows_by_acct.delete(blocked_account.acct)
 
         if row.nil?
@@ -95,7 +95,7 @@ class BulkImportService < BaseService
     rows_by_acct = extract_rows_by_acct
 
     if @import.overwrite?
-      @account.muting.reorder(nil).find_each do |muted_account|
+      @account.muting.each do |muted_account|
         row = rows_by_acct.delete(muted_account.acct)
 
         if row.nil?
@@ -118,17 +118,17 @@ class BulkImportService < BaseService
   end
 
   def import_domain_blocks!
-    domains = @import.rows.map { |row| row.data['domain'] }
+    domains = @import.stored_rows.map { |row| row.data['domain'] }
 
     if @import.overwrite?
-      @account.domain_blocks.find_each do |domain_block|
-        domain = domains.delete(domain_block)
+      AccountDomainBlock.each_for_account(@account.id) do |domain_block|
+        domain = domains.delete(domain_block.domain)
 
-        @account.unblock_domain!(domain_block.domain) if domain.nil?
+        domain_block.destroy if domain.nil?
       end
     end
 
-    @import.rows.delete_all
+    @import.discard_stored_rows!
     domains.each { |domain| @account.block_domain!(domain) }
     @import.update!(processed_items: @import.total_items, imported_items: @import.total_items)
 
@@ -138,18 +138,20 @@ class BulkImportService < BaseService
   end
 
   def import_bookmarks!
-    rows_by_uri = @import.rows.index_by { |row| row.data['uri'] }
+    rows_by_uri = @import.stored_rows.index_by { |row| row.data['uri'] }
 
     if @import.overwrite?
-      @account.bookmarks.includes(:status).find_each do |bookmark|
-        row = rows_by_uri.delete(ActivityPub::TagManager.instance.uri_for(bookmark.status))
+      BookmarkRepository.each_account_batch(@account.id, with_statuses: true) do |bookmarks|
+        bookmarks.each do |bookmark|
+          row = rows_by_uri.delete(ActivityPub::TagManager.instance.uri_for(bookmark.status))
 
-        if row.nil?
-          bookmark.destroy!
-        else
-          row.destroy
-          @import.processed_items += 1
-          @import.imported_items += 1
+          if row.nil?
+            BookmarkRepository.destroy(bookmark, account: @account)
+          else
+            row.destroy
+            @import.processed_items += 1
+            @import.imported_items += 1
+          end
         end
       end
 
@@ -163,21 +165,21 @@ class BulkImportService < BaseService
   end
 
   def import_lists!
-    rows = @import.rows.to_a
+    rows = @import.stored_rows
     included_lists = rows.map { |row| row.data['list_name'] }.uniq
 
     if @import.overwrite?
-      @account.owned_lists.where.not(title: included_lists).destroy_all
+      Lists::List.owned_ids_except_titles(@account.id, included_lists).each do |list_id|
+        Lists::List.destroy_owned!(@account.id, list_id)
+      end
 
       # As list membership changes do not retroactively change timeline
       # contents, simplify things by just clearing everything
-      @account.owned_lists.find_each do |list|
-        list.list_accounts.destroy_all
-      end
+      Lists::Membership.clear_owned_lists(@account.id)
     end
 
     included_lists.each do |title|
-      @account.owned_lists.find_or_create_by!(title: title)
+      Lists::List.find_or_create_by_title!(@account, title)
     end
 
     Import::RowWorker.push_bulk(rows) do |row|
@@ -186,9 +188,9 @@ class BulkImportService < BaseService
   end
 
   def import_custom_filters!
-    rows = @import.rows.to_a
+    rows = @import.stored_rows
 
-    @account.custom_filters.destroy_all if @import.overwrite?
+    FilterRepository.new(@account).destroy_all! if @import.overwrite?
 
     Import::RowWorker.push_bulk(rows) do |row|
       [row.id]

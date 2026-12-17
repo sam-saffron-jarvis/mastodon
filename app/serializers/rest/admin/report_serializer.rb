@@ -17,6 +17,16 @@ class REST::Admin::ReportSerializer < ActiveModel::Serializer
   end
 
   def statuses
-    object.statuses.with_includes
+    evidence ? evidence.statuses : ReportEvidence.for_review(Array(object.status_ids))
+  end
+
+  def rules
+    evidence ? evidence.rules : Rule.referenced_rules(Array(object.rule_ids), translations: true)
+  end
+
+  private
+
+  def evidence
+    instance_options[:report_evidence]&.fetch(object.id)
   end
 end

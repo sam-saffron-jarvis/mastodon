@@ -10,14 +10,14 @@ RSpec.describe StatusLengthValidator do
   let(:over_limit_text) { 'a' * described_class::MAX_CHARS * 2 }
 
   context 'when status is remote' do
-    before { subject.update! account: Fabricate(:account, domain: 'host.example') }
+    subject { Fabricate(:status, account: Fabricate(:account, domain: 'host.example')) }
 
     it { is_expected.to allow_value(over_limit_text).for(:text) }
     it { is_expected.to allow_value(over_limit_text).for(:spoiler_text).against(:text) }
   end
 
   context 'when status is a local reblog' do
-    before { subject.update! reblog: Fabricate(:status) }
+    subject { Fabricate(:status, reblog: Fabricate(:status)) }
 
     it { is_expected.to allow_value(over_limit_text).for(:text) }
     it { is_expected.to allow_value(over_limit_text).for(:spoiler_text).against(:text) }

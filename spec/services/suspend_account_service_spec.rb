@@ -14,9 +14,9 @@ RSpec.describe SuspendAccountService do
       allow(Rails.configuration.x.cache_buster).to receive(:enabled).and_return(true)
 
       local_follower.follow!(account)
-      list.accounts << account
+      list.add_members!(account)
 
-      account.suspend!
+      AccountLifecycle::Availability.suspend!(account)
 
       Fabricate(:media_attachment, file: attachment_fixture('boop.ogg'), account: account)
     end
@@ -24,18 +24,41 @@ RSpec.describe SuspendAccountService do
     it 'unmerges from feeds of local followers and changes file mode and preserves suspended flag' do
       expect { subject }
         .to change_file_mode
-        .and enqueue_sidekiq_job(CacheBusterWorker).with(account.media_attachments.first.file.url(:original))
+        .and enqueue_sidekiq_job(CacheBusterWorker).with(MediaAttachment.first_for_account(account.id).file.url(:original))
         .and not_change_suspended_flag
       expect(FeedManager.instance).to have_received(:unmerge_from_home).with(account, local_follower)
-      expect(FeedManager.instance).to have_received(:unmerge_from_list).with(account, list)
+      expect(FeedManager.instance).to have_received(:unmerge_from_list).with(account, having_attributes(id: list.id))
+    end
+
+    it 'removes both allowed and unreviewed trends only for the suspended account' do
+      allowed = Fabricate(:status_trend, status: Fabricate(:status, account: account), account: account, allowed: true)
+      unreviewed = Fabricate(:status_trend, status: Fabricate(:status, account: account), account: account)
+      unaffected = Fabricate(:status_trend)
+
+      expect { subject }.to change { StatusTrend.by_rank.map(&:id).sort }
+        .from([allowed.id, unreviewed.id, unaffected.id].sort).to([unaffected.id])
     end
 
     def change_file_mode
-      change { File.stat(account.media_attachments.first.file.path).mode }
+      change { File.stat(MediaAttachment.first_for_account(account.id).file.path).mode }
     end
 
     def not_change_suspended_flag
       not_change(account, :suspended?)
+    end
+  end
+
+  describe 'standalone suspension effects', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'removes trends for the owner through the deployed writer grant' do
+      account = Fabricate(:account)
+      Fabricate(:status_trend, status: Fabricate(:status, account: account), account: account)
+      other = Fabricate(:status_trend)
+
+      with_standalone_writer { AccountLifecycle.remove_status_trends(account.id) }
+
+      expect(StatusTrend.by_rank.map(&:id)).to contain_exactly(other.id)
     end
   end
 
@@ -80,8 +103,8 @@ RSpec.describe SuspendAccountService do
         account.follow!(local_followee)
       end
 
-      it 'sends a Reject Follow activity', :aggregate_failures do
-        subject
+      it 'sends a Reject Follow activity and removes the outgoing follow', :aggregate_failures do
+        expect { subject }.to change { account.following?(local_followee) }.from(true).to(false)
 
         expect(ActivityPub::DeliveryWorker)
           .to have_enqueued_sidekiq_job(satisfying { |json| match_reject_follow_request(json, account, local_followee) }, local_followee.id, account.inbox_url).once

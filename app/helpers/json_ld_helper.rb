@@ -262,15 +262,17 @@ module JsonLdHelper
     return unless collection.is_a?(Hash)
 
     items = []
-    n_pages = 1
+    n_pages = 0
     while collection.is_a?(Hash)
+      n_pages += 1
       items.concat(as_array(collection_page_items(collection)))
 
       break if !max_items.nil? && items.size >= max_items
       break if !max_pages.nil? && n_pages >= max_pages
 
-      collection = collection['next'].present? ? fetch_collection_page(collection['next'], reference_uri: reference_uri, on_behalf_of: on_behalf_of) : nil
-      n_pages += 1
+      break if collection['next'].blank?
+
+      collection = fetch_collection_page(collection['next'], reference_uri: reference_uri, on_behalf_of: on_behalf_of)
     end
 
     [items, n_pages]

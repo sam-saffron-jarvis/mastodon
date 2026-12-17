@@ -10,13 +10,13 @@ class StatusFinder
   def status
     verify_action!
 
-    raise ActiveRecord::RecordNotFound unless TagManager.instance.local_url?(url)
+    raise Mastodon::Persistence::RecordNotFound unless TagManager.instance.local_url?(url)
 
     case recognized_params[:controller]
     when 'statuses'
       Status.find(recognized_params[:id])
     else
-      raise ActiveRecord::RecordNotFound
+      raise Mastodon::Persistence::RecordNotFound
     end
   end
 
@@ -27,6 +27,6 @@ class StatusFinder
   end
 
   def verify_action!
-    raise ActiveRecord::RecordNotFound unless recognized_params[:action] == 'show'
+    raise Mastodon::Persistence::RecordNotFound unless recognized_params[:action] == 'show'
   end
 end

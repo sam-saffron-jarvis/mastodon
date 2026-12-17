@@ -6,7 +6,7 @@
               wrapper: :with_label
   .fields-row__column.fields-row__column-6.fields-group
     = f.input :expires_in,
-              collection: CustomFilter::EXPIRATION_DURATIONS.map(&:to_i),
+              collection: Filters::Category::EXPIRATION_DURATIONS.map(&:to_i),
               include_blank: I18n.t('invites.expires_in_prompt'),
               label_method: ->(i) { I18n.t("invites.expires_in.#{i}") },
               wrapper: :with_label
@@ -15,7 +15,7 @@
   = f.input :context,
             as: :check_boxes,
             collection_wrapper_tag: 'ul',
-            collection: CustomFilter::VALID_CONTEXTS,
+            collection: Filters::Category::VALID_CONTEXTS,
             include_blank: false,
             item_wrapper_tag: 'li',
             label_method: ->(context) { I18n.t("filters.contexts.#{context}") },
@@ -26,7 +26,7 @@
 .fields-group
   = f.input :filter_action,
             as: :radio_buttons,
-            collection: f.object.class.actions.keys,
+            collection: Filters::Category::ACTIONS.keys,
             hint: t('simple_form.hints.filters.action'),
             include_blank: false,
             label_method: ->(action) { filter_action_label(action) },

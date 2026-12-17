@@ -67,7 +67,7 @@ class Auth::SessionsController < Devise::SessionsController
   # the first authentication step
   def find_user_from_params(allow_external: true, allow_unverified: false)
     if allow_external
-      user   = User.authenticate_with_ldap(user_params) if Devise.ldap_authentication
+      user = UserRegistration::LdapSignIn.authenticate(User, email: user_params[:email], password: user_params[:password]) if Devise.ldap_authentication
       user ||= User.authenticate_with_pam(user_params) if Devise.pam_authentication
       return user if user.present?
     end
@@ -188,16 +188,11 @@ class Auth::SessionsController < Devise::SessionsController
     clear_2fa_attempt_from_user(user)
     clear_attempt_from_session
 
-    user.update_sign_in!(new_sign_in: true)
+    UserSecurity::SignInActivity.record(user, new_sign_in: true)
     sign_in(user)
     flash.delete(:notice)
 
-    user.login_activities.create(
-      request_details.merge(
-        authentication_method: security_measure,
-        success: true
-      )
-    )
+    LoginActivity.record_attempt(user_id: user.id, authentication_method: security_measure, success: true, **request_details)
 
     UserMailer.suspicious_sign_in(user, request.remote_ip, request.user_agent, Time.now.utc).deliver_later! if @login_is_suspicious
   end
@@ -207,13 +202,7 @@ class Auth::SessionsController < Devise::SessionsController
   end
 
   def on_authentication_failure(user, security_measure, failure_reason)
-    user.login_activities.create(
-      request_details.merge(
-        authentication_method: security_measure,
-        failure_reason: failure_reason,
-        success: false
-      )
-    )
+    LoginActivity.record_attempt(user_id: user.id, authentication_method: security_measure, success: false, failure_reason:, **request_details)
 
     # No need to send a mail for failure to log in with a sign-in token, as that goes throug a mail
     # as well

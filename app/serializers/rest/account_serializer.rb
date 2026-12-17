@@ -22,7 +22,7 @@ class REST::AccountSerializer < ActiveModel::Serializer
   attribute :memorial, if: :memorial?
 
   attribute :feature_approval
-  attribute :email_subscriptions, if: -> { Rails.application.config.x.email_subscriptions && Setting.email_subscriptions }
+  attribute :email_subscriptions, if: :email_subscriptions_available?
 
   attribute :invalid_handle, if: :invalid_handle?
 
@@ -79,10 +79,14 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def avatar
+    return object.avatar_urls.first if object.is_a?(TimelineAuthor)
+
     full_asset_url(object.unavailable? ? object.avatar.default_url : object.avatar_original_url)
   end
 
   def avatar_static
+    return object.avatar_urls.last if object.is_a?(TimelineAuthor)
+
     full_asset_url(object.unavailable? ? object.avatar.default_url : object.avatar_static_url)
   end
 
@@ -91,10 +95,14 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def header
+    return object.header_urls.first if object.is_a?(TimelineAuthor)
+
     full_asset_url(object.unavailable? ? object.header.default_url : object.header_original_url)
   end
 
   def header_static
+    return object.header_urls.last if object.is_a?(TimelineAuthor)
+
     full_asset_url(object.unavailable? ? object.header.default_url : object.header_static_url)
   end
 
@@ -135,7 +143,10 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def emojis
-    object.unavailable? ? [] : object.emojis
+    return [] if object.unavailable?
+
+    source = instance_options[:emoji_read_source] || instance_options[:home_render_reads]
+    source ? object.emojis(source:) : object.emojis
   end
 
   def fields
@@ -164,15 +175,19 @@ class REST::AccountSerializer < ActiveModel::Serializer
   alias invalid_handle? invalid_handle
 
   def roles
-    if object.unavailable? || object.user.nil?
-      []
-    else
-      [object.user.role].compact.filter(&:highlighted?)
-    end
+    user = object.user unless object.unavailable?
+    return [] unless user
+
+    [displayed_role(user)].compact.filter(&:highlighted?)
   end
 
   def noindex
-    object.user_prefers_noindex?
+    source = instance_options[:home_render_reads]
+    if source || instance_options[:everyone_role_loader] || instance_options[:native_status_writer]
+      object.user&.settings&.[]('noindex') { Setting['noindex', source: source || HomeTimelineDatabase] }
+    else
+      object.user_prefers_noindex?
+    end
   end
 
   delegate :unavailable?, :silenced?, :local?, :memorial?, to: :object
@@ -182,14 +197,43 @@ class REST::AccountSerializer < ActiveModel::Serializer
   end
 
   def feature_approval
-    {
-      automatic: object.feature_policy_as_keys(:automatic),
-      manual: object.feature_policy_as_keys(:manual),
-      current_user: object.feature_policy_for_account(current_user&.account),
-    }
+    viewer = current_user&.account
+    source = instance_options[:follow_read_source] || instance_options[:home_render_reads]
+    AccountProfiles::FeatureApproval.new(object).render(viewer&.id) do |direction|
+      direction == :followers ? object.followed_by?(viewer, source:) : object.following?(viewer, source:)
+    end
+  end
+
+  def email_subscriptions_available?
+    return false unless Rails.application.config.x.email_subscriptions
+
+    source = instance_options[:home_status_page] ? HomeTimelineDatabase : instance_options[:settings_read_source]
+    source ? Setting['email_subscriptions', source:] : Setting.email_subscriptions
   end
 
   def email_subscriptions
-    object.user_can?(:manage_email_subscriptions) && object.user_email_subscriptions_enabled?
+    user = object.user
+    loader = instance_options[:everyone_role_loader]
+    if (reads = instance_options[:home_render_reads]) && user
+      displayed_role(user).can?(:manage_email_subscriptions) { reads.everyone_role } && user.email_subscriptions_enabled?
+    elsif user && user.role_id.nil? && loader
+      loader.call.can?(:manage_email_subscriptions) && object.user_email_subscriptions_enabled?
+    else
+      object.user_can?(:manage_email_subscriptions) && object.user_email_subscriptions_enabled?
+    end
+  end
+
+  private
+
+  def displayed_role(user)
+    if user && user.role_id.nil?
+      reads = instance_options[:home_render_reads]
+      return reads.everyone_role if reads
+
+      loader = instance_options[:everyone_role_loader]
+      return loader.call if loader
+    end
+
+    user&.role
   end
 end

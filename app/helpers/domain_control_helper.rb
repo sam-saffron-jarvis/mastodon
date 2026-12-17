@@ -11,7 +11,7 @@ module DomainControlHelper
              end
 
     if limited_federation_mode?
-      !DomainAllow.allowed?(domain)
+      !NativeDomainAllow.allowed?(domain)
     else
       DomainBlock.blocked?(domain)
     end

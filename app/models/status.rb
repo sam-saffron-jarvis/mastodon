@@ -31,200 +31,138 @@
 #  reblog_of_id                 :bigint(8)
 #
 
-class Status < ApplicationRecord
-  include Cacheable
-  include Discard::Model
-  include Paginable
-  include RateLimitable
-  include Status::FaspConcern
-  include Status::FetchRepliesConcern
-  include Status::SafeReblogInsert
+# A draft or a hydrated post. Posting::Insert owns publication; edits never
+# save the graph. Readers can preload graph members or resolve them lazily.
+class Status
+  include StatusGraph::Record
+  include Redisable
   include Status::SearchConcern
-  include Status::SnapshotConcern
-  include Status::ThreadingConcern
-  include Status::Visibility
-  include Status::InteractionPolicyConcern
 
-  CACHEABLE_ASSOCIATIONS = [
-    :application,
-    :conversation,
-    :media_attachments,
-    :preloadable_poll,
-    :status_stat,
-    :tags,
-    account: [:account_stat, user: :role],
-    active_mentions: :account,
-    tagged_objects: :object,
-    preview_cards_status: { preview_card: { author_account: [:account_stat, user: :role] } },
-    quote: { status: { account: [:account_stat, user: :role] } },
-  ].freeze
-
+  VISIBILITIES = %w(public unlisted private direct limited).freeze
   MEDIA_ATTACHMENTS_LIMIT = 4
-
-  rate_limit by: :account, family: :statuses
-
-  self.discard_column = :deleted_at
-
-  # If `override_timestamps` is set at creation time, Snowflake ID creation
-  # will be based on current time instead of `created_at`
-  attr_accessor :override_timestamps
-
-  update_index('statuses', :proper)
-  update_index('public_statuses', :proper)
-
-  belongs_to :application, class_name: 'Doorkeeper::Application', optional: true
-
-  belongs_to :account, inverse_of: :statuses
-  belongs_to :in_reply_to_account, class_name: 'Account', optional: true
-  belongs_to :conversation, optional: true
-  belongs_to :preloadable_poll, class_name: 'Poll', foreign_key: 'poll_id', optional: true, inverse_of: false
-
-  with_options class_name: 'Status', optional: true do
-    belongs_to :thread, foreign_key: 'in_reply_to_id', inverse_of: :replies
-    belongs_to :reblog, foreign_key: 'reblog_of_id', inverse_of: :reblogs
-  end
-
-  has_one :owned_conversation, class_name: 'Conversation', foreign_key: 'parent_status_id', inverse_of: :parent_status, dependent: nil
-
-  has_many :favourites, inverse_of: :status, dependent: :destroy
-  has_many :bookmarks, inverse_of: :status, dependent: :destroy
-  has_many :reblogs, foreign_key: 'reblog_of_id', class_name: 'Status', inverse_of: :reblog, dependent: :destroy
-  has_many :reblogged_by_accounts, through: :reblogs, class_name: 'Account', source: :account
-  has_many :replies, foreign_key: 'in_reply_to_id', class_name: 'Status', inverse_of: :thread, dependent: nil
-  has_many :mentions, dependent: :destroy, inverse_of: :status
-  has_many :mentioned_accounts, through: :mentions, source: :account, class_name: 'Account'
-  has_many :media_attachments, dependent: :nullify
-  has_many :tagged_objects, dependent: :destroy
-  has_many :quotes, foreign_key: 'quoted_status_id', inverse_of: :quoted_status, dependent: :nullify
-
-  # The `dependent` option is enabled by the initial `mentions` association declaration
-  has_many :active_mentions, -> { active }, class_name: 'Mention', inverse_of: :status # rubocop:disable Rails/HasManyOrHasOneDependent
-
-  # Those associations are used for the private search index
-  has_many :local_mentioned, -> { merge(Account.local) }, through: :active_mentions, source: :account
-  has_many :local_favorited, -> { merge(Account.local) }, through: :favourites, source: :account
-  has_many :local_reblogged, -> { merge(Account.local) }, through: :reblogs, source: :account
-  has_many :local_bookmarked, -> { merge(Account.local) }, through: :bookmarks, source: :account
-  has_many :local_replied, -> { merge(Account.local) }, through: :replies, source: :account
-
-  has_and_belongs_to_many :tags # rubocop:disable Rails/HasAndBelongsToMany
-
-  has_one :preview_cards_status, inverse_of: :status, dependent: :delete
-
-  has_one :notification, as: :activity, dependent: :destroy
-  has_one :status_stat, inverse_of: :status, dependent: nil
-  has_one :poll, inverse_of: :status, dependent: :destroy
-  has_one :trend, class_name: 'StatusTrend', inverse_of: :status, dependent: nil
-  has_one :quote, inverse_of: :status, dependent: :destroy
-
-  validates :uri, uniqueness: true, presence: true, unless: :local?
-  validates :text, presence: true, unless: -> { with_media? || reblog? || with_quote? }
-  validates_with StatusLengthValidator
-  validates_with DisallowedHashtagsValidator
-  validates :reblog, uniqueness: { scope: :account }, if: :reblog?
-
-  accepts_nested_attributes_for :poll
-
-  default_scope { recent.kept }
-
-  scope :recent, -> { reorder(id: :desc) }
-  scope :remote, -> { where(local: false).where.not(uri: nil) }
-  scope :local,  -> { where(local: true).or(where(uri: nil)) }
-  scope :with_accounts, ->(ids) { where(id: ids).includes(:account) }
-  scope :without_replies, -> { not_reply.or(reply_to_account) }
-  scope :not_reply, -> { where(reply: false) }
-  scope :only_reblogs, -> { where.not(reblog_of_id: nil) }
-  scope :only_polls, -> { where.not(poll_id: nil) }
-  scope :without_polls, -> { where(poll_id: nil) }
-  scope :reply_to_account, -> { where(arel_table[:in_reply_to_account_id].eq arel_table[:account_id]) }
-  scope :not_replying_to_account, ->(account) { where.not(in_reply_to_account: account) }
-  scope :without_reblogs, -> { where(statuses: { reblog_of_id: nil }) }
-  scope :tagged_with, ->(tag_ids) { joins(:statuses_tags).where(statuses_tags: { tag_id: tag_ids }) }
-  scope :not_excluded_by_account, ->(account) { where.not(account_id: account.excluded_from_timeline_account_ids) }
-  scope :not_domain_blocked_by_account, ->(account) { account.excluded_from_timeline_domains.blank? ? left_outer_joins(:account) : left_outer_joins(:account).merge(Account.not_domain_blocked_by_account(account)) }
-  scope :tagged_with_all, lambda { |tag_ids|
-    Array(tag_ids).map(&:to_i).reduce(self) do |result, id|
-      result.where(<<~SQL.squish, tag_id: id)
-        EXISTS(SELECT 1 FROM statuses_tags WHERE statuses_tags.status_id = statuses.id AND statuses_tags.tag_id = :tag_id)
-      SQL
-    end
-  }
-  scope :tagged_with_none, lambda { |tag_ids|
-    where('NOT EXISTS (SELECT * FROM statuses_tags forbidden WHERE forbidden.status_id = statuses.id AND forbidden.tag_id IN (?))', tag_ids)
-  }
-  scope :without_empty_attachments, -> { where(ordered_media_attachment_ids: nil).or(where.not(ordered_media_attachment_ids: [])) }
-
-  after_create_commit :trigger_create_webhooks
-  after_update_commit :trigger_update_webhooks
-
-  after_create_commit  :increment_counter_caches
-  after_destroy_commit :decrement_counter_caches
-
-  after_create_commit :store_uri, if: :local?
-  after_create_commit :update_statistics, if: :local?
-
-  before_validation :prepare_contents, if: :local?
-  before_validation :set_reblog
-  before_validation :set_conversation
-  before_validation :set_local
-
-  around_create Mastodon::Snowflake::Callbacks
-
-  after_create :set_poll_id
-  after_create :update_conversation
-
-  # The `prepend: true` option below ensures this runs before
-  # the `dependent: destroy` callbacks remove relevant records
-  before_destroy :unlink_from_conversations!, prepend: true
-
-  cache_associated(
-    *CACHEABLE_ASSOCIATIONS,
-    reblog: [*CACHEABLE_ASSOCIATIONS],
-    thread: :account
-  )
-
-  delegate :domain, :indexable?, to: :account, prefix: true
-
   REAL_TIME_WINDOW = 6.hours
 
-  def cache_key
-    "v3:#{super}"
+  T = StatusGraph::Record::TimeType.new
+  B = ActiveModel::Type::Boolean.new
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  IA = StatusGraph::Record::IntegerArrayType.new
+
+  attribute :id, I
+  attribute :account_id, I
+  attribute :application_id, I
+  attribute :conversation_id, I
+  attribute :in_reply_to_account_id, I
+  attribute :in_reply_to_id, I
+  attribute :poll_id, I
+  attribute :reblog_of_id, I
+  attribute :created_at, T
+  attribute :updated_at, T
+  attribute :deleted_at, T
+  attribute :edited_at, T
+  attribute :fetched_replies_at, T
+  attribute :language, ActiveModel::Type::String.new
+  attribute :local, B
+  attribute :ordered_media_attachment_ids, IA
+  attribute :quote_approval_policy, ActiveModel::Type::Integer.new, default: 0
+  attribute :reply, B, default: false
+  attribute :sensitive, B, default: false
+  attribute :spoiler_text, ActiveModel::Type::String.new, default: ''
+  attribute :text, ActiveModel::Type::String.new, default: ''
+  attribute :trendable, B
+  attribute :uri, ActiveModel::Type::String.new
+  attribute :url, ActiveModel::Type::String.new
+  attribute :visibility, ActiveModel::Type::Integer.new, default: 0
+
+  alias_method :visibility_value, :visibility
+
+  attr_accessor :override_timestamps
+
+  def visibility
+    VISIBILITIES[visibility_value] if visibility_value && visibility_value >= 0
   end
 
-  def to_log_human_identifier
-    account.acct
+  def visibility=(value)
+    self[:visibility] = if value.is_a?(String) || value.is_a?(Symbol)
+                          VISIBILITIES.index(value.to_s) || -1
+                        else
+                          value
+                        end
   end
 
-  def to_log_permalink
-    ActivityPub::TagManager.instance.uri_for(self)
+  def public_visibility? = visibility == 'public'
+  def unlisted_visibility? = visibility == 'unlisted'
+  def private_visibility? = visibility == 'private'
+  def direct_visibility? = visibility == 'direct'
+  def limited_visibility? = visibility == 'limited'
+  def distributable? = public_visibility? || unlisted_visibility?
+
+  def should_fetch_replies?
+    FederationReplies::FetchPolicy.due?(local: local?, distributable: distributable?, created_at:, fetched_replies_at:)
   end
+
+  alias sign? distributable?
+  def hidden? = !distributable?
+
+  validate :validate_visibility_value
+  validate :validate_uri_uniqueness
+  validate :validate_text_presence
+  validates_with StatusLengthValidator
+  validates_with DisallowedHashtagsValidator
+  validate :validate_reblog_uniqueness, if: :reblog?
+
+  before_validation :prepare_contents, if: :local?
+  before_validation :set_reblog, if: :new_record?
+  before_validation :set_conversation, if: :new_record?
+  before_validation :set_local, if: :new_record?
+  before_validation :set_visibility, if: -> { visibility_value.nil? }
+  before_validation :downgrade_quote_policy, if: -> { local? && !distributable? }
+
+  attr_writer :media_attachment_ids
+
+  # A nested poll needs the complete draft, irrespective of argument order.
+  def initialize(attributes = nil, **options)
+    values = (attributes || {}).to_h.symbolize_keys.merge(options)
+    poll = values.delete(:poll_attributes)
+    super(values)
+    self.poll_attributes = poll if poll.present?
+  end
+
+  def sensitive?
+    !!self[:sensitive]
+  end
+
+  def spoiler_text?
+    self[:spoiler_text].present?
+  end
+
+  # --- protocol helpers ---
 
   def reply?
-    !in_reply_to_id.nil? || attributes['reply']
+    !in_reply_to_id.nil? || self[:reply]
   end
 
   def local?
-    attributes['local'] || uri.nil?
-  end
-
-  def in_reply_to_local_account?
-    reply? && thread&.account&.local?
+    self[:local] || uri.nil?
   end
 
   def reblog?
     !reblog_of_id.nil?
   end
 
+  def discarded?
+    !deleted_at.nil?
+  end
+
+  def kept?
+    deleted_at.nil?
+  end
+
   def within_realtime_window?
-    created_at >= REAL_TIME_WINDOW.ago
+    created_at.present? && created_at >= REAL_TIME_WINDOW.ago
   end
 
   def verb
-    if destroyed?
-      :delete
-    else
-      reblog? ? :share : :post
-    end
+    destroyed? ? :delete : (reblog? ? :share : :post)
   end
 
   def object_type
@@ -243,12 +181,365 @@ class Status < ApplicationRecord
     reblog
   end
 
+  def cache_key
+    "v3:statuses/#{id}-#{updated_at.utc.iso8601(9)}"
+  end
+
+  def to_log_human_identifier
+    account&.acct
+  end
+
+  def to_log_permalink
+    ActivityPub::TagManager.instance.uri_for(self)
+  end
+
+  # --- graph accessors (explicit preload setters; lazy reads are named qsql) ---
+
+  def account
+    return @account if defined?(@account)
+
+    @account = account_id && ::Account.find_by(id: account_id)
+  end
+
+  def account=(record)
+    @account = record
+    self.account_id = record&.id
+  end
+
+  def preload_account(record)
+    @account = record
+    self
+  end
+
+  def in_reply_to_account
+    return @in_reply_to_account if defined?(@in_reply_to_account)
+
+    @in_reply_to_account = in_reply_to_account_id && ::Account.find_by(id: in_reply_to_account_id)
+  end
+
+  def application
+    return @application if defined?(@application)
+
+    @application = application_id && Doorkeeper::Application.find_by(id: application_id)
+  end
+
+  def application=(record)
+    @application = record
+    self.application_id = record&.id
+  end
+
+  def preload_application(record)
+    @application = record
+    self
+  end
+
+  def conversation
+    return @conversation if defined?(@conversation)
+
+    @conversation = conversation_id && Conversation.find_by(id: conversation_id)
+  end
+
+  def conversation=(record)
+    @conversation = record
+    self.conversation_id = record&.id
+  end
+
+  def preload_conversation(record)
+    @conversation = record
+    self
+  end
+
+  def thread
+    return @thread if defined?(@thread)
+
+    @thread = in_reply_to_id && Status.find_by(id: in_reply_to_id)
+  end
+
+  def thread=(record)
+    @thread = record
+    self.in_reply_to_id = record&.id
+  end
+
+  def preload_thread(record)
+    @thread = record
+    self
+  end
+
+  def reblog
+    return @reblog if defined?(@reblog)
+
+    @reblog = reblog_of_id && Status.find_by(id: reblog_of_id)
+  end
+
+  def reblog=(record)
+    @reblog = record
+    self.reblog_of_id = record&.id
+  end
+
+  def preload_reblog(record)
+    @reblog = record
+    self
+  end
+
+  def preloadable_poll
+    return @preloadable_poll if defined?(@preloadable_poll)
+
+    @preloadable_poll = poll_id && Poll.find_by(id: poll_id)
+  end
+
+  def preload_poll(value)
+    @preloadable_poll = value
+    remove_instance_variable(:@owned_poll) if defined?(@owned_poll)
+    self
+  end
+
+  def poll_loaded?
+    defined?(@preloadable_poll) ? true : false
+  end
+
+  def poll
+    return preloadable_poll if new_record? || !id
+    return @owned_poll if defined?(@owned_poll)
+
+    candidate = preloadable_poll if poll_id || poll_loaded?
+    @owned_poll = candidate&.status_id == id ? candidate : Poll.find_by(status_id: id)
+    @owned_poll&.preload_status(self)
+  end
+
+  def poll=(record)
+    preload_poll(record)
+    self.poll_id = record&.id
+  end
+  alias preloadable_poll= poll=
+
+  def poll_attributes=(attributes)
+    return if attributes.blank?
+
+    attrs = attributes.to_h.symbolize_keys
+    poll_account = attrs.delete(:account) || account
+    attrs[:account_id] ||= poll_account&.id || account_id
+    attrs[:status_id] = id
+    @preloadable_poll = Poll.new(attrs, account: poll_account, status: self)
+  end
+
+  def status_stat
+    return @status_stat if defined?(@status_stat) && @status_stat
+
+    @status_stat = (id && StatusStat.for_status(id)) || StatusStat.new(status: self)
+  end
+
+  def preload_status_stat(stat)
+    @status_stat = stat
+    self
+  end
+
+  def reset_status_stat
+    @status_stat = nil
+  end
+
+  def mentions
+    @mentions ||= Posting::Mentions.for_status(self)
+  end
+
+  def preload_mentions(records)
+    @mentions = Array(records).dup
+    self
+  end
+
+  def build_mention(account:, silent: false)
+    mention = Mention.new(account: account, status: self, silent: silent)
+    mentions << mention
+    preload_active_mentions(mentions.reject(&:silent?))
+    mention
+  end
+
+  def active_mentions
+    @active_mentions ||= if persisted?
+                           self.class.read { |db| StatusGraphQueries::ActiveMentionsForStatus.call(db, status_id: id) }
+                             .map { |row| Mention.instantiate(row.to_h).preload_status(self) }
+                         else
+                           []
+                         end
+  end
+
+  def reset_mentions
+    remove_instance_variable(:@mentions) if defined?(@mentions)
+    reset_active_mentions
+  end
+
+  def reset_active_mentions
+    @active_mentions = nil
+    self
+  end
+
+  def preload_active_mentions(records)
+    @active_mentions = Array(records).dup
+    self
+  end
+
+  def media_attachments
+    @media_attachments ||= if persisted?
+                             self.class.read { |db| StatusGraphQueries::MediaForStatus.call(db, status_id: id) }
+                               .map { |row| MediaAttachment.instantiate(row.to_h).preload_status(self) }
+                           else
+                             []
+                           end
+  end
+
+  def preload_draft_media_attachment(media)
+    attachments = media_attachments
+    attachments << media unless attachments.include?(media)
+  end
+
+  def preload_media_attachments(records)
+    @media_attachments = Array(records).dup
+    self
+  end
+
+  def media_attachments=(records)
+    preload_media_attachments(records)
+  end
+
+  def attach_media(media)
+    media_attachments << media
+    if media.id
+      media.status_id = id if id
+      media.preload_status(self)
+      MediaAttachment.attach_to_status([media.id], id) if persisted?
+    end
+    media
+  end
+
+  def media_attachments_loaded?
+    defined?(@media_attachments) ? true : false
+  end
+
+  def add_tag(tag)
+    return tag if tags.include?(tag)
+
+    Posting::Tags.add(id, tag) if persisted?
+    tags << tag
+    tag
+  end
+
+  def tags
+    @tags ||= if persisted?
+                self.class.read { |db| StatusGraphQueries::TagsForStatus.call(db, status_id: id) }
+                  .map { |row| Tag.instantiate(row.to_h) }
+              else
+                []
+              end
+  end
+
+  def preload_tags(records)
+    @tags = Array(records).dup
+    self
+  end
+
+  def tags=(records)
+    records = Array(records)
+    previous = tags
+    preload_tags(records)
+    Posting::Tags.replace(id, previous:, current: records) if persisted?
+    self
+  end
+
+  def tagged_objects
+    @tagged_objects ||= if persisted?
+                          self.class.read { |db| StatusGraphQueries::TaggedObjectsForStatus.call(db, status_id: id) }
+                            .map { |row| TaggedObject.from_row(row.to_h).preload_status(self) }
+                        else
+                          []
+                        end
+  end
+
+  def preload_tagged_objects(records)
+    @tagged_objects = Array(records).dup
+    self
+  end
+
+  def quote
+    return @quote if defined?(@quote) && !@quote&.destroyed?
+    return unless persisted?
+
+    @quote = Quote.find_by(status_id: id)
+    @quote&.preload_status(self)
+  end
+
+  def preload_quote(record)
+    @quote = record
+    self
+  end
+
+  def quote=(record)
+    @pending_quote = record
+    preload_quote(record)
+  end
+
+  def preview_cards_status
+    return @preview_cards_status if defined?(@preview_cards_status)
+
+    @preview_cards_status = id && PreviewCardsStatus.for_status(id)
+  end
+
+  def preload_preview_cards_status(record)
+    @preview_cards_status = record
+    self
+  end
+
   def preview_card
     preview_cards_status&.preview_card&.tap { |x| x.original_url = preview_cards_status.url }
   end
 
   def reset_preview_card!
-    PreviewCardsStatus.where(status_id: id).delete_all
+    self.class.read { |db| StatusGraphQueries::DeletePreviewCardsStatus.call(db, status_id: id) }
+    @preview_cards_status = nil
+  end
+
+  def owned_conversation
+    return @owned_conversation if defined?(@owned_conversation)
+
+    @owned_conversation = if id
+                            row = self.class.read { |db| StatusGraphQueries::ConversationByParentStatus.call(db, parent_status_id: id) }
+                            row && Conversation.instantiate(row.to_h.stringify_keys)
+                          end
+  end
+
+  def edited?
+    edited_at.present?
+  end
+
+  def edits
+    return [] unless persisted?
+
+    self.class.read { |db| StatusGraphQueries::StatusEditsForStatus.call(db, status_id: id) }
+      .map { |row| StatusEdit.from_row(row.to_h).preload_status(self) }
+  end
+
+  def reblogs
+    Reblogs::Removal.kept_boosts_for(id)
+  end
+
+  def self_reply_ids_and_uris(limit)
+    Status.read do |db|
+      StatusGraphQueries::SelfRepliesForStatus.call(db, account_id: account_id, status_id: id, limit: limit)
+    end
+  end
+
+  def reply_account_ids
+    @reply_account_ids ||= id ? self.class.read { |db| StatusGraphQueries::ReplyAccountIdsForStatus.call(db, status_id: id) } : []
+  end
+
+  def account_domain
+    account&.domain
+  end
+
+  def account_indexable?
+    !!account&.indexable?
+  end
+
+  def in_reply_to_local_account?
+    reply? && thread&.account&.local?
   end
 
   def with_media?
@@ -272,27 +563,17 @@ class Status < ApplicationRecord
   end
 
   def reported?
-    @reported ||= account.targeted_reports.unresolved.exists?(['? = ANY(status_ids)', id]) || account.strikes.exists?(['? = ANY(status_ids)', id.to_s])
+    @reported ||= Report.retains_status_evidence?(target_account_id: account_id, status_id: id)
   end
 
-  def emojis
+  def emojis(source: nil)
     return @emojis if defined?(@emojis)
 
-    fields  = [spoiler_text, text]
-    fields += preloadable_poll.options unless preloadable_poll.nil?
-
-    @emojis = CustomEmoji.from_text(fields.join(' '), account.domain)
+    @emojis = StatusContent.emojis(self, source:)
   end
 
   def ordered_media_attachments
-    if ordered_media_attachment_ids.nil?
-      # NOTE: sort Ruby-side to avoid hitting the database when the status is
-      # not persisted to database yet
-      media_attachments.sort_by(&:id)
-    else
-      map = media_attachments.index_by(&:id)
-      ordered_media_attachment_ids.filter_map { |media_attachment_id| map[media_attachment_id] }
-    end.take(MEDIA_ATTACHMENTS_LIMIT)
+    StatusContent.ordered_media(media_attachments, ordered_media_attachment_ids)
   end
 
   def replies_count
@@ -311,71 +592,136 @@ class Status < ApplicationRecord
     status_stat&.quotes_count || 0
   end
 
-  # Reblogs count received from an external instance
   def untrusted_reblogs_count
     status_stat&.untrusted_reblogs_count unless local?
   end
 
-  # Favourites count received from an external instance
   def untrusted_favourites_count
     status_stat&.untrusted_favourites_count unless local?
   end
 
-  def increment_count!(key)
-    if key == :favourites_count && !untrusted_favourites_count.nil?
-      update_status_stat!(favourites_count: favourites_count + 1, untrusted_favourites_count: untrusted_favourites_count + 1)
-    elsif key == :reblogs_count && !untrusted_reblogs_count.nil?
-      update_status_stat!(reblogs_count: reblogs_count + 1, untrusted_reblogs_count: untrusted_reblogs_count + 1)
-    else
-      update_status_stat!(key => public_send(key) + 1)
-    end
+  def trend
+    @trend ||= id && StatusTrend.find_by(status_id: id)
   end
 
-  def decrement_count!(key)
-    if key == :favourites_count && !untrusted_favourites_count.nil?
-      update_status_stat!(favourites_count: [favourites_count - 1, 0].max, untrusted_favourites_count: [untrusted_favourites_count - 1, 0].max)
-    elsif key == :reblogs_count && !untrusted_reblogs_count.nil?
-      update_status_stat!(reblogs_count: [reblogs_count - 1, 0].max, untrusted_reblogs_count: [untrusted_reblogs_count - 1, 0].max)
-    else
-      update_status_stat!(key => [public_send(key) - 1, 0].max)
-    end
+  def preload_trend(record)
+    @trend = record
+    self
   end
 
   def trendable?
-    if attributes['trendable'].nil?
-      account.trendable?
+    if has_attribute?('trendable') && !self[:trendable].nil?
+      self[:trendable]
     else
-      attributes['trendable']
+      account.trendable?
     end
   end
 
   def requires_review?
-    attributes['trendable'].nil? && account.requires_review?
+    self[:trendable].nil? && account.requires_review?
   end
 
   def requires_review_notification?
-    attributes['trendable'].nil? && account.requires_review_notification?
+    self[:trendable].nil? && account.requires_review_notification?
   end
 
+  # --- quote interaction policy ---
+
+  def quote_interaction_policy
+    InteractionPolicy.new(quote_approval_policy || 0)
+  end
+
+  def quote_policy_as_keys(kind)
+    raise ArgumentError unless kind.in?(%i(automatic manual))
+
+    quote_interaction_policy.public_send(kind).as_keys
+  end
+
+  def quote_policy_for_account(other_account, follow_source: nil)
+    Quotes::Approval.for_account(self, other_account, quote_interaction_policy, follow_source:)
+  end
+
+  # --- class methods ---
+
   class << self
-    def favourites_map(status_ids, account_id)
-      Favourite.select(:status_id).where(status_id: status_ids).where(account_id: account_id).to_h { |f| [f.status_id, true] }
+    def find_one(id)
+      cast = cast_id(id)
+      row = cast && read { |db| StatusGraphQueries::FindStatus.call(db, id: cast) }
+      return instantiate(row.to_h.stringify_keys) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}"
     end
 
-    def bookmarks_map(status_ids, account_id)
-      Bookmark.select(:status_id).where(status_id: status_ids).where(account_id: account_id).to_h { |f| [f.status_id, true] }
+    def find_including_discarded(id)
+      cast = cast_id(id)
+      return unless cast
+
+      row = read { |db| StatusGraphQueries::FindStatusAny.call(db, id: cast) }
+      row && instantiate(row.to_h.stringify_keys)
     end
 
-    def reblogs_map(status_ids, account_id)
-      unscoped.select(:reblog_of_id).where(reblog_of_id: status_ids).where(account_id: account_id).to_h { |s| [s.reblog_of_id, true] }
+    def find_many(ids)
+      cast = Array(ids).map { |id| cast_id(id) }.compact.uniq
+      return [] if cast.empty?
+
+      read { |db| StatusGraphQueries::FindStatuses.call(db, ids: cast) }.map { |row| instantiate(row.to_h.stringify_keys) }
     end
 
-    def mutes_map(conversation_ids, account_id)
-      ConversationMute.select(:conversation_id).where(conversation_id: conversation_ids).where(account_id: account_id).to_h { |m| [m.conversation_id, true] }
+    def by_ids(ids)
+      cast_ids = Array(ids).filter_map { |id| cast_id(id.is_a?(Status) ? id.id : id) }
+      read { |db| StatusGraphQueries::StatusesByIds.call(db, ids: cast_ids) }.map { |row| instantiate(row.to_h) }
     end
 
-    def pins_map(status_ids, account_id)
-      StatusPin.select(:status_id).where(status_id: status_ids).where(account_id: account_id).to_h { |p| [p.status_id, true] }
+    def find_for_account(account_id, id)
+      cast = cast_id(id)
+      return unless cast
+
+      row = read { |db| StatusGraphQueries::StatusByAccountAndId.call(db, account_id:, id: cast) }
+      instantiate(row.to_h) if row
+    end
+
+    def find_for_account!(account_id, id)
+      find_for_account(account_id, id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}")
+    end
+
+    def find_including_discarded!(id)
+      find_including_discarded(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id.inspect}")
+    end
+
+    # CLI removal has already selected the IDs in a separate, bounded batch.
+    # Purging bypasses callbacks and includes rows discarded since selection.
+    def purge_ids(ids)
+      cast_ids = ids.filter_map { |id| cast_id(id) }
+      return 0 if cast_ids.empty?
+
+      write { |db| BatchedRemoveStatusQueries::DeleteStatusesByIds.call(db, ids: cast_ids) }
+    end
+
+    def account_has_statuses?(account_id)
+      read { |db| StatusGraphQueries::HasKeptAccountStatuses.call(db, account_id: account_id) }
+    end
+
+    def kept_count_for_account(account_id)
+      read { |db| StatusGraphQueries::CountKeptAccountStatuses.call(db, account_id: account_id) }
+    end
+
+    def latest_for_account(account_id)
+      account_feed_statuses(account_id, limit: 1).first
+    end
+
+    def count
+      read { |db| StatusGraphQueries::CountStatuses.call(db) }
+    end
+
+    def selectable_visibilities = VISIBILITIES.first(3)
+
+    def latest_kept_boost
+      row = read { |db| StatusGraphQueries::LatestKeptBoost.call(db) }
+      instantiate(row.to_h) if row
+    end
+
+    def recent_public_posts_for_email(limit:)
+      read { |db| StatusGraphQueries::RecentPublicPostsForEmail.call(db, limit:) }.map { |row| instantiate(row.to_h) }
     end
 
     def from_text(text)
@@ -391,39 +737,243 @@ class Status < ApplicationRecord
         status&.distributable? ? status : nil
       end
     end
-  end
 
-  def status_stat
-    super || build_status_stat
-  end
-
-  def discard_with_reblogs
-    discard_time = Time.current
-    Status.unscoped.where(reblog_of_id: id, deleted_at: [nil, deleted_at]).in_batches.update_all(deleted_at: discard_time) unless reblog?
-    update_attribute(:deleted_at, discard_time)
-  end
-
-  def unlink_from_conversations!
-    return unless direct_visibility?
-
-    inbox_owners = mentioned_accounts.local
-    inbox_owners += [account] if account.local?
-
-    inbox_owners.each do |inbox_owner|
-      AccountConversation.remove_status(inbox_owner, self)
+    def account_feed_statuses(account_id, limit:, visibilities: nil)
+      query = StatusGraphQueries::AccountFeedStatuses
+      binds = { account_id:, limit: }
+      if visibilities
+        query = query.variant(:visibilities)
+        binds[:visibilities] = visibilities.map { |v| v.is_a?(Integer) ? v : VISIBILITIES.index(v.to_s) }
+      end
+      read { |db| query.call(db, **binds) }.map { |row| instantiate(row.to_h) }
     end
+  end
+
+  # --- persistence ---
+
+  # Graph construction may persist a new parent. An existing post must go
+  # through the operation that owns the change, never a graph-wide save.
+  def save!(validate: true)
+    Posting::Insert.call(self, validate:)
+  end
+
+  def prepare_draft!(validate: true)
+    raise ArgumentError, 'expected a status draft' unless new_record? && !destroyed?
+
+    now = Time.now.utc
+    self.created_at ||= now
+    self.updated_at ||= now
+    self.reply ||= false
+    self.sensitive ||= false
+    self.spoiler_text ||= ''
+    self.text ||= ''
+    self.quote_approval_policy ||= 0
+    raise Mastodon::Persistence::RecordInvalid, self if validate && !valid?
+  end
+
+  def insert_draft!(db, defer_quote: false, transaction: nil)
+    @pending_quote = nil if defer_quote
+    persist_status_associations!(db)
+    assign_attributes(Posting::Rows.insert(db, self).to_h)
+    mark_persisted
+    persist_children(db, transaction)
+    conversation&.set_root!(db, self) unless reply?
+    @previously_new_record = true
+    self
+  end
+
+  def accept_revision!(row)
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't update Status with 'id'=#{id}" unless row
+
+    @previously_new_record = false
+    assign_attributes(row.to_h)
+    invalidate_stale_associations
+    mark_persisted
+  end
+
+  def persist_pending_quote!(quote)
+    quote.status = self
+    quote.save!
+    @pending_quote = nil
+  end
+
+  def restore_quote_draft!(quote, id:, conversation_id:)
+    self.id = id
+    self.conversation_id = conversation_id
+    @conversation = nil unless conversation_id
+    @saved_snapshot = nil
+    mark_new_record
+    quote.id = nil
+    quote.status = self
+    quote.mark_new_record
+    self.quote = quote
+  end
+
+  def record_stored_uri!(uri)
+    self.uri = uri
+    @saved_snapshot['uri'] = self.uri.dup
+  end
+
+  def discard
+    Posting::Discard.call(self)
+  end
+
+  def discard!
+    discard || raise(Mastodon::Persistence::RecordNotDestroyed, 'Status was not discarded')
+  end
+
+  def record_discard!(at)
+    self.deleted_at = self.updated_at = at
+    @saved_snapshot['deleted_at'] = @saved_snapshot['updated_at'] = at
+  end
+
+  def destroy
+    Posting::Destroy.call(self)
+  end
+
+  def refresh_for_destruction!(row)
+    assign_attributes(row.to_h)
+    invalidate_stale_associations
+  end
+
+  # Counter cleanup must refresh only already-loaded objects; no extra reads.
+  def loaded_author = @account
+  def loaded_reblog = @reblog
+  def loaded_thread = @thread
+
+  def delete
+    if persisted?
+      # Antispam assigns a synthetic response ID before deleting the stored row.
+      # Like a raw delete, this must not run destroy callbacks or rewrite the response.
+      self.class.write do |db|
+        Posting::Queries::DeleteStatus.call(db, id: @saved_snapshot.fetch('id'), author: @saved_snapshot.fetch('account_id'))
+      end
+    end
+
+    mark_destroyed
+    self
+  end
+
+  def reload
+    row = self.class.read { |db| StatusGraphQueries::FindStatusAny.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id}" unless row
+
+    hydrate_persisted_row(row)
+  end
+
+  def reload_for_federated_edit
+    loaded_quote = @quote if @quote&.persisted?
+    reload
+    if loaded_quote && kept? && quote == loaded_quote
+      loaded_quote.refresh_from_snapshot!(quote)
+      preload_quote(loaded_quote.preload_status(self))
+    end
+    self
+  end
+
+  def stored_identity?(row)
+    persisted? && id == @saved_snapshot['id'] && account_id == @saved_snapshot['account_id'] &&
+      row.id == id && row.account_id == account_id
+  end
+
+  # A late inbox delivery is ignored if the post changed hands or vanished.
+  # An interactive edit of the same stale post must fail instead.
+  def lock_for_edit(db)
+    row = StatusGraphQueries::LockStatus.call(db, id:)
+    hydrate_persisted_row(row) if row && !row.deleted_at && stored_identity?(row)
+  end
+
+  def lock_for_edit!(db)
+    lock_for_edit(db) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{id}")
+  end
+
+  def reset_association_caches_for_reload
+    %i[@account @in_reply_to_account @application @conversation @thread @reblog @preloadable_poll @owned_poll
+       @quote @status_stat @media_attachments @tags @mentions @active_mentions @tagged_objects @trend
+       @preview_cards_status @media_attachment_ids @pending_quote @reply_account_ids @emojis @reported].each do |ivar|
+      remove_instance_variable(ivar) if instance_variable_defined?(ivar)
+    end
+  end
+  private :reset_association_caches_for_reload
+
+  def previously_new_record?
+    persisted? && @previously_new_record == true
+  end
+
+  def reset_media_attachments
+    remove_instance_variable(:@media_attachments) if defined?(@media_attachments)
+    self
   end
 
   private
 
-  def update_status_stat!(attrs)
-    return if marked_for_destruction? || destroyed?
-
-    status_stat.update(attrs)
+  def hydrate_persisted_row(row)
+    reset_association_caches_for_reload
+    assign_attributes(row.to_h)
+    mark_persisted
+    @previously_new_record = false
+    errors.clear
+    self
   end
 
-  def store_uri
-    update_column(:uri, ActivityPub::TagManager.instance.uri_for(self)) if uri.nil?
+  def invalidate_stale_associations
+    remove_instance_variable(:@account) if defined?(@account) && @account&.id != account_id
+    remove_instance_variable(:@application) if defined?(@application) && @application&.id != application_id
+    remove_instance_variable(:@conversation) if defined?(@conversation) && @conversation&.id != conversation_id
+    remove_instance_variable(:@in_reply_to_account) if defined?(@in_reply_to_account) && @in_reply_to_account&.id != in_reply_to_account_id
+    remove_instance_variable(:@thread) if defined?(@thread) && @thread&.id != in_reply_to_id
+    remove_instance_variable(:@reblog) if defined?(@reblog) && @reblog&.id != reblog_of_id
+    return unless defined?(@preloadable_poll) && @preloadable_poll&.id != poll_id
+
+    remove_instance_variable(:@preloadable_poll)
+    remove_instance_variable(:@owned_poll) if defined?(@owned_poll)
+  end
+
+  def persist_status_associations!(db = nil)
+    # A draft may hold an association that was assigned while unsaved and
+    # has just received its ID through another graph write. Copy that ID to
+    # the draft rather than treating the old, nil foreign key as authoritative.
+    @conversation ||= Conversation.new unless conversation_id || thread
+    if db && @conversation && !@conversation.persisted?
+      persist_belongs_to_records!([@account, @application, @in_reply_to_account, @thread, @reblog])
+      @conversation.save!(db:)
+    else
+      persist_belongs_to_records!([@account, @application, @in_reply_to_account, @thread, @reblog, @conversation])
+    end
+    self.account_id = @account.id if @account&.id
+    self.application_id = @application.id if @application&.id
+    self.in_reply_to_account_id = @in_reply_to_account.id if @in_reply_to_account&.id
+    self.in_reply_to_id = @thread.id if @thread&.id
+    self.reblog_of_id = @reblog.id if @reblog&.id
+    self.conversation_id ||= @conversation&.id || @thread&.conversation_id
+  end
+
+  # The poll is inserted after its parent. Only its foreign key changes
+  # after the row snapshot; don't duplicate the whole post a second time.
+  def persist_poll(db, poll, transaction = nil)
+    return unless poll && (!poll.persisted? || poll.status_id.nil?)
+
+    poll.account_id ||= account_id
+    poll.status_id = id
+    if transaction
+      poll.save!(db:, transaction:)
+    else
+      poll.save!
+    end
+    self.poll_id = poll.id
+    StatusGraphQueries::UpdateStatusPollId.call(db, id:, poll_id:)
+    @saved_snapshot['poll_id'] = poll_id
+  end
+
+  def persist_children(db, transaction = nil)
+    attachment_ids = @media_attachment_ids
+    @media_attachment_ids = nil if attachment_ids.present?
+    Posting::Media.persist_for_status(db, self, attachment_ids:, attachments: @media_attachments, transaction:)
+    Posting::Mentions.persist_assigned(self, @mentions.reject(&:destroyed?), db:) if @mentions
+    Posting::TaggedCollections.attach(db, id, @tagged_objects) if @tagged_objects
+    persist_poll(db, @preloadable_poll, transaction)
+    persist_pending_quote!(@pending_quote) if @pending_quote
+    @tags&.each { |tag| Posting::Tags.link(db, id, tag) unless tag.destroyed? }
   end
 
   def prepare_contents
@@ -432,71 +982,58 @@ class Status < ApplicationRecord
   end
 
   def set_reblog
-    self.reblog = reblog.reblog if reblog? && reblog.reblog?
-  end
+    return unless reblog?
 
-  def set_poll_id
-    update_column(:poll_id, poll.id) if association(:poll).loaded? && poll.present?
+    original_id = Reblogs::Target.redirect_id(reblog_of_id, target: @reblog)
+    return unless original_id
+
+    self.reblog_of_id = original_id
+    remove_instance_variable(:@reblog) if defined?(@reblog)
   end
 
   def set_conversation
-    self.thread = thread.reblog if thread&.reblog?
-
-    self.reply = !(in_reply_to_id.nil? && thread.nil?) unless reply
-
-    if reply? && !thread.nil?
-      self.in_reply_to_account_id = carried_over_reply_to_account_id
-      self.conversation_id        = thread.conversation_id if conversation_id.nil?
-    elsif conversation_id.nil?
-      build_conversation
-    end
+    Posting::DraftConversation.prepare(self)
   end
 
-  def update_conversation
-    return if reply?
-
-    conversation.update!(parent_status: self, parent_account: account) if conversation && conversation.parent_status.nil?
-  end
-
-  def carried_over_reply_to_account_id
-    if thread.account_id == account_id && thread.reply?
-      thread.in_reply_to_account_id
-    else
-      thread.account_id
-    end
+  def set_visibility
+    self.visibility = reblog&.visibility || (account&.locked? ? :private : :public)
   end
 
   def set_local
-    self.local = account.local?
+    self.local = account.local? if account
   end
 
-  def update_statistics
-    return unless distributable?
+  def validate_visibility_value
+    unless visibility_value.is_a?(Integer) && visibility_value >= 0 && visibility_value < VISIBILITIES.size
+      errors.add(:visibility, :inclusion)
+    end
+    return unless reblog? && [3, 4].include?(visibility_value)
 
-    ActivityTracker.increment('activity:statuses:local')
+    errors.add(:visibility, :exclusion)
   end
 
-  def increment_counter_caches
-    return if direct_visibility?
+  def validate_uri_uniqueness
+    return if local?
 
-    account&.increment_count!(:statuses_count, status_created_at: created_at)
-    reblog&.increment_count!(:reblogs_count) if reblog?
-    thread&.increment_count!(:replies_count) if in_reply_to_id.present? && distributable?
+    if uri.blank?
+      errors.add(:uri, :blank)
+      return
+    end
+
+    errors.add(:uri, :taken) if Posting::FederatedUri.taken?(uri, excluding: id)
   end
 
-  def decrement_counter_caches
-    return if direct_visibility? || new_record?
+  def validate_text_presence
+    return if text.present? || with_media? || reblog? || with_quote?
 
-    account&.decrement_count!(:statuses_count)
-    reblog&.decrement_count!(:reblogs_count) if reblog?
-    thread&.decrement_count!(:replies_count) if in_reply_to_id.present? && distributable?
+    errors.add(:text, :blank)
   end
 
-  def trigger_create_webhooks
-    TriggerWebhookWorker.perform_async('status.created', 'Status', id) if local?
+  def validate_reblog_uniqueness
+    errors.add(:reblog, :taken) if Reblogs::Target.taken?(account_id:, reblog_of_id:, excluding: id)
   end
 
-  def trigger_update_webhooks
-    TriggerWebhookWorker.perform_async('status.updated', 'Status', id) if local?
+  def downgrade_quote_policy
+    self.quote_approval_policy = 0
   end
 end

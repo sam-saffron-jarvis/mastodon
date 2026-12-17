@@ -13,7 +13,7 @@ module Api::InteractionPoliciesConcern
       0
     else
       # TODO: raise more useful message
-      raise ActiveRecord::RecordInvalid
+      raise Mastodon::Persistence::RecordInvalid
     end
   end
 end

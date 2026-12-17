@@ -50,7 +50,7 @@ class ActivityPub::FetchRemoteKeyService < BaseService
     actor = find_actor(actor_uri, actor_json)
     return if actor.nil?
 
-    keypair = actor.keypairs.find_by(uri: @uri)
+    keypair = Keypair.find_owned_by_uri(actor.id, @uri)
     return keypair if keypair.present?
 
     Keypair.from_legacy_account(actor, uri: @uri) if actor.public_key.present?
@@ -62,7 +62,7 @@ class ActivityPub::FetchRemoteKeyService < BaseService
     # Return the actor if it is known and has been updated recently, otherwise, process it in full.
 
     actor = ActivityPub::TagManager.instance.uri_to_actor(uri)
-    return actor if actor.present? && !actor.possibly_stale?
+    return actor if actor.present? && !AccountRefresh.stale?(actor)
 
     ActivityPub::FetchRemoteActorService.new.call(uri, prefetched_body: prefetched_body, suppress_errors: @suppress_errors)
   end

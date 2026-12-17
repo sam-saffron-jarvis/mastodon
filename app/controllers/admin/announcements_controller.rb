@@ -1,12 +1,13 @@
 # frozen_string_literal: true
 
 class Admin::AnnouncementsController < Admin::BaseController
-  before_action :set_announcements, only: :index
   before_action :set_announcement, except: [:index, :new, :create]
 
   def index
     authorize :announcement, :index?
-    @published_announcements_count = Announcement.published.async_count
+    page = Announcements::AdminPage.load(filters: filter_params, number: params[:page])
+    @published_announcements_count = page.published_count
+    @announcements = page.records
   end
 
   def new
@@ -24,9 +25,7 @@ class Admin::AnnouncementsController < Admin::BaseController
 
     @announcement = Announcement.new(resource_params)
 
-    if @announcement.save
-      PublishScheduledAnnouncementWorker.perform_async(@announcement.id) if @announcement.published?
-      log_action :create, @announcement
+    if manager.create
       redirect_to admin_announcements_path, notice: @announcement.published? ? I18n.t('admin.announcements.published_msg') : I18n.t('admin.announcements.scheduled_msg')
     else
       render :new
@@ -36,9 +35,7 @@ class Admin::AnnouncementsController < Admin::BaseController
   def update
     authorize :announcement, :update?
 
-    if @announcement.update(resource_params)
-      PublishScheduledAnnouncementWorker.perform_async(@announcement.id) if @announcement.published?
-      log_action :update, @announcement
+    if manager.edit(resource_params)
       redirect_to admin_announcements_path, notice: I18n.t('admin.announcements.updated_msg')
     else
       render :edit
@@ -47,32 +44,26 @@ class Admin::AnnouncementsController < Admin::BaseController
 
   def publish
     authorize :announcement, :update?
-    @announcement.publish!
-    PublishScheduledAnnouncementWorker.perform_async(@announcement.id)
-    log_action :update, @announcement
+    manager.publish!
     redirect_to admin_announcements_path, notice: I18n.t('admin.announcements.published_msg')
   end
 
   def unpublish
     authorize :announcement, :update?
-    @announcement.unpublish!
-    UnpublishAnnouncementWorker.perform_async(@announcement.id)
-    log_action :update, @announcement
+    manager.unpublish!
     redirect_to admin_announcements_path, notice: I18n.t('admin.announcements.unpublished_msg')
   end
 
   def destroy
     authorize :announcement, :destroy?
-    @announcement.destroy!
-    UnpublishAnnouncementWorker.perform_async(@announcement.id) if @announcement.published?
-    log_action :destroy, @announcement
+    manager.destroy!
     redirect_to admin_announcements_path, notice: I18n.t('admin.announcements.destroyed_msg')
   end
 
   private
 
-  def set_announcements
-    @announcements = AnnouncementFilter.new(filter_params).results.reverse_chronological.page(params[:page])
+  def manager
+    Announcements::Manage.new(@announcement, actor_id: current_account.id)
   end
 
   def set_announcement
@@ -80,7 +71,7 @@ class Admin::AnnouncementsController < Admin::BaseController
   end
 
   def filter_params
-    params.slice(*AnnouncementFilter::KEYS).permit(*AnnouncementFilter::KEYS)
+    params.slice(*Announcements::AdminPage::FILTERS).permit(*Announcements::AdminPage::FILTERS)
   end
 
   def resource_params

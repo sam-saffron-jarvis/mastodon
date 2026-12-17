@@ -10,9 +10,8 @@ class AccountMergingWorker
 
     return true if account.nil? || account.local?
 
-    Account.where(uri: account.uri).where.not(id: account.id).find_each do |duplicate|
-      account.merge_with!(duplicate)
-      duplicate.destroy
+    AccountMerge::Consolidate.duplicates_of(account).each do |duplicate|
+      AccountMerge::Consolidate.call(from: duplicate, into: account)
     end
   end
 end

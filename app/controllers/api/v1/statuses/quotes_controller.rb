@@ -25,13 +25,11 @@ class Api::V1::Statuses::QuotesController < Api::V1::Statuses::BaseController
   private
 
   def set_quote
-    @quote = @status.quotes.find_by!(status_id: params[:id])
+    @quote = Quotes::Read.for_revocation!(quoted_status_id: @status.id, status_id: params[:id])
   end
 
   def set_statuses
-    scope = default_statuses
-    scope = scope.not_excluded_by_account(current_account) unless current_account.nil?
-    @statuses = scope.merge(paginated_quotes).to_a
+    @statuses = load_statuses
 
     # Store next page info before filtering
     @records_continue = @statuses.size == limit_param(DEFAULT_STATUSES_LIMIT)
@@ -46,15 +44,13 @@ class Api::V1::Statuses::QuotesController < Api::V1::Statuses::BaseController
     end
   end
 
-  def default_statuses
-    Status.includes(:quote).references(:quote)
-  end
-
-  def paginated_quotes
-    @status.quotes.accepted.paginate_by_max_id(
-      limit_param(DEFAULT_STATUSES_LIMIT),
-      params[:max_id],
-      params[:since_id]
+  def load_statuses
+    Quotes::Read.accepted_statuses(
+      quoted_status_id: @status.id,
+      viewer: current_account,
+      limit: limit_param(DEFAULT_STATUSES_LIMIT),
+      max_id: params[:max_id],
+      since_id: params[:since_id]
     )
   end
 

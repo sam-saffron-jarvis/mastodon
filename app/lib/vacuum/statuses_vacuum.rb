@@ -3,6 +3,8 @@
 class Vacuum::StatusesVacuum
   include Redisable
 
+  BATCH_SIZE = 1000
+
   def initialize(retention_period)
     @retention_period = retention_period
   end
@@ -14,27 +16,34 @@ class Vacuum::StatusesVacuum
   private
 
   def vacuum_statuses!
-    statuses_scope.in_batches do |statuses|
-      # Side-effects not covered by foreign keys, such
-      # as the search index, must be handled first.
-      statuses.direct_visibility
-        .includes(mentions: :account)
-        .find_each(&:unlink_from_conversations!)
+    cutoff_id = retention_period_as_id
+    after_id = nil
+    query = BatchedRemoveStatusQueries::RemoteStatusesToVacuum
+    loop do
+      rows = Status.read do |db|
+        if after_id
+          query.variant(:after).call(db, cutoff_id: cutoff_id, after_id: after_id, limit: BATCH_SIZE)
+        else
+          query.call(db, cutoff_id: cutoff_id, limit: BATCH_SIZE)
+        end
+      end
+      break if rows.empty?
+
+      statuses = rows.map { |row| Status.instantiate(row.to_h) }
+      statuses.each { |status| AccountConversations::RemoveStatus.call(status) }
+      ids = statuses.map(&:id)
       if Chewy.enabled?
-        remove_from_index(statuses.ids, 'chewy:queue:StatusesIndex')
-        remove_from_index(statuses.ids, 'chewy:queue:PublicStatusesIndex')
+        remove_from_index(ids, 'chewy:queue:StatusesIndex')
+        remove_from_index(ids, 'chewy:queue:PublicStatusesIndex')
       end
 
-      # Foreign keys take care of most associated records for us.
-      # Media attachments will be orphaned.
-      statuses.delete_all
-    end
-  end
+      # Foreign keys handle remaining associated records; media files are
+      # collected separately by the media vacuum.
+      Status.write { |db| BatchedRemoveStatusQueries::DeleteVacuumedStatuses.call(db, ids: ids) }
+      break if rows.size < BATCH_SIZE
 
-  def statuses_scope
-    Status.unscoped.kept
-      .joins(:account).merge(Account.remote)
-      .where(statuses: { id: ...retention_period_as_id })
+      after_id = ids.last
+    end
   end
 
   def retention_period_as_id

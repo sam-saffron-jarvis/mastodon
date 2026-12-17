@@ -35,13 +35,19 @@ class InlineRenderer
   private
 
   def preload_associations_for_status
-    ActiveRecord::Associations::Preloader.new(records: [@object], associations: {
-      active_mentions: :account,
-
-      reblog: {
+    if defined?(ActiveRecord::Base) && @object.is_a?(ActiveRecord::Base)
+      ActiveRecord::Associations::Preloader.new(records: [@object], associations: {
         active_mentions: :account,
-      },
-    }).call
+
+        reblog: {
+          active_mentions: :account,
+        },
+      }).call
+    elsif @object.respond_to?(:active_mentions)
+      @object.active_mentions.each { |mention| mention.account if mention.respond_to?(:account) }
+      reblog = @object.reblog if @object.respond_to?(:reblog)
+      reblog.active_mentions.each { |mention| mention.account if mention.respond_to?(:account) } if reblog.respond_to?(:active_mentions)
+    end
   end
 
   def current_user

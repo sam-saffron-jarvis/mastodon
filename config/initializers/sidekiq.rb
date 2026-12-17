@@ -40,11 +40,13 @@ Sidekiq.configure_server do |config|
       # Sidekiq process metrics (concurrency, busy, etc)
       PrometheusExporter::Instrumentation::SidekiqProcess.start
 
-      # ActiveRecord metrics (connection pool usage)
-      PrometheusExporter::Instrumentation::ActiveRecord.start(
-        custom_labels: { type: 'sidekiq' },
-        config_labels: [:database, :host]
-      )
+      # ActiveRecord metrics (connection pool usage); AR-free runtime has no AR pools.
+      unless Mastodon::QsqlRuntime.ar_free?
+        PrometheusExporter::Instrumentation::ActiveRecord.start(
+          custom_labels: { type: 'sidekiq' },
+          config_labels: [:database, :host]
+        )
+      end
 
       if ENV['MASTODON_PROMETHEUS_EXPORTER_SIDEKIQ_DETAILED_METRICS'] == 'true'
         # Optional, as those metrics might generate extra overhead and be redundant with what OTEL provides

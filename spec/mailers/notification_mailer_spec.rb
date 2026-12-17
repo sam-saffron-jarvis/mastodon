@@ -31,8 +31,8 @@ RSpec.describe NotificationMailer do
   let(:own_status)     { Fabricate(:status, account: receiver.account, text: 'The body of the own status') }
 
   describe 'mention' do
-    let(:mention) { Mention.create!(account: receiver.account, status: foreign_status) }
-    let(:notification) { Notification.create!(account: receiver.account, activity: mention) }
+    let(:mention) { Mention.new(account: receiver.account, status: foreign_status).tap(&:save!) }
+    let(:notification) { Fabricate(:notification, account: receiver.account, activity: mention) }
     let(:mail) { prepared_mailer_for(receiver.account).mention }
 
     it_behaves_like 'localized subject', 'notification_mailer.mention.subject', name: 'bob'
@@ -56,7 +56,7 @@ RSpec.describe NotificationMailer do
 
   describe 'quote' do
     let(:quote) { Fabricate(:quote, state: :accepted, status: foreign_status, quoted_status: own_status) }
-    let(:notification) { Notification.create!(account: receiver.account, activity: quote) }
+    let(:notification) { Fabricate(:notification, account: receiver.account, activity: quote) }
     let(:mail) { prepared_mailer_for(own_status.account).quote }
 
     it_behaves_like 'localized subject', 'notification_mailer.quote.subject', name: 'bob'
@@ -80,7 +80,7 @@ RSpec.describe NotificationMailer do
 
   describe 'follow' do
     let(:follow) { sender.follow!(receiver.account) }
-    let(:notification) { Notification.create!(account: receiver.account, activity: follow) }
+    let(:notification) { Fabricate(:notification, account: receiver.account, activity: follow) }
     let(:mail) { prepared_mailer_for(receiver.account).follow }
 
     it_behaves_like 'localized subject', 'notification_mailer.follow.subject', name: 'bob'
@@ -100,8 +100,8 @@ RSpec.describe NotificationMailer do
   end
 
   describe 'favourite' do
-    let(:favourite) { Favourite.create!(account: sender, status: own_status) }
-    let(:notification) { Notification.create!(account: receiver.account, activity: favourite) }
+    let(:favourite) { FavouriteRepository.create!(account: sender, status: own_status) }
+    let(:notification) { Fabricate(:notification, account: receiver.account, activity: favourite) }
     let(:mail) { prepared_mailer_for(own_status.account).favourite }
 
     it_behaves_like 'localized subject', 'notification_mailer.favourite.subject', name: 'bob'
@@ -124,8 +124,8 @@ RSpec.describe NotificationMailer do
   end
 
   describe 'reblog' do
-    let(:reblog) { Status.create!(account: sender, reblog: own_status) }
-    let(:notification) { Notification.create!(account: receiver.account, activity: reblog) }
+    let(:reblog) { Status.new(account: sender, reblog: own_status).tap(&:save!) }
+    let(:notification) { Fabricate(:notification, account: receiver.account, activity: reblog) }
     let(:mail) { prepared_mailer_for(own_status.account).reblog }
 
     it_behaves_like 'localized subject', 'notification_mailer.reblog.subject', name: 'bob'
@@ -148,8 +148,8 @@ RSpec.describe NotificationMailer do
   end
 
   describe 'follow_request' do
-    let(:follow_request) { Fabricate(:follow_request, account: sender, target_account: receiver.account) }
-    let(:notification) { Notification.create!(account: receiver.account, activity: follow_request) }
+    let(:follow_request) { fabricate_follow_request(account: sender, target_account: receiver.account) }
+    let(:notification) { Fabricate(:notification, account: receiver.account, activity: follow_request) }
     let(:mail) { prepared_mailer_for(receiver.account).follow_request }
 
     it_behaves_like 'localized subject', 'notification_mailer.follow_request.subject', name: 'bob'

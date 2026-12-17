@@ -14,7 +14,7 @@ class FeedInsertWorker
       when :home, :tags
         @follower = Account.find(id)
       when :list
-        @list     = List.find(id)
+        @list     = Lists::List.find!(id)
         @follower = @list.account
       end
     end
@@ -22,7 +22,7 @@ class FeedInsertWorker
     with_read_replica do
       check_and_insert
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 
@@ -55,7 +55,7 @@ class FeedInsertWorker
     return false if @type != :home || @status.reblog? || (@status.reply? && @status.in_reply_to_account_id != @status.account_id) ||
       update? || filter_result == :filter
 
-    Follow.find_by(account: @follower, target_account: @status.account)&.notify?
+    Follow.find_pair(@follower, @status.account)&.notify?
   end
 
   def perform_push

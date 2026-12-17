@@ -1,51 +1,40 @@
 # frozen_string_literal: true
 
 class Admin::AppealFilter
-  KEYS = %i(
-    status
-  ).freeze
-
-  IGNORED_PARAMS = %w(page).freeze
-
-  attr_reader :params
+  KEYS = %i(status).freeze
+  STATES = %w(approved pending rejected).freeze
 
   def initialize(params)
-    @params = params
+    @params = params.to_h.symbolize_keys
   end
 
-  def results
-    scope = Appeal.order(id: :desc)
-
-    params.each do |key, value|
-      next if IGNORED_PARAMS.include?(key.to_s)
-
-      scope.merge!(scope_for(key, value.to_s.strip)) if value.present?
+  def page(number)
+    parts = [filter_state].compact
+    limit = Kaminari.config.default_per_page
+    offset = ([number.to_i, 1].max - 1) * limit
+    total, records = Appeal.read do |db|
+      count = AppealQueries::Count.variant(*parts).call(db)
+      records = if offset < count
+                  rows = AppealQueries::ReviewPage.variant(*parts).call(db, limit:, offset:)
+                  Appeal.for_display(db, rows)
+                else
+                  []
+                end
+      [count, records]
     end
-
-    scope
+    Kaminari.paginate_array(records, total_count: total, limit:, offset:)
   end
 
   private
 
-  def scope_for(key, value)
-    case key.to_s
-    when 'status'
-      status_scope(value)
-    else
-      raise Mastodon::InvalidParameterError, "Unknown filter: #{key}"
-    end
-  end
+  def filter_state
+    filters = @params.except(:page)
+    unknown = filters.keys - KEYS
+    raise Mastodon::InvalidParameterError, "Unknown filter: #{unknown.first}" if unknown.any?
 
-  def status_scope(value)
-    case value
-    when 'approved'
-      Appeal.approved
-    when 'rejected'
-      Appeal.rejected
-    when 'pending'
-      Appeal.pending
-    else
-      raise Mastodon::InvalidParameterError, "Unknown status: #{value}"
-    end
+    status = filters[:status].presence&.to_s&.strip
+    raise Mastodon::InvalidParameterError, "Unknown status: #{status}" if status && !STATES.include?(status)
+
+    status&.to_sym
   end
 end

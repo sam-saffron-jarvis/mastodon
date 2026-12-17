@@ -5,7 +5,7 @@ module Admin
     def index
       authorize :email_domain_block, :index?
 
-      @email_domain_blocks = filter_by_domain.page(params[:page])
+      @email_domain_blocks = EmailDomainBlocks::AdminPage.load(number: params[:page], domain: params[:by_domain])
       @form                = Form::EmailDomainBlockBatch.new
     end
 
@@ -38,7 +38,7 @@ module Admin
           log_action :create, @email_domain_block
 
           (@email_domain_block.other_domains || []).uniq.each do |domain|
-            next if EmailDomainBlock.exists?(domain: domain)
+            next if EmailDomainBlock.domain_blocked?(domain)
 
             other_email_domain_block = EmailDomainBlock.create!(domain: domain, allow_with_approval: @email_domain_block.allow_with_approval, parent: @email_domain_block)
             log_action :create, other_email_domain_block
@@ -50,18 +50,12 @@ module Admin
         set_resolved_records
         render :new
       end
-    rescue ActiveRecord::RecordInvalid
+    rescue Mastodon::Persistence::RecordInvalid
       set_resolved_records
       render :new
     end
 
     private
-
-    def filter_by_domain
-      scope = EmailDomainBlock.parents.includes(:children).order(id: :desc)
-      scope.merge!(EmailDomainBlock.matches_domain(params[:by_domain])) if params[:by_domain].present?
-      scope
-    end
 
     def set_resolved_records
       @resolved_records = DomainResource.new(@email_domain_block.domain).mx

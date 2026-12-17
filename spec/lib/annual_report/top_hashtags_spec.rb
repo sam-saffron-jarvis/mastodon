@@ -27,15 +27,15 @@ RSpec.describe AnnualReport::TopHashtags do
         _other = Fabricate :status
 
         first = Fabricate :status, account: account
-        first.tags << tag
-        first.tags << most_tag
+        first.add_tag(tag)
+        first.add_tag(most_tag)
 
         last = Fabricate :status, account: account
-        last.tags << tag
-        last.tags << most_tag
+        last.add_tag(tag)
+        last.add_tag(most_tag)
 
         middle = Fabricate :status, account: account
-        middle.tags << most_tag
+        middle.add_tag(most_tag)
       end
 
       it 'builds a report for an account' do

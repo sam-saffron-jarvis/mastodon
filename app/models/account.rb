@@ -4,90 +4,35 @@
 #
 # Table name: accounts
 #
-#  id                            :bigint(8)        not null, primary key
-#  actor_type                    :string
-#  also_known_as                 :string           is an Array
-#  attribution_domains           :string           default([]), is an Array
-#  avatar_content_type           :string
-#  avatar_description            :string           default(""), not null
-#  avatar_file_name              :string
-#  avatar_file_size              :integer
-#  avatar_remote_url             :string
-#  avatar_storage_schema_version :integer
-#  avatar_updated_at             :datetime
-#  collections_url               :string
-#  discoverable                  :boolean
-#  display_name                  :string           default(""), not null
-#  domain                        :string
-#  feature_approval_policy       :integer          default(0), not null
-#  featured_collection_url       :string
-#  fields                        :jsonb
-#  followers_url                 :string           default(""), not null
-#  following_url                 :string           default(""), not null
-#  header_content_type           :string
-#  header_description            :string           default(""), not null
-#  header_file_name              :string
-#  header_file_size              :integer
-#  header_remote_url             :string           default(""), not null
-#  header_storage_schema_version :integer
-#  header_updated_at             :datetime
-#  hide_collections              :boolean
-#  id_scheme                     :integer          default("numeric_ap_id")
-#  inbox_url                     :string           default(""), not null
-#  indexable                     :boolean          default(FALSE), not null
-#  last_webfingered_at           :datetime
-#  locked                        :boolean          default(FALSE), not null
-#  memorial                      :boolean          default(FALSE), not null
-#  note                          :text             default(""), not null
-#  outbox_url                    :string           default(""), not null
-#  protocol                      :integer          default("ostatus"), not null
-#  public_key                    :text             default(""), not null
-#  requested_deletion_at         :datetime
-#  requested_review_at           :datetime
-#  reviewed_at                   :datetime
-#  sensitized_at                 :datetime
-#  shared_inbox_url              :string           default(""), not null
-#  show_featured                 :boolean          default(TRUE), not null
-#  show_media                    :boolean          default(TRUE), not null
-#  show_media_replies            :boolean          default(TRUE), not null
-#  silenced_at                   :datetime
-#  suspended_at                  :datetime
-#  suspension_origin             :integer
-#  trendable                     :boolean
-#  uri                           :string
-#  url                           :string
-#  username                      :string           default(""), not null
-#  created_at                    :datetime         not null
-#  updated_at                    :datetime         not null
-#  moved_to_account_id           :bigint(8)
-#
+# Profile data and account lifecycle. Paged reads live with their features.
+class Account
+  extend PlainModelTransaction
+  include ActiveModel::Model
+  include ActiveModel::Attributes
+  include ActiveSupport::Callbacks
+  include Paperclip::Callbacks
+  include Paperclip::Validators
+  include Attachmentable
+  include Redisable
+  include Account::Counters
+  include Account::FinderConcern
+  include Account::Sensitizes
+  include Account::Silences
 
-class Account < ApplicationRecord
-  self.ignored_columns += %w(private_key)
-
-  BACKGROUND_REFRESH_INTERVAL = 1.week.freeze
-  REFRESH_DEADLINE = 6.hours
-  STALE_THRESHOLD = 1.day
   DEFAULT_FIELDS_SIZE = 4
+  ATTRIBUTION_DOMAINS_LIMIT = 100
+  ID_TYPE = ActiveModel::Type::Integer.new(limit: 8)
   INSTANCE_ACTOR_ID = -99
   INSTANCE_ACTOR_USERNAME = 'mastodon.internal'
 
   USERNAME_RE = /[a-z0-9_]+([.-]+[a-z0-9_]+)*/i
-
-  # Host label char class: every Ruby word character plus the six
-  # PVALID exceptions from RFC 5892 section 2.6 — code points that
-  # would otherwise fall outside [[:word:]] but are explicitly allowed
-  # in IDNA labels. U+0F0B (Tibetan tsheg) is the one that bites in
-  # practice; the rest are included for symmetry.
   HOST_LABEL_CHAR = '[[:word:]ßς۽۾་〇]'
-  MENTION_RE    = %r{(?<![=/[:word:]])@((#{USERNAME_RE})(?:@#{HOST_LABEL_CHAR}+([.-]+#{HOST_LABEL_CHAR}+)*)?)}
+  MENTION_RE = %r{(?<![=/[:word:]])@((#{USERNAME_RE})(?:@#{HOST_LABEL_CHAR}+([.-]+#{HOST_LABEL_CHAR}+)*)?)}
   URL_PREFIX_RE = %r{\Ahttp(s?)://[^/]+}
   USERNAME_ONLY_RE = /\A#{USERNAME_RE}\z/i
   USERNAME_LENGTH_LIMIT = 30
   DISPLAY_NAME_LENGTH_LIMIT = 40
   NOTE_LENGTH_LIMIT = 500
-
-  # Hard limits for federated content
   USERNAME_LENGTH_HARD_LIMIT = 2048
   DISPLAY_NAME_LENGTH_HARD_LIMIT = 2048
   NOTE_LENGTH_HARD_LIMIT = 20.kilobytes
@@ -96,151 +41,1027 @@ class Account < ApplicationRecord
 
   AUTOMATED_ACTOR_TYPES = %w(Application Service).freeze
 
-  include Attachmentable # Load prior to Avatar & Header concerns
+  PROTOCOLS = { 'ostatus' => 0, 'activitypub' => 1 }.freeze
+  SUSPENSION_ORIGINS = { 'local' => 0, 'remote' => 1 }.freeze
+  ID_SCHEMES = { 'username_ap_id' => 0, 'numeric_ap_id' => 1 }.freeze
 
-  include Account::Associations
-  include Account::Avatar
-  include Account::Counters
-  include Account::FaspConcern
-  include Account::FinderConcern
-  include Account::Header
-  include Account::InteractionPolicyConcern
-  include Account::Interactions
-  include Account::Mappings
-  include Account::Merging
-  include Account::Search
-  include Account::Sensitizes
-  include Account::Silences
-  include Account::StatusesSearch
-  include Account::Suspensions
-  include Account::AttributionDomains
-  include DomainMaterializable
-  include DomainNormalizable
-  include Paginable
-  include Reviewable
-  include AuthorizedFetchHelper
+  class ArrayType < ActiveModel::Type::Value
+    def cast(value)
+      return nil if value.nil?
+      return value if value.is_a?(Array)
 
-  enum :protocol, { ostatus: 0, activitypub: 1 }
-  enum :suspension_origin, { local: 0, remote: 1 }, prefix: true
-  enum :id_scheme, { username_ap_id: 0, numeric_ap_id: 1 }
+      str = value.to_s
+      if str.start_with?('{') && str.end_with?('}')
+        PG::TextDecoder::Array.new.decode(str)
+      else
+        str.split(',').map(&:strip).reject(&:empty?)
+      end
+    rescue StandardError
+      []
+    end
+  end
+
+  class JsonType < ActiveModel::Type::Value
+    def cast(value)
+      value = JSON.parse(value) if value.is_a?(String)
+      return value unless value.is_a?(Array)
+
+      value.map { |field| field.is_a?(Hash) ? field.stringify_keys : field }
+    rescue JSON::ParserError
+      value
+    end
+
+    def serialize(value)
+      value.nil? ? nil : JSON.generate(value)
+    end
+  end
+
+  attribute :id, :integer, limit: 8
+  attribute :actor_type, :string
+  attribute :also_known_as, ArrayType.new
+  attribute :attribution_domains, ArrayType.new, default: []
+  attribute :avatar_content_type, :string
+  attribute :avatar_description, :string, default: ''
+  attribute :avatar_file_name, :string
+  attribute :avatar_file_size, :integer
+  attribute :avatar_remote_url, :string
+  attribute :avatar_storage_schema_version, :integer
+  attribute :avatar_updated_at, :datetime
+  attribute :collections_url, :string
+  attribute :created_at, :datetime
+  attribute :discoverable, :boolean
+  attribute :display_name, :string, default: ''
+  attribute :domain, :string
+  attribute :feature_approval_policy, :integer, default: 0
+  attribute :featured_collection_url, :string
+  attribute :fields, JsonType.new
+  attribute :followers_url, :string, default: ''
+  attribute :following_url, :string, default: ''
+  attribute :header_content_type, :string
+  attribute :header_description, :string, default: ''
+  attribute :header_file_name, :string
+  attribute :header_file_size, :integer
+  attribute :header_remote_url, :string, default: ''
+  attribute :header_storage_schema_version, :integer
+  attribute :header_updated_at, :datetime
+  attribute :hide_collections, :boolean
+  attribute :id_scheme, :integer, default: 1
+  attribute :inbox_url, :string, default: ''
+  attribute :indexable, :boolean, default: false
+  attribute :last_webfingered_at, :datetime
+  attribute :locked, :boolean, default: false
+  attribute :memorial, :boolean, default: false
+  attribute :moved_to_account_id, :integer, limit: 8
+  attribute :note, :string, default: ''
+  attribute :outbox_url, :string, default: ''
+  attribute :protocol, :integer, default: 0
+  attribute :public_key, :string, default: ''
+  attribute :requested_deletion_at, :datetime
+  attribute :requested_review_at, :datetime
+  attribute :reviewed_at, :datetime
+  attribute :sensitized_at, :datetime
+  attribute :shared_inbox_url, :string, default: ''
+  attribute :show_featured, :boolean, default: true
+  attribute :show_media, :boolean, default: true
+  attribute :show_media_replies, :boolean, default: true
+  attribute :silenced_at, :datetime
+  attribute :suspended_at, :datetime
+  attribute :suspension_origin, :integer
+  attribute :trendable, :boolean
+  attribute :updated_at, :datetime
+  attribute :uri, :string
+  attribute :url, :string
+  attribute :username, :string, default: ''
+  COLUMN_NAMES = attribute_names.freeze
+
+  class << self
+    def i18n_scope = :activerecord
+
+    def column_names = COLUMN_NAMES
+
+    def normalize_value_for(name, value)
+      case name.to_sym
+      when :username
+        value&.to_s&.squish
+      when :attribution_domains
+        Array(value).filter_map { |domain| domain.to_s.strip.delete_prefix('http://').delete_prefix('https://').delete_prefix('*.').presence }.uniq
+      else
+        value
+      end
+    end
+
+    def ignored_columns = %w(private_key)
+
+    def model_name
+      @model_name ||= ActiveModel::Name.new(self, nil, 'Account')
+    end
+
+    def instantiate(attributes)
+      return if attributes.nil?
+
+      new(nil, attributes)
+    end
+
+    def cast_id(value)
+      ID_TYPE.serialize(ID_TYPE.cast(value))
+    rescue ActiveModel::RangeError
+      nil
+    end
+
+    def find(*ids)
+      expects_array = ids.first.is_a?(Array)
+      ids = ids.first if expects_array
+      return [] if expects_array && ids.empty?
+
+      ids = ids.compact.uniq
+      case ids.size
+      when 0
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} without an ID"
+      when 1
+        result = find_one(ids.first)
+        expects_array ? [result] : result
+      else
+        find_some(ids)
+      end
+    end
+
+    def find_local_by_id!(id)
+      find_one(id, AccountQueries::Find.variant(:local))
+    end
+
+    def find_not_deleted!(id)
+      find_one(id, AccountQueries::Find.variant(:not_deleted))
+    end
+
+    def find_available!(id)
+      find_one(id, AccountQueries::Find.variant(:not_deleted, :unsuspended))
+    end
+
+    # Bulk hydration for references that may have disappeared. Unlike find,
+    # missing IDs are skipped and ordering belongs to the calling feature.
+    def by_ids(ids)
+      keys = Array(ids).filter_map { |id| cast_id(id) }.uniq
+      return [] if keys.empty?
+
+      read { |db| AccountQueries::FindMany.call(db, ids: keys) }.map { |row| instantiate(row.account_attributes) }
+    end
+
+    # Polymorphic ActivityPub lookups resolve either a local numeric ID or a URI.
+    def find_by(**key)
+      case key
+      in { id:, **nil }
+        find_by_id(id)
+      in { uri:, **nil }
+        return if uri.nil?
+
+        row = read { |db| AccountQueries::FindByUri.call(db, uri:) }
+        instantiate(row&.account_attributes)
+      end
+    end
+
+    def known_uri?(uri)
+      uri.present? && read { |db| AccountQueries::ExistsByUri.call(db, uri:) }.present?
+    end
+
+    def find_by_owner_email(email)
+      row = read { |db| AccountQueries::ByOwnerEmail.call(db, email:) }
+      row && instantiate(row.account_attributes)
+    end
+
+    def exists?(id)
+      key = cast_id(id)
+      !key.nil? && read { |db| AccountQueries::Exists.call(db, id: key) }.present?
+    end
+
+    def domain_present?(domain)
+      read { |db| AccountQueries::DomainPresent.call(db, domain:) }.present?
+    end
+
+    def any_non_internal?
+      read { |db| AccountQueries::AnyNonInternal.call(db) }.present?
+    end
+
+    def single_user_owner
+      row = read { |db| AccountQueries::SingleUserOwner.call(db) }
+      instantiate(row&.account_attributes)
+    end
+
+    def reviewed
+      read { |db| AccountQueries::Reviewed.call(db) }.map { |row| instantiate(row.account_attributes) }
+    end
+
+    def unreviewed
+      read { |db| AccountQueries::Unreviewed.call(db) }.map { |row| instantiate(row.account_attributes) }
+    end
+
+    def auditable
+      read { |db| Admin::ActionLogQueries::ActorAccounts.call(db) }
+        .map { |row| instantiate(row.account_attributes) }
+    end
+
+    def inboxes
+      urls = Account.read { |db| AccountQueries::Inboxes.call(db) }
+      DeliveryFailureTracker.without_unavailable(urls.compact)
+    end
+
+    def from_text(text)
+      return [] if text.blank?
+
+      text.scan(MENTION_RE).map { |match| match.first.split('@', 2) }.uniq.filter_map do |(username, domain)|
+        domain = if TagManager.instance.local_domain?(domain)
+                   nil
+                 else
+                   TagManager.instance.normalize_domain(domain)
+                 end
+        EntityCache.instance.mention(username, domain)
+      end
+    end
+
+    def read(&block)
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+    end
+
+    def write(&block)
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+    end
+
+    def transaction(**options, &block)
+      Qsql.source.transaction(connection_owner: ApplicationRecord, **options, &block)
+    end
+
+    def count
+      read { |db| AccountQueries::Count.call(db) }
+    end
+
+    def create(attributes = nil)
+      record = new(attributes)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil)
+      record = new(attributes)
+      record.save!
+      record
+    end
+
+    private
+
+    def find_one(id, query = AccountQueries::Find)
+      cast_id = cast_id(id)
+      row = if cast_id
+              read { |db| query.call(db, id: cast_id) }
+            end
+      return instantiate(row.account_attributes) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{name} with 'id'=#{id.inspect}"
+    end
+
+    def find_by_id(id)
+      find_one(id)
+    rescue Mastodon::Persistence::RecordNotFound
+      nil
+    end
+
+    def find_some(ids)
+      rows = by_ids(ids)
+      return rows if rows.size == ids.size
+
+      raise Mastodon::Persistence::RecordNotFound,
+            "Couldn't find all #{name.pluralize} with 'id': (#{ids.map(&:inspect).join(', ')}) (found #{rows.size} results, but was looking for #{ids.size})."
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Construction / persistence / dirty tracking
+  # ---------------------------------------------------------------------------
+
+  def initialize(attributes = nil, persisted_attributes = nil)
+    @new_record = persisted_attributes.nil?
+    @saved_changes = {} unless @new_record
+    @destroyed = false
+    @preloaded = {}
+    @avatar_attachment = @header_attachment = nil
+    super()
+    load_row_attributes(persisted_attributes) unless @new_record
+    @original_attributes = current_attributes
+    assign_attributes(attributes) if attributes
+  end
+
+  def load_row_attributes(attributes)
+    attributes.to_h.each do |name, value|
+      key = name.to_s
+      next unless COLUMN_NAMES.include?(key)
+
+      self[key] = value
+    end
+  end
+  private :load_row_attributes
+
+  def initialize_copy(other)
+    super
+    @preloaded = other.instance_variable_get(:@preloaded).dup
+    @avatar_attachment = @header_attachment = nil
+  end
+
+  def [](attribute)
+    @attributes.fetch_value(attribute.to_s)
+  end
+
+  def []=(attribute, value)
+    @attributes.write_from_user(attribute.to_s, value)
+  end
+
+  def has_attribute?(name)
+    COLUMN_NAMES.include?(name.to_s)
+  end
+
+  def attributes
+    COLUMN_NAMES.index_with { |name| raw_attribute(name) }
+  end
+
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
+  def protocol
+    PROTOCOLS.key(raw_attribute('protocol')) || raw_attribute('protocol')
+  end
+
+  def protocol=(value)
+    mapped = value.is_a?(String) || value.is_a?(Symbol) ? PROTOCOLS[value.to_s] : value
+    self[:protocol] = mapped.nil? ? value : mapped
+  end
+
+  def ostatus? = raw_attribute('protocol') == 0
+  def activitypub? = raw_attribute('protocol') == 1
+
+  def suspension_origin
+    SUSPENSION_ORIGINS.key(raw_attribute('suspension_origin')) || raw_attribute('suspension_origin')
+  end
+
+  def suspension_origin=(value)
+    mapped = value.is_a?(String) || value.is_a?(Symbol) ? SUSPENSION_ORIGINS[value.to_s] : value
+    self[:suspension_origin] = mapped.nil? ? value : mapped
+  end
+
+  def suspension_origin_local? = raw_attribute('suspension_origin') == 0
+  def suspension_origin_remote? = raw_attribute('suspension_origin') == 1
+
+  def id_scheme
+    ID_SCHEMES.key(raw_attribute('id_scheme')) || raw_attribute('id_scheme')
+  end
+
+  def id_scheme=(value)
+    mapped = value.is_a?(String) || value.is_a?(Symbol) ? ID_SCHEMES[value.to_s] : value
+    self[:id_scheme] = mapped.nil? ? value : mapped
+  end
+
+  def username_ap_id? = raw_attribute('id_scheme') == 0
+  def numeric_ap_id? = raw_attribute('id_scheme') == 1
+
+  def username=(value)
+    self[:username] = self.class.normalize_value_for(:username, value)
+  end
+
+  def also_known_as
+    self[:also_known_as] || []
+  end
+
+  def attribution_domains=(value)
+    self[:attribution_domains] = self.class.normalize_value_for(:attribution_domains, value)
+  end
+
+  def raw_attribute(name)
+    self[name]
+  end
+  private :raw_attribute
+
+  def current_attributes(columns = COLUMN_NAMES)
+    columns.index_with { |column| snapshot_attribute(column, raw_attribute(column)) }
+  end
+  private :current_attributes
+
+  def snapshot_attribute(column, value)
+    column == 'fields' ? value.deep_dup : value
+  end
+  private :snapshot_attribute
+
+  def changes = attribute_changes(COLUMN_NAMES)
+
+  def attribute_changes(columns)
+    columns.each_with_object({}) do |column, out|
+      value = raw_attribute(column)
+      previous = @original_attributes[column]
+      out[column] = [previous, snapshot_attribute(column, value)] unless previous == value
+    end
+  end
+  private :attribute_changes
+
+  def attribute_changed?(column) = @original_attributes[column] != raw_attribute(column)
+  private :attribute_changed?
+
+  def changed? = COLUMN_NAMES.any? { |column| attribute_changed?(column) }
+  alias has_changes_to_save? changed?
+  alias dirty? changed?
+
+  def changed_columns = COLUMN_NAMES.select { |column| attribute_changed?(column) }
+  private :changed_columns
+
+  def changed_attribute_names_to_save = changed_columns.map(&:to_sym)
+
+  def changes_applied
+    diff = changes
+    @original_attributes = current_attributes
+    @saved_changes = diff
+  end
+
+  def saved_changes
+    @saved_changes || {}
+  end
+
+  COLUMN_NAMES.each do |column|
+    next if method_defined?(:"#{column}?")
+
+    define_method(:"#{column}?") do
+      value = raw_attribute(column)
+      value.respond_to?(:zero?) ? !value.zero? : value.present?
+    end
+  end
+
+  COLUMN_NAMES.each do |column|
+    define_method(:"will_save_change_to_#{column}?") do
+      attribute_changed?(column)
+    end
+    define_method(:"saved_change_to_#{column}?") do
+      saved_changes.key?(column)
+    end
+  end
+
+  def new_record? = @new_record
+  def persisted? = !(@new_record || @destroyed)
+  def destroyed? = @destroyed
+  # A cached miss (nil) is different from a lookup not yet attempted.
+  def preloaded?(name) = @preloaded.key?(name)
+
+  def preload_user(value)
+    @preloaded[:user] = value
+  end
+
+  def preload_account_stat(value)
+    @preloaded[:account_stat] = value
+  end
+
+  def preload_moved_to_account(value)
+    @preloaded[:moved_to_account] = value
+  end
+
+  def read_attribute(name)
+    self[name.to_s]
+  end
+
+  def write_attribute(name, value)
+    self[name.to_s] = value
+  end
+
+  def reload
+    row = self.class.read { |db| AccountQueries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find #{self.class.name} with 'id'=#{id.inspect}" unless row
+
+    initialize(nil, row.account_attributes)
+    errors.clear
+    self
+  end
+
+  def save(**options)
+    return false unless options[:validate] == false || valid_for_save?
+
+    @new_record ? insert_record : update_record
+  end
+
+  def save!(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
+
+    true
+  end
+
+  def update(attributes = {})
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes = {})
+    assign_attributes(attributes)
+    save!
+  end
+
+  def update_attribute(name, value)
+    public_send(:"#{name}=", value)
+    save(validate: false)
+  end
+
+  def update_column(name, value)
+    update_columns(name => value)
+  end
+
+  def update_columns(attributes)
+    return false unless persisted?
+
+    columns = attributes.keys.map(&:to_s)
+    AccountPersistence::Rows.check_update_columns!(columns)
+    return true if columns.empty?
+
+    attributes.each { |key, value| self[key] = value }
+    row = persist_columns(columns)
+    return false unless row
+
+    self.updated_at = row.updated_at if columns.include?('updated_at')
+    @saved_changes = attribute_changes(columns)
+    @original_attributes.merge!(current_attributes(columns))
+    true
+  end
+
+  def touch(*names, time: Time.current)
+    stamp = time.floor(6)
+    attributes = names.index_with(stamp).merge(updated_at: stamp)
+    return update_columns(attributes) unless Mastodon::Feature.fasp_enabled?
+
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
+      touched = update_columns(attributes)
+      AccountLifecycle::Discoverability.announce(self, :update, transaction:) if touched && saved_changes.any?
+      touched
+    end
+  end
+
+  def delete
+    self.class.write { |db| AccountQueries::Delete.call(db, id: id) } if persisted?
+    @destroyed = true
+    @new_record = false
+    self
+  end
+
+  def destroy
+    AccountLifecycle::Remove.call(self)
+  end
+
+  def destroy!
+    destroy
+  end
+
+  def valid?(context = nil)
+    normalize_before_validation
+    super
+  end
+
+  def valid_for_save?
+    valid?(new_record? ? :create : :update)
+  end
+
+  def transaction(...)
+    self.class.transaction(...)
+  end
+
+  # ---------------------------------------------------------------------------
+  # Validations (preserved from the ActiveRecord model)
+  # ---------------------------------------------------------------------------
 
   validates :username, presence: true
-  validates_with UniqueUsernameValidator, if: -> { will_save_change_to_username? }
-
-  # Remote user validations, also applies to internal actors
+  validates_with UniqueUsernameValidator, if: :will_save_change_to_username?
   validates :username, format: { with: USERNAME_ONLY_RE }, length: { maximum: USERNAME_LENGTH_HARD_LIMIT }, if: -> { (remote? || actor_type_application?) && will_save_change_to_username? }
-
-  # Remote user validations
-  validates :uri, presence: true, exclusion: { in: [''] }, uniqueness: true, unless: :local?, on: :create
-  validates :inbox_url, presence: true, if: -> { !local? && (new_record? || will_save_change_to_inbox_url?) }
-
-  # Local user validations
   validates :username, format: { with: /\A[a-z0-9_]+\z/i }, length: { maximum: USERNAME_LENGTH_LIMIT }, if: -> { local? && will_save_change_to_username? && !actor_type_application? }
-  validates_with UnreservedUsernameValidator, if: -> { local? && will_save_change_to_username? && !actor_type_application? && !user&.bypass_registration_checks }
+  validate :validate_unreserved_username, if: -> { local? && will_save_change_to_username? && !actor_type_application? && !user&.bypass_registration_checks }
   validates :display_name, length: { maximum: DISPLAY_NAME_LENGTH_LIMIT }, if: -> { local? && will_save_change_to_display_name? }
   validates :note, note_length: { maximum: NOTE_LENGTH_LIMIT }, if: -> { local? && will_save_change_to_note? }
-  validates :fields, length: { maximum: DEFAULT_FIELDS_SIZE }, if: -> { local? && will_save_change_to_fields? }
-  validates_with EmptyProfileFieldNamesValidator, if: -> { local? && will_save_change_to_fields? }
-  with_options on: :create, if: :local? do
-    validates :followers_url, absence: true
-    validates :following_url, absence: true
-    validates :inbox_url, absence: true
-    validates :shared_inbox_url, absence: true
-    validates :uri, absence: true, exclusion: { in: [''] }
-  end
-
+  validate :validate_profile_fields, if: -> { local? && will_save_change_to_fields? }
+  validate :validate_local_create_absence, on: :create, if: :local?
+  validate :validate_remote_uri, unless: :local?, on: :create
+  validate :validate_remote_inbox_url, if: -> { !local? && (new_record? || will_save_change_to_inbox_url?) }
   validates :domain, exclusion: { in: [''] }
+  validate :validate_attribution_domains, if: -> { local? && will_save_change_to_attribution_domains? }
+  validate :validate_domain_format
+  define_paperclip_callbacks :post_process, :avatar_post_process, :header_post_process, :avatar_validate, :header_validate
+  prepare_attachment_before_validation :avatar
+  prepare_attachment_before_validation :header
+  validates_attachment_content_type :avatar, content_type: Avatar::AVATAR_IMAGE_MIME_TYPES
+  validates_attachment_content_type :header, content_type: Header::HEADER_IMAGE_MIME_TYPES
+  validates_attachment_size :avatar, less_than: Avatar::AVATAR_LIMIT
+  validates_attachment_size :header, less_than: Header::HEADER_LIMIT
+  validates_media_type_spoof_detection :avatar, if: -> { @avatar_attachment&.dirty? }
+  validates_media_type_spoof_detection :header, if: -> { @header_attachment&.dirty? }
+  validate :validate_attachment_limits
 
-  normalizes :username, with: ->(username) { username.squish }
+  def validate_unreserved_username
+    @unreserved_username = username
+    return if username.blank?
 
-  scope :without_internal, -> { where(id: 1...) }
-  scope :remote, -> { where.not(domain: nil) }
-  scope :local, -> { where(domain: nil) }
-  scope :partitioned, -> { order(Arel.sql('row_number() over (partition by domain)')) }
-  scope :without_instance_actor, -> { where.not(id: INSTANCE_ACTOR_ID) }
-  scope :recent, -> { reorder(id: :desc) }
-  scope :non_automated, -> { where.not(actor_type: AUTOMATED_ACTOR_TYPES) }
-  scope :matches_uri_prefix, ->(value) { where(arel_table[:uri].matches("#{sanitize_sql_like(value)}/%", false, true)).or(where(uri: value)) }
-  scope :matches_username, ->(value) { where('lower((username)::text) LIKE lower(?)', "#{value}%") }
-  scope :matches_display_name, ->(value) { where(arel_table[:display_name].matches("#{value}%")) }
-  scope :without_unapproved, -> { left_outer_joins(:user).merge(User.approved.confirmed).or(remote) }
-  scope :auditable, -> { where(id: Admin::ActionLog.select(:account_id).distinct) }
-  scope :searchable, -> { without_unapproved.without_suspended.where(moved_to_account_id: nil) }
-  scope :discoverable, -> { searchable.without_silenced.where(discoverable: true).joins(:account_stat) }
-  scope :by_recent_status, -> { includes(:account_stat).merge(AccountStat.by_recent_status).references(:account_stat) }
-  scope :by_recent_activity, -> { left_joins(:user, :account_stat).order(coalesced_activity_timestamps.desc).order(id: :desc) }
-  scope :by_domain_and_subdomains, ->(domain) { where(domain: Instance.by_domain_and_subdomains(domain).select(:domain)) }
-  scope :not_excluded_by_account, ->(account) { where.not(id: account.excluded_from_timeline_account_ids) }
-  scope :not_domain_blocked_by_account, ->(account) { where(arel_table[:domain].eq(nil).or(arel_table[:domain].not_in(account.excluded_from_timeline_domains))) }
-  scope :dormant, -> { joins(:account_stat).merge(AccountStat.without_recent_activity) }
-  scope :with_username, ->(value) { value.is_a?(Array) ? where(arel_table[:username].lower.in(value.map { |x| x.to_s.downcase })) : where(arel_table[:username].lower.eq(value.to_s.downcase)) }
-  scope :with_domain, ->(value) { where arel_table[:domain].lower.eq(value&.to_s&.downcase) }
-  scope :without_memorial, -> { where(memorial: false) }
-  scope :duplicate_uris, -> { select(:uri, Arel.star.count).group(:uri).having(Arel.star.count.gt(1)) }
-
-  after_update_commit :trigger_update_webhooks
-
-  delegate :email,
-           :email_domain,
-           :unconfirmed_email,
-           :current_sign_in_at,
-           :created_at,
-           :sign_up_ip,
-           :confirmed?,
-           :approved?,
-           :pending?,
-           :disabled?,
-           :unconfirmed?,
-           :unconfirmed_or_pending?,
-           :role,
-           :locale,
-           :shows_application?,
-           :email_subscriptions_enabled?,
-           :prefers_noindex?,
-           :time_zone,
-           :can?,
-           to: :user,
-           prefix: true,
-           allow_nil: true
-
-  delegate :chosen_languages, to: :user, prefix: false, allow_nil: true
-
-  update_index('accounts', :self)
-
-  def local?
-    domain.nil?
+    reserved = false
+    if Devise.pam_authentication && Devise.pam_controlled_service
+      reserved ||= Rpam2.account(Devise.pam_controlled_service, username)
+    end
+    reserved ||= UsernameBlock.matches?(username, allow_with_approval: false)
+    errors.add(:username, :reserved) if reserved
   end
 
-  def remote?
-    !domain.nil?
+  def validate_profile_fields
+    AccountProfiles::Fields.validate(fields, errors:, limit: DEFAULT_FIELDS_SIZE)
   end
 
-  def moved?
-    moved_to_account_id.present?
+  def validate_local_create_absence
+    %w(followers_url following_url inbox_url shared_inbox_url).each do |attr|
+      errors.add(attr.to_sym, :present) if raw_attribute(attr).present?
+    end
+    errors.add(:uri, :present) if raw_attribute('uri').present?
   end
 
-  def bot?
-    AUTOMATED_ACTOR_TYPES.include?(actor_type)
+  def validate_remote_uri
+    if uri.blank?
+      errors.add(:uri, :blank)
+      return
+    end
+
+    errors.add(:uri, :taken) if self.class.read { |db| AccountQueries::ExistsByUriExcept.call(db, uri: uri, id: id || 0) }
   end
 
-  def instance_actor?
-    id == INSTANCE_ACTOR_ID
+  def validate_remote_inbox_url
+    errors.add(:inbox_url, :blank) if inbox_url.blank?
   end
 
+  def validate_attribution_domains
+    DomainValidator.new(attributes: [:attribution_domains]).validate_each(self, :attribution_domains, attribution_domains)
+    errors.add(:attribution_domains, :too_long, count: ATTRIBUTION_DOMAINS_LIMIT) if attribution_domains.size > ATTRIBUTION_DOMAINS_LIMIT
+  end
+
+  def validate_attachment_limits
+    @avatar_attachment&.send(:flush_errors)
+    @header_attachment&.send(:flush_errors)
+    if local? && will_save_change_to_avatar_description?
+      errors.add(:avatar_description, :too_long, count: Avatar::MAX_DESCRIPTION_LENGTH) if avatar_description.to_s.size > Avatar::MAX_DESCRIPTION_LENGTH
+    end
+    if local? && will_save_change_to_header_description?
+      errors.add(:header_description, :too_long, count: Header::MAX_DESCRIPTION_LENGTH) if header_description.to_s.size > Header::MAX_DESCRIPTION_LENGTH
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Callback-equivalent lifecycle
+  # ---------------------------------------------------------------------------
+
+  def normalize_before_validation
+    @domain_invalid = false
+    if !local? && domain.present?
+      begin
+        self.domain = TagManager.instance.normalize_domain(domain)
+      rescue Addressable::URI::InvalidURIError
+        @domain_invalid = true
+      end
+    end
+    return unless local?
+
+    self.display_name = display_name&.strip
+    self.note = note&.strip
+  end
+
+  def validate_domain_format
+    if @domain_invalid
+      errors.add(:domain, :invalid)
+      return
+    end
+    return if domain.blank?
+
+    validator = DomainValidator.new(attributes: [:domain])
+    validator.validate_each(self, :domain, domain)
+  end
+
+  def insert_record
+    self.created_at ||= Time.current.floor(6)
+    self.updated_at ||= Time.current.floor(6)
+    row = self.class.write { |db| AccountPersistence::Rows.insert(db, self) }
+    self.id = row.id
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+    @new_record = false
+    @destroyed = false
+    persist_assigned_keypairs
+    persist_assigned_user
+    AccountLifecycle::Provision.after_insert(self, reach_filter_staged: preloaded?(:reach_filter))
+    changes_applied
+    run_after_save
+    run_after_commit(:create)
+    true
+  end
+
+  def persist_assigned_user
+    user = @preloaded[:user]
+    return unless user
+    return if user.respond_to?(:saving_record?) && user.saving_record?
+
+    user&.preload_account(self)
+    unless user.persisted?
+      user.account_id = id if user.respond_to?(:account_id=)
+      user.save
+    end
+  end
+
+  def persist_assigned_keypairs
+    return unless preloaded?(:keypairs)
+
+    list = @preloaded[:keypairs]
+
+    @preloaded.delete(:keypairs)
+    Array(list).each do |keypair|
+      next if keypair.persisted?
+
+      keypair.account_id = id
+      keypair.save!
+    end
+  end
+
+  def update_record
+    if !changed?
+      run_after_save
+      return true
+    end
+
+    self.updated_at = Time.current.floor(6) unless will_save_change_to_updated_at?
+    columns = changed_columns - %w(id created_at)
+    row = persist_columns(columns)
+    return false unless row
+
+    self.updated_at = row.updated_at
+    changes_applied
+    run_after_save
+    run_after_update
+    run_after_commit(:update)
+    true
+  end
+
+  def persist_columns(columns)
+    raise ArgumentError, 'cannot change the ID of a persisted account' if will_save_change_to_id?
+
+    self.class.write { |db| AccountPersistence::Rows.update(db, self, columns) }
+  end
+  private :persist_columns
+
+  def run_after_save
+    @avatar_attachment.save if @avatar_attachment&.dirty?
+    @header_attachment.save if @header_attachment&.dirty?
+    if preloaded?(:account_stat) && account_stat&.changed?
+      account_stat.save
+    end
+
+    filter = @preloaded[:reach_filter]
+    if filter&.new_record?
+      @preloaded[:reach_filter] = AccountReachFilter.install_staged_for_account!(filter, id)
+    end
+  end
+
+  def run_after_update
+    TriggerWebhookWorker.perform_async('account.updated', 'Account', id) if local?
+    AccountSearch::PublicStatuses.enqueue_sync(id, indexable: indexable?) if saved_change_to_indexable?
+  end
+
+  def run_after_commit(action)
+    AccountLifecycle::Discoverability.after_commit(self, action)
+    if action == :create
+      refresh_instances_view
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Associations (explicit qsql / named readers; preloaded slots honoured)
+  # ---------------------------------------------------------------------------
+
+  def user
+    return @preloaded[:user] if preloaded?(:user)
+
+    live = User.find_by(account_id: id) if id
+    @preloaded[:user] = live if id
+    live
+  end
+
+  def build_user(attributes = {})
+    user = User.new(attributes.merge(account_id: id))
+    user&.preload_account(self)
+    @preloaded[:user] = user
+    user
+  end
+
+  def create_user(attributes = {})
+    user = build_user(attributes)
+    user.save!
+    user
+  end
+
+  def user=(value)
+    @preloaded[:user] = value
+    value&.preload_account(self)
+    self.user_id = value&.id if respond_to?(:user_id=)
+  end
+
+  def deletion_request
+    AccountDeletionRequest.for_account(id) if id
+  end
+
+  # A lifecycle transition must compare its assignments with the current row,
+  # not with a controller or worker's older suspension snapshot.
+  def refresh_availability(state)
+    %w(requested_deletion_at suspended_at suspension_origin).each do |field|
+      self[field] = @original_attributes[field] = state.public_send(field)
+    end
+  end
+
+  def statuses_cleanup_policy
+    return @preloaded[:statuses_cleanup_policy] if preloaded?(:statuses_cleanup_policy)
+
+    AccountStatusesCleanupPolicy.for_account(id)
+  end
+
+  def build_statuses_cleanup_policy(attributes = {})
+    policy = AccountStatusesCleanupPolicy.new({ account_id: id }.merge(attributes))
+    @preloaded[:statuses_cleanup_policy] = policy
+    policy
+  end
+
+  def create_statuses_cleanup_policy(attributes = {})
+    policy = build_statuses_cleanup_policy(attributes)
+    policy.save!
+    policy
+  end
+
+  def notification_policy
+    return @preloaded[:notification_policy] if preloaded?(:notification_policy)
+
+    NotificationPolicy.find_by(account_id: id) || NotificationPolicy.new(account_id: id)
+  end
+
+  def create_notification_policy!(attributes = {})
+    policy = NotificationPolicy.new(attributes)
+    policy.account = self
+    policy.save!
+    @preloaded[:notification_policy] = policy
+  end
+
+  def follow_recommendation_suppression
+    FollowRecommendationSuppression.for_account(id)
+  end
+
+  def follow_recommendation
+    FollowRecommendation.for_account(id)
+  end
+
+  def reach_filter
+    return @preloaded[:reach_filter] if preloaded?(:reach_filter)
+
+    AccountReachFilter.for_account(id)
+  end
+
+  def build_reach_filter
+    @preloaded[:reach_filter] = AccountReachFilter.new(account: self)
+  end
+
+  def moved_to_account
+    value = @preloaded[:moved_to_account]
+    return value if preloaded?(:moved_to_account) && value&.id == moved_to_account_id
+
+    live = moved_to_account_id ? Account.find_by(id: moved_to_account_id) : nil
+    @preloaded[:moved_to_account] = live
+    live
+  end
+
+  def moved_to_account=(value)
+    self.moved_to_account_id = value&.id
+    @preloaded[:moved_to_account] = value
+  end
+
+  def account_warnings = AccountWarning.issued_by(id)
+  def strikes = AccountWarning.targeting_account(id)
+  def collections
+    rows = self.class.read { |db| FeaturedCollections::Queries::CollectionsByAccount.call(db, account_id: id) }
+    rows.map { |row| ::Collection.instantiate(row.to_h).preload_account(self) }
+  end
+
+  def collection_items
+    rows = self.class.read { |db| FeaturedCollections::Queries::CollectionItemsFeaturingAccount.call(db, account_id: id) }
+    rows.map { |row| CollectionItem.instantiate(row.to_h).preload_account(self) }
+  end
+
+  def curated_collection_items(featured_account:)
+    rows = self.class.read do |db|
+      FeaturedCollections::Queries::CuratedCollectionItems.call(db, account_id: id, featured_account_id: featured_account.id)
+    end
+    rows.map { |row| CollectionItem.instantiate(row.to_h).preload_account(featured_account) }
+  end
+
+  def keypairs
+    return @preloaded[:keypairs] if preloaded?(:keypairs)
+
+    Keypair.for_account(id)
+  end
+
+  def keypairs_present?
+    return @preloaded[:keypairs].present? if preloaded?(:keypairs)
+
+    Keypair.any_for_account?(id)
+  end
+
+  def public_keys_from_keypairs
+    return @preloaded[:keypairs].map(&:public_key) if preloaded?(:keypairs)
+
+    Keypair.public_keys_for_account(id)
+  end
+
+  def keypairs=(records)
+    list = Array(records).map { |record| record.is_a?(Keypair) ? record : Keypair.new(record) }
+
+    if persisted?
+      existing = Keypair.for_account(id)
+      keep_ids = list.filter_map(&:id)
+      existing.each { |keypair| keypair.destroy unless keep_ids.include?(keypair.id) }
+      list.each do |keypair|
+        keypair.account_id = id
+        keypair.save! unless keypair.persisted? && !keypair.changed?
+      end
+      @preloaded.delete(:keypairs)
+    else
+      @preloaded[:keypairs] = list
+    end
+  end
+
+  def tags
+    ids = self.class.read { |db| AccountQueries::Tags.call(db, account_id: id) }.map(&:id)
+    Tag.by_ids(ids)
+  end
+
+  def followers
+    Relationships::Follows::Audience.follower_batches(id).flat_map(&:itself)
+  end
+
+  def following
+    Relationships::Follows::Audience.following_batches(id).flat_map(&:itself)
+  end
+
+  def blocking
+    Account.read { |db| AccountQueries::Blocking.call(db, account_id: id) }
+      .map { |row| Account.instantiate(row.account_attributes) }
+  end
+
+  def muting
+    Account.read { |db| AccountQueries::Muting.call(db, account_id: id) }
+      .map { |row| Account.instantiate(row.account_attributes) }
+  end
+
+  def pinned_statuses
+    StatusPins.pinned_statuses(self)
+  end
+
+  def featured_tags
+    FeaturedTags.for_account(self)
+  end
+
+  # ---------------------------------------------------------------------------
+  # User delegation
+  # ---------------------------------------------------------------------------
+
+  DELEGATED_USER_METHODS = %i(
+    email email_domain unconfirmed_email current_sign_in_at sign_up_ip
+    confirmed? approved? pending? disabled? unconfirmed? unconfirmed_or_pending?
+    role locale shows_application? email_subscriptions_enabled? prefers_noindex?
+    time_zone can? chosen_languages settings created_at confirmed_at
+  ).freeze
+
+  DELEGATED_USER_METHODS.each do |method_name|
+    define_method(:"user_#{method_name}") do |*args, **kwargs, &block|
+      user&.public_send(method_name, *args, **kwargs, &block)
+    end
+  end
+
+  def chosen_languages
+    user&.chosen_languages
+  end
+
+  # ---------------------------------------------------------------------------
+  # Domain / identity / counters / policies
+  # ---------------------------------------------------------------------------
+
+  def local? = domain.nil?
+  def remote? = !domain.nil?
+  def moved? = moved_to_account_id.present?
+  def bot? = AUTOMATED_ACTOR_TYPES.include?(actor_type)
   alias bot bot?
-
+  def locked? = !!self[:locked]
+  def discoverable? = !!self[:discoverable]
+  def indexable? = !!self[:indexable]
+  def memorial? = !!self[:memorial]
+  def hide_collections? = !!self[:hide_collections]
+  def show_media? = !!self[:show_media]
+  def show_media_replies? = !!self[:show_media_replies]
+  def show_featured? = !!self[:show_featured]
   def bot=(val)
     self.actor_type = ActiveModel::Type::Boolean.new.cast(val) ? 'Service' : 'Person'
   end
-
-  def actor_type_application?
-    actor_type == 'Application'
-  end
-
-  def group?
-    actor_type == 'Group'
-  end
-
+  def instance_actor? = id == INSTANCE_ACTOR_ID
+  def actor_type_application? = actor_type == 'Application'
+  def group? = actor_type == 'Group'
   alias group group?
 
   def acct
@@ -248,14 +1069,12 @@ class Account < ApplicationRecord
   end
 
   def pretty_username
-    # Return special username for user-facing invalid handle accounts
     return id.to_s if invalidated_username?
 
     username
   end
 
   def pretty_acct
-    # Return special handle for user-facing invalid handle accounts
     return "#{id}@handle.invalid" if invalidated_username?
 
     local? ? username : "#{username}@#{Addressable::IDNA.to_unicode(domain)}"
@@ -266,7 +1085,7 @@ class Account < ApplicationRecord
   end
 
   def local_followers_count
-    Follow.where(target_account_id: id).count
+    Follow.incoming_count(id)
   end
 
   def to_webfinger_s
@@ -277,12 +1096,6 @@ class Account < ApplicationRecord
     raise ArgumentError if local?
     return if invalidated_username?
 
-    # It is very unlikely that we will allow `!` in usernames in the future,
-    # and we will never allow ` ` in them either, so this ensure this will never
-    # match a valid username on a remote server.
-
-    # Using the local ID ensures we won't have any conflict.
-
     update_attribute(:username, "! #{id}")
   end
 
@@ -290,37 +1103,12 @@ class Account < ApplicationRecord
     username.start_with?('! ')
   end
 
-  def possibly_stale?
-    last_webfingered_at.nil? || last_webfingered_at <= STALE_THRESHOLD.ago || invalidated_username?
-  end
-
-  def needs_background_refresh?
-    return false if local?
-
-    return true if last_webfingered_at.blank? || last_webfingered_at <= BACKGROUND_REFRESH_INTERVAL.ago || invalidated_username?
-
-    # TODO: Remove some time after 4.6
-    # This is temporary workaround to speed up account refreshs after
-    # collections have been enabled / deployed.
-    # Accounts will be refreshed when they lack a feature_approval_policy
-    # but we know from other account's on the same server that they should
-    # have.
-    return false unless feature_approval_policy.zero?
-
-    Rails.cache.fetch("feature_approval_policy_availability:#{domain}", expires_in: 30.minutes) do
-      Account.where(domain:).where.not(feature_approval_policy: 0).exists?
-    end
-  end
-
-  def schedule_refresh_if_stale!
-    return unless needs_background_refresh?
-
-    AccountRefreshWorker.perform_in(rand(REFRESH_DEADLINE), id)
-  end
-
-  def refresh!
-    ResolveAccountService.new.call(acct) unless local?
-  end
+  def suspended? = suspended_at.present? && !instance_actor?
+  def suspended_locally? = suspended? && suspension_origin_local?
+  def suspended_permanently? = suspended? && deletion_request.nil?
+  def suspended_temporarily? = suspended? && deletion_request.present?
+  def unavailable? = deleted? || suspended?
+  def permanently_unavailable? = unavailable? && deletion_request.nil?
 
   def deleted?
     requested_deletion_at.present? && !instance_actor?
@@ -328,17 +1116,6 @@ class Account < ApplicationRecord
 
   def permanently_deleted?
     deleted? && deletion_request.nil?
-  end
-
-  def mark_deleted!(date: Time.now.utc)
-    transaction do
-      create_deletion_request!
-      update!(requested_deletion_at: date)
-    end
-
-    # This terminates all connections for the given account with the streaming
-    # server:
-    redis.publish("timeline:system:#{id}", { event: :kill }.to_json) if local?
   end
 
   def memorialize!
@@ -349,36 +1126,29 @@ class Account < ApplicationRecord
     boolean_with_default('trendable', Setting.trendable_by_default)
   end
 
-  def sign?
-    true
+  def boolean_with_default(key, default_value)
+    value = raw_attribute(key)
+    value.nil? ? default_value : value
   end
 
+  def sign? = true
+
   def previous_strikes_count
-    strikes.where(overruled_at: nil).count
+    AccountWarning.unoverruled_count(id)
   end
 
   def keypair(type: nil)
-    # Pick the first (oldest) keypair matching the expected type,
-    # as we can expect our key rotation code to add stand-by keys with higher IDs
-    # before pruning older keys with lower IDs after some time.
-
-    scope = keypairs.usable.order(id: :asc)
-    scope = scope.where(type: type) if type.present?
-
-    case type
-    when :rsa, nil
-      # The legacy key is always RSA, so only fallback
-      # when no other type is requested
-      scope.first || Keypair.from_legacy_account(self)
-    else
-      scope.first
-    end
+    signing_key = if preloaded?(:keypairs)
+                    Array(@preloaded[:keypairs]).select { |key| key.usable? && (type.blank? || Keypair.type_value_for(key.type) == Keypair.type_value_for(type)) }
+                               .min_by { |key| key.id || Float::INFINITY }
+                  else
+                    Keypair.first_usable_for_account(id, type: type.presence)
+                  end
+    signing_key || (Keypair.from_legacy_account(self) if type.nil? || type == :rsa)
   end
 
   def tags_as_strings=(tag_names)
     hashtags_map = Tag.find_or_create_by_names(tag_names).index_by(&:name)
-
-    # Remove hashtags that are to be deleted
     tags.each do |tag|
       if hashtags_map.key?(tag.name)
         hashtags_map.delete(tag.name)
@@ -386,99 +1156,47 @@ class Account < ApplicationRecord
         tags.delete(tag)
       end
     end
-
-    # Add hashtags that were so far missing
-    hashtags_map.each_value do |tag|
-      tags << tag
-    end
-  end
-
-  def also_known_as
-    self[:also_known_as] || []
+    hashtags_map.each_value { |tag| tags << tag }
   end
 
   def fields
-    (self[:fields] || []).filter_map do |f|
-      Account::Field.new(self, f)
-    rescue
-      nil
-    end
+    AccountProfiles::Fields.read(self)
   end
 
   def fields_attributes=(attributes)
-    fields     = []
-    old_fields = self[:fields] || []
-    old_fields = [] if old_fields.is_a?(Hash)
-
-    attributes = attributes.values if attributes.is_a?(Hash)
-
-    attributes.each do |attr|
-      next if attr[:name].blank? && attr[:value].blank?
-
-      previous = old_fields.find { |item| item['value'] == attr[:value] }
-
-      attr[:verified_at] = previous['verified_at'] if previous && previous['verified_at'].present?
-
-      fields << attr
-    end
-
-    self[:fields] = fields
+    self[:fields] = AccountProfiles::Fields.replace(attributes, previous: self[:fields])
   end
 
   def build_fields
-    return if fields.size >= DEFAULT_FIELDS_SIZE
-
-    tmp = self[:fields] || []
-    tmp = [] if tmp.is_a?(Hash)
-
-    (DEFAULT_FIELDS_SIZE - tmp.size).times do
-      tmp << { name: '', value: '' }
-    end
-
-    self.fields = tmp
+    padded = AccountProfiles::Fields.with_empty_slots(self, limit: DEFAULT_FIELDS_SIZE)
+    self.fields = padded if padded
   end
 
-  def save_with_optional_media!
-    save!
-  rescue ActiveRecord::RecordInvalid => e
-    errors = e.record.errors.errors
-    errors.each do |err|
-      if err.attribute == :avatar
-        self.avatar = nil
-      elsif err.attribute == :header
-        self.header = nil
-      end
-    end
+  def hides_followers? = hide_collections?
+  def hides_following? = hide_collections?
+  def object_type = :person
+  def to_param = username
+  def to_log_human_identifier = acct
 
-    save!
+  def ==(other)
+    return true if equal?(other)
+
+    other.instance_of?(self.class) && id.present? && id == other.id
   end
+  alias eql? ==
 
-  def hides_followers?
-    hide_collections?
-  end
-
-  def hides_following?
-    hide_collections?
-  end
-
-  def object_type
-    :person
-  end
-
-  def to_param
-    username
-  end
-
-  def to_log_human_identifier
-    acct
+  def hash
+    id.nil? ? object_id.hash : [self.class, id].hash
   end
 
   def excluded_from_timeline_account_ids
-    Rails.cache.fetch("exclude_account_ids_for:#{id}") { block_relationships.pluck(:target_account_id) + blocked_by_relationships.pluck(:account_id) + mute_relationships.pluck(:target_account_id) }
+    Rails.cache.fetch("exclude_account_ids_for:#{id}") do
+      Block.excluded_ids(id) + NativeMute.excluded_ids(id)
+    end
   end
 
   def excluded_from_timeline_domains
-    Rails.cache.fetch("exclude_domains_for:#{id}") { domain_blocks.pluck(:domain) }
+    Rails.cache.fetch("exclude_domains_for:#{id}") { AccountDomainBlock.domains_for_account(id) }
   end
 
   def preferred_inbox_url
@@ -491,66 +1209,102 @@ class Account < ApplicationRecord
     @synchronization_uri_prefix ||= "#{uri[URL_PREFIX_RE]}/"
   end
 
-  class << self
-    def readonly_attributes
-      super - %w(statuses_count following_count followers_count)
+  def show_collections=(value)
+    self.hide_collections = !ActiveModel::Type::Boolean.new.cast(value)
+  end
+
+  def show_collections
+    !hide_collections
+  end
+
+  def unlocked=(value)
+    self.locked = !ActiveModel::Type::Boolean.new.cast(value)
+  end
+
+  def unlocked
+    !locked
+  end
+
+  def emojis(source: nil)
+    @emojis ||= CustomEmoji.from_text(emojifiable_text, domain, source:)
+  end
+
+  def emojifiable_text
+    [note, display_name, fields.map(&:name), fields.map(&:value)].join(' ')
+  end
+
+  def requires_review? = reviewed_at.nil?
+  def reviewed? = reviewed_at.present?
+  def requested_review? = requested_review_at.present?
+  def requires_review_notification? = requires_review? && !requested_review?
+
+  def refresh_instances_view
+    return if domain.nil? || Instance.known_domain?(domain)
+
+    Instance.refresh
+    canonical_email_domain = PublicSuffix.domain(domain, ignore_private: true)
+    with_redis do |redis|
+      redis.pfadd("unique_subdomains_for:#{canonical_email_domain}", domain)
+      redis.expire("unique_subdomains_for:#{canonical_email_domain}", 1.minute.seconds)
     end
+  end
 
-    def inboxes
-      urls = reorder(nil).activitypub.group(:preferred_inbox_url).pluck(Arel.sql("coalesce(nullif(accounts.shared_inbox_url, ''), accounts.inbox_url) AS preferred_inbox_url"))
-      DeliveryFailureTracker.without_unavailable(urls)
-    end
+  # ---------------------------------------------------------------------------
+  # Relationships / interactions
+  # ---------------------------------------------------------------------------
 
-    def coalesced_activity_timestamps
-      Arel.sql(
-        <<~SQL.squish
-          COALESCE(users.current_sign_in_at, account_stats.last_status_at, to_timestamp(0))
-        SQL
-      )
-    end
+  def preload_relations!(account_ids, domains = nil, **options)
+    @preloaded_relations = relations_map(account_ids, domains, scoped: true, **options)
+  end
 
-    def from_text(text)
-      return [] if text.blank?
+  def use_preloaded_relations!(relations)
+    @preloaded_relations = relations
+  end
 
-      text.scan(MENTION_RE).map { |match| match.first.split('@', 2) }.uniq.filter_map do |(username, domain)|
-        domain = if TagManager.instance.local_domain?(domain)
-                   nil
-                 else
-                   TagManager.instance.normalize_domain(domain)
-                 end
+  def relations_map(account_ids, domains = nil, **options)
+    Relationships::Reads.policies(id, account_ids, domains, **options)
+  end
 
-        EntityCache.instance.mention(username, domain)
-      end
-    end
+  def follow!(other_account, **options)
+    Relationships::Follows::Write.call(self, other_account, **options)
+  end
 
-    def inverse_alias(key, original_key)
-      define_method(:"#{key}=") do |value|
-        public_send(:"#{original_key}=", !ActiveModel::Type::Boolean.new.cast(value))
-      end
+  def request_follow!(other_account, **, &) = FollowRequests.request!(self, other_account, **, &)
+  def block!(other_account, uri: nil) = Relationships::Blocks::Lifecycle.block!(self, other_account, uri:)
+  def mute!(other_account, notifications: nil, duration: 0) = NativeMute.mute!(self, other_account, notifications: notifications, duration: duration)
+  def mute_conversation!(conversation) = ConversationMutes.mute(id, conversation)
+  def block_domain!(other_domain) = AccountDomainBlock.block!(id, other_domain)
 
-      define_method(key) do
-        !public_send(original_key)
+  def unfollow!(other_account)
+    Follow.find_pair(self, other_account)&.destroy
+  end
+
+  def unblock!(other_account) = Relationships::Blocks::Lifecycle.unblock!(self, other_account)
+
+  def unmute!(other_account) = NativeMute.unmute!(self, other_account)
+  def unmute_conversation!(conversation) = ConversationMutes.unmute(id, conversation)
+
+  def unblock_domain!(other_domain) = AccountDomainBlock.unblock!(id, other_domain)
+
+  def following?(other_account, source: nil)
+    other_id = other_account.is_a?(Account) ? other_account.id : other_account
+    preloaded_relation(:following, other_id) do
+      if source
+        source.following?(self, other_account) { Relationships::Reads.following?(id, other_id) }
+      else
+        Relationships::Reads.following?(id, other_id)
       end
     end
   end
 
-  inverse_alias :show_collections, :hide_collections
-  inverse_alias :unlocked, :locked
-
-  def emojis
-    @emojis ||= CustomEmoji.from_text(emojifiable_text, domain)
+  def feature_policy_as_keys(kind)
+    AccountProfiles::FeatureApproval.new(self).keys(kind)
   end
 
-  before_validation :prepare_contents, if: :local?
-  before_create :prepare_reach_filter, if: :local?
-  before_create :generate_keys
-  before_destroy :clean_feed_manager
-
-  def ensure_keys!
-    return unless local? && public_key.blank? && keypairs.empty?
-
-    generate_keys
-    save!
+  def feature_policy_for_account(viewer, follow_source: nil)
+    AccountProfiles::FeatureApproval.new(self).decision(viewer&.id) do |direction|
+      direction == :followers ? followed_by?(viewer, source: follow_source) : following?(viewer, source: follow_source)
+    end
   end
 
   def featureable_by?(other_account)
@@ -559,58 +1313,153 @@ class Account < ApplicationRecord
     feature_policy_for_account(other_account).in?(%i(automatic manual))
   end
 
-  private
+  def following_anyone? = Relationships::Reads.follows_any?(id)
+  def not_following_anyone? = !following_anyone?
+  def followed_by?(other_account, source: nil) = other_account.following?(self, source:)
 
-  def prepare_reach_filter
-    return if instance_actor?
-
-    build_reach_filter if actors_require_signature?
-  end
-
-  def prepare_contents
-    display_name&.strip!
-    note&.strip!
-  end
-
-  def generate_keys
-    return unless local? && public_key.blank? && keypairs.empty?
-
-    keypair = OpenSSL::PKey::RSA.new(2048)
-    keypairs << keypairs.build(local_fragment: "#rsa-#{SecureRandom.hex(8)}", type: :rsa, public_key: keypair.public_key.to_pem, private_key: keypair.to_pem)
-  end
-
-  def normalize_domain
-    return if local?
-
-    super
-  end
-
-  def emojifiable_text
-    [note, display_name, fields.map(&:name), fields.map(&:value)].join(' ')
-  end
-
-  def clean_feed_manager
-    FeedManager.instance.clean_feeds!(:home, [id])
-  end
-
-  def create_canonical_email_block!
-    return unless local? && user_email.present?
-
-    begin
-      CanonicalEmailBlock.create(reference_account: self, email: user_email)
-    rescue ActiveRecord::RecordNotUnique
-      # A canonical e-mail block may already exist for the same e-mail
+  def blocking?(other_account, source: nil)
+    other_id = other_account.is_a?(Account) ? other_account.id : other_account
+    preloaded_relation(:blocking, other_id) do
+      if source
+        source.blocking?(self, other_account) { Relationships::Reads.blocking?(id, other_id) }
+      else
+        Relationships::Reads.blocking?(id, other_id)
+      end
     end
   end
 
-  def destroy_canonical_email_block!
-    return unless local?
-
-    CanonicalEmailBlock.where(reference_account: self).delete_all
+  def blocked_by?(other_account, source: nil)
+    other_id = other_account.is_a?(Account) ? other_account.id : other_account
+    preloaded_relation(:blocked_by, other_id) do
+      if source && other_account.is_a?(Account)
+        source.blocking?(other_account, self) { Relationships::Reads.blocking?(other_id, id) }
+      else
+        Relationships::Reads.blocked_by?(id, other_id)
+      end
+    end
   end
 
-  # NOTE: the `account.created` webhook is triggered by the `User` model, not `Account`.
-  def trigger_update_webhooks
-    TriggerWebhookWorker.perform_async('account.updated', 'Account', id) if local?
+  def domain_blocking?(other_domain)
+    preloaded_relation(:domain_blocking_by_domain, other_domain) { AccountDomainBlock.blocked_exact?(id, other_domain) }
+  end
+
+  def blocking_or_domain_blocking?(other_account)
+    return true if blocking?(other_account)
+    return false if other_account.domain.blank?
+
+    domain_blocking?(other_account.domain)
+  end
+
+  def muting?(other_account)
+    other_id = other_account.is_a?(Account) ? other_account.id : other_account
+    preloaded_relation(:muting, other_id) { NativeMute.muting?(id, other_account) }
+  end
+
+  def muting_conversation?(conversation) = ConversationMutes.muting?(id, conversation)
+  def muting_notifications?(other_account) = NativeMute.muting_notifications?(id, other_account)
+  def muting_reblogs?(other_account) = Relationships::Reads.following?(id, other_account, without_reblogs: true)
+
+  def requested?(other_account)
+    FollowRequests.requested?(id, other_account.is_a?(Account) ? other_account.id : other_account)
+  end
+
+  def favourited?(status) = FavouriteRepository.exists?(account_id: id, status_id: status.proper.id)
+  def bookmarked?(status) = BookmarkRepository.exists?(account_id: id, status_id: status.proper.id)
+  def reblogged?(status)
+    proper = status&.proper
+    return false unless proper&.id
+
+    Reblogs::Persistence.find_owned(id, proper.id).present?
+  end
+  def pinned?(status) = StatusPins.exists?(account: self, status:)
+
+  def status_matches_filters(status)
+    active_filters = FilterCache.for_account(id)
+    FilterCache.apply(active_filters, status)
+  end
+
+  def each_local_follower(&block)
+    Relationships::Follows::Audience.follower_batches(id, local: true).each { |batch| batch.each(&block) }
+  end
+
+  def lists_for_local_distribution
+    Lists::List.local_distribution(id)
+  end
+
+  def remote_followers_hash(url)
+    Relationships::Follows::FollowerDigest.remote(id, url)
+  end
+
+  def local_followers_hash
+    Relationships::Follows::FollowerDigest.local(id)
+  end
+
+  def normalized_domain(domain)
+    TagManager.instance.normalize_domain(domain)
+  end
+
+  def preloaded_relation(type, key)
+    map = @preloaded_relations && @preloaded_relations[type]
+    return yield unless map
+    return yield if type == :blocked_by && (scope = @preloaded_relations[:blocked_by_scope]) && !scope.include?(key)
+
+    map[key].present?
+  end
+
+  # ---------------------------------------------------------------------------
+  # Use the account itself for interpolation. An anonymous adapter has neither
+  # a model name nor an id and cannot generate stock storage paths or URLs.
+  # ---------------------------------------------------------------------------
+
+  include Account::Avatar
+  include Account::Header
+
+  def self.attachment_definitions
+    @attachment_definitions ||= %i(avatar header).index_with do |name|
+      {
+        styles: ->(file) { send(:"#{name}_styles", file) },
+        convert_options: { all: '+profile "!icc,*" +set date:modify +set date:create +set date:timestamp' },
+        processors: [:lazy_thumbnail],
+      }
+    end
+  end
+
+  def avatar
+    @avatar_attachment ||= Paperclip::Attachment.new(:avatar, self, self.class.attachment_definitions.fetch(:avatar))
+  end
+
+  def header
+    @header_attachment ||= Paperclip::Attachment.new(:header, self, self.class.attachment_definitions.fetch(:header))
+  end
+
+  def avatar=(io)
+    avatar.assign(io)
+  end
+
+  def header=(io)
+    header.assign(io)
+  end
+
+  def avatar?
+    avatar_file_name.present? || avatar_remote_url.present?
+  end
+
+  def header?
+    header_file_name.present? || header_remote_url.present?
+  end
+
+  def avatar_remote_url=(url)
+    return if self[:avatar_remote_url] == url && avatar_file_name.present?
+
+    self[:avatar_remote_url] = url
+    AccountProfiles::Media.download(self, :avatar, url:) unless url.nil?
+  end
+
+  def header_remote_url=(url)
+    url = '' if url.nil?
+    return if self[:header_remote_url] == url && header_file_name.present?
+
+    self[:header_remote_url] = url
+    AccountProfiles::Media.download(self, :header, url:) if url.present?
   end
 end

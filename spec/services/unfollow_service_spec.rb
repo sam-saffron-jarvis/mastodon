@@ -16,7 +16,7 @@ RSpec.describe UnfollowService do
     let(:list) { Fabricate(:list, account: follower) }
 
     before do
-      list.accounts << followee
+      list.add_members!(followee)
     end
 
     it 'schedules removal of posts from this user from the list' do

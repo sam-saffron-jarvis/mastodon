@@ -15,7 +15,7 @@ RSpec.describe 'API V1 Timelines List' do
     describe 'GET /api/v1/timelines/list/:id' do
       before do
         follow = Fabricate(:follow, account: user.account)
-        list.accounts << follow.target_account
+        list.add_members!(follow.target_account)
         PostStatusService.new.call(follow.target_account, text: 'New status for user home timeline.')
       end
 

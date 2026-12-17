@@ -35,11 +35,13 @@ module Mastodon
       end
 
       def reset_connection_pools!
-        ActiveRecord::Base.establish_connection(
-          ActiveRecord::Base.configurations.configs_for(env_name: Rails.env).first.configuration_hash
-            .dup
-            .tap { |config| config['pool'] = options[:concurrency] + 1 }
-        )
+        unless Mastodon::QsqlRuntime.ar_free?
+          ActiveRecord::Base.establish_connection(
+            ActiveRecord::Base.configurations.configs_for(env_name: Rails.env).first.configuration_hash
+              .dup
+              .tap { |config| config['pool'] = options[:concurrency] + 1 }
+          )
+        end
         RedisConnection.establish_pool(options[:concurrency])
       end
     end

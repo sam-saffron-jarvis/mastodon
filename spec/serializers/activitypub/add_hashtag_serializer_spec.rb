@@ -6,7 +6,7 @@ RSpec.describe ActivityPub::AddHashtagSerializer do
   subject { serialized_record_json(object, described_class, adapter: ActivityPub::Adapter) }
 
   let(:tag_manager) { ActivityPub::TagManager.instance }
-  let(:object) { Fabricate(:featured_tag) }
+  let(:object) { create_featured_tag }
 
   it 'serializes to the expected json' do
     expect(subject).to include({

@@ -44,7 +44,7 @@ RSpec.describe Admin::ServerCheck do
 
     context 'when there are no records' do
       before do
-        described_class.destroy_all
+        described_class.checks.select(&:persisted?).each(&:destroy)
       end
 
       it 'returns new instances' do
@@ -64,6 +64,47 @@ RSpec.describe Admin::ServerCheck do
         expect(rule.new_record?).to be(false)
         expect(checks.reject { |c| c.key == 'rules' }.all?(&:new_record?)).to be(true)
       end
+    end
+  end
+
+  describe '.for_management' do
+    it 'loads only the selected existing check or prepares an unsaved check for a missing key' do
+      saved = Fabricate('Admin::ServerCheck', key: 'rules')
+      missing = described_class.for_management('media_privacy')
+
+      expect(described_class.for_management('rules')).to eq(saved)
+      expect(missing).to be_new_record.and have_attributes(key: 'media_privacy')
+    end
+  end
+
+  describe 'stored result data' do
+    let(:data) { { 'diagnostics' => { 'attempts' => [1, 2], 'received' => true } } }
+
+    it 'stores a PostgreSQL JSON object on insert and update' do
+      check = Fabricate('Admin::ServerCheck', data: data)
+      db = ApplicationRecord.lease_connection
+      id = db.quote(check.id)
+
+      expect(db.select_value("SELECT jsonb_typeof(data) FROM admin_server_checks WHERE id = #{id}")).to eq('object')
+      expect(check.reload.data).to eq(data)
+
+      updated = { 'diagnostics' => { 'attempts' => [], 'received' => false } }
+      check.update!(data: updated)
+      expect(db.select_value("SELECT data #>> '{diagnostics,received}' FROM admin_server_checks WHERE id = #{id}")).to eq('false')
+      expect(check.reload.data).to eq(updated)
+    end
+
+    it 'reads old double-encoded results and writes them back as objects' do
+      check = Fabricate('Admin::ServerCheck')
+      db = ApplicationRecord.lease_connection
+      id = db.quote(check.id)
+      legacy = db.quote(data.to_json.to_json)
+      db.execute("UPDATE admin_server_checks SET data = #{legacy}::jsonb WHERE id = #{id}")
+
+      expect(described_class.find(check.id).data).to eq(data)
+      check.reload.update!(ignored: true)
+      expect(db.select_value("SELECT jsonb_typeof(data) FROM admin_server_checks WHERE id = #{id}")).to eq('object')
+      expect(check.reload.data).to eq(data)
     end
   end
 

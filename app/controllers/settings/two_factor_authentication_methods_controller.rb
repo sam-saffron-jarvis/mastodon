@@ -13,7 +13,7 @@ module Settings
     def index; end
 
     def disable
-      current_user.disable_two_factor!
+      UserSecurity::TwoFactorSettings.disable_all!(current_user)
       UserMailer.two_factor_disabled(current_user).deliver_later!
 
       redirect_to settings_two_factor_authentication_methods_path, flash: { notice: I18n.t('two_factor_authentication.disabled_success') }

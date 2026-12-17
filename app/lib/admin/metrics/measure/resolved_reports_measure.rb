@@ -10,11 +10,17 @@ class Admin::Metrics::Measure::ResolvedReportsMeasure < Admin::Metrics::Measure:
   protected
 
   def perform_total_query
-    Report.resolved.where(action_taken_at: time_period).count
+    count_in(time_period)
   end
 
   def perform_previous_total_query
-    Report.resolved.where(action_taken_at: previous_time_period).count
+    count_in(previous_time_period)
+  end
+
+  def count_in(period)
+    start_at = Time.utc(period.begin.year, period.begin.month, period.begin.day)
+    end_at = Time.utc(period.end.year, period.end.month, period.end.day)
+    Report.read { |db| ReportQueries::ResolvedCount.call(db, start_at:, end_at:) }
   end
 
   def sql_array

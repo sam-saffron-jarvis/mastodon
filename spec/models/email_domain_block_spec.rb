@@ -72,12 +72,38 @@ RSpec.describe EmailDomainBlock do
       end
     end
 
+    it 'records attempts for both matching suffixes without touching deny-only rules' do
+      suffix = Fabricate(:email_domain_block, domain: 'example.test', allow_with_approval: true)
+      full = Fabricate(:email_domain_block, domain: 'mail.example.test', allow_with_approval: true)
+      unrelated = Fabricate(:email_domain_block, domain: 'unrelated.example.test')
+
+      expect do
+        expect(described_class.requires_approval?('unrelated.example.test', attempt_ip: '192.0.2.2')).to be true
+        expect(described_class.requires_approval?('mail.example.test', attempt_ip: '192.0.2.3')).to be true
+      end.to change { suffix.history.get(Date.current).accounts }.by(2)
+        .and change { full.history.get(Date.current).accounts }.by(1)
+        .and not_change { unrelated.history.get(Date.current).accounts }
+    end
+
     context 'with a matching block not requiring approval' do
       before { Fabricate :email_domain_block, domain: input, allow_with_approval: false }
 
       let(:input) { 'host.example' }
 
       it { is_expected.to be false }
+    end
+  end
+
+  describe 'domain moderation pages' do
+    it 'filters before paging parents, and loads children even when their names do not match' do
+      parent = Fabricate(:email_domain_block, domain: 'parent.example')
+      child = Fabricate(:email_domain_block, domain: 'child.example', parent: parent)
+      Fabricate(:email_domain_block, domain: 'different.example')
+      page = EmailDomainBlocks::AdminPage.load(number: 1, domain: 'PARENT')
+      expect(page.total_count).to eq(1)
+      expect(page.map(&:id)).to eq([parent.id])
+      expect(EmailDomainBlockQueries::ByParentId).not_to receive(:call)
+      expect(page.first.children.map(&:id)).to eq([child.id])
     end
   end
 end

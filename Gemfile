@@ -11,6 +11,7 @@ gem 'thor', '~> 1.2'
 gem 'dotenv'
 gem 'haml-rails', '~>3.0'
 gem 'pg', '~> 1.5'
+gem 'qsql', git: 'https://github.com/SamSaffron/qsql', ref: 'b99d27d0fa61ea5ffd64cd77c3bc7a28cc4560d8', require: 'qsql/rails'
 gem 'pghero'
 
 gem 'aws-sdk-core', require: false
@@ -45,7 +46,7 @@ gem 'omniauth-saml', '~> 2.0'
 
 gem 'color_diff', '~> 0.1'
 gem 'csv', '~> 3.2'
-gem 'discard', '~> 2.0'
+gem 'discard', '~> 2.0', require: false
 gem 'doorkeeper', '~> 5.6'
 gem 'faraday-httpclient'
 gem 'fast_blank', '~> 1.0'
@@ -72,7 +73,8 @@ gem 'parslet'
 gem 'premailer-rails'
 gem 'public_suffix', '~> 7.0'
 gem 'pundit', '~> 2.3'
-gem 'rack-attack', '~> 6.6'
+# Kept unloaded while the stock-comparison deck still references Rack::Attack.
+gem 'rack-attack', '~> 6.6', require: false
 gem 'rack-cors', require: 'rack/cors'
 gem 'rack-proxy', require: 'rack/proxy'
 gem 'rails-i18n', '~> 8.0'
@@ -89,7 +91,7 @@ gem 'sidekiq-unique-jobs', '> 8'
 gem 'simple_form', '~> 5.2'
 gem 'simple-navigation', '~> 4.4'
 gem 'stoplight'
-gem 'strong_migrations'
+gem 'strong_migrations', require: false
 gem 'tty-prompt', '~> 0.23', require: false
 gem 'tzinfo-data', '~> 1.2023'
 gem 'uts58', '~> 0.2.6'

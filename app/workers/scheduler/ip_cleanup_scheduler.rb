@@ -16,14 +16,14 @@ class Scheduler::IpCleanupScheduler
   private
 
   def clean_ip_columns!
-    SessionActivation.where(updated_at: ...SESSION_RETENTION_PERIOD.ago).in_batches.destroy_all
-    SessionActivation.where(updated_at: ...IP_RETENTION_PERIOD.ago).in_batches.update_all(ip: nil)
-    User.where(current_sign_in_at: ...IP_RETENTION_PERIOD.ago).in_batches.update_all(sign_up_ip: nil)
-    LoginActivity.where(created_at: ...IP_RETENTION_PERIOD.ago).in_batches.destroy_all
-    Doorkeeper::AccessToken.where(last_used_at: ...IP_RETENTION_PERIOD.ago).in_batches.update_all(last_used_ip: nil)
+    BrowserSessions.revoke_expired(before: SESSION_RETENTION_PERIOD.ago)
+    BrowserSessions.erase_expired_ips(before: IP_RETENTION_PERIOD.ago)
+    UserRegistration::Retention.erase_inactive_signup_ips(before: IP_RETENTION_PERIOD.ago)
+    LoginActivity.delete_expired(before: IP_RETENTION_PERIOD.ago)
+    OAuthTokens::Retention.erase_old_ips(before: IP_RETENTION_PERIOD.ago)
   end
 
   def clean_expired_ip_blocks!
-    IpBlock.expired.in_batches.destroy_all
+    IpBlock.remove_expired(Time.now.utc)
   end
 end

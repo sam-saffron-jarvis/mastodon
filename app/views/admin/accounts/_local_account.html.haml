@@ -49,10 +49,10 @@
   - if account.user&.two_factor_enabled? && can?(:disable_2fa, account.user)
     %td
       = table_link_to 'lock_open', t('admin.accounts.disable_two_factor_authentication'), admin_user_two_factor_authentication_path(account.user.id), method: :delete
-  - elsif account.user&.suspicious_inactive_sign_in? && can?(:disable_sign_in_token, account.user)
+  - elsif account.user && UserSecurity::SignInChallenge.required?(account.user) && can?(:disable_sign_in_token, account.user)
     %td
       = table_link_to 'lock_open', t('admin.accounts.disable_sign_in_token'), admin_user_sign_in_token_authentication_path(account.user.id), method: :delete, data: { confirm: t('admin.accounts.are_you_sure') }
-  - elsif account.user&.sign_in_token_disabled? && can?(:enable_sign_in_token, account.user)
+  - elsif account.user && UserSecurity::SignInChallenge.disabled?(account.user) && can?(:enable_sign_in_token, account.user)
     %td
       = table_link_to 'lock', t('admin.accounts.enable_sign_in_token'), admin_user_sign_in_token_authentication_path(account.user.id), method: :post, data: { confirm: t('admin.accounts.are_you_sure') }
 - if can?(:reset_password, account.user)
@@ -68,7 +68,7 @@
   %td
     %time.formatted{ datetime: account.created_at.iso8601, title: l(account.created_at) }= l account.created_at
   %td
-  = render partial: 'admin/accounts/user_ip', collection: account.user.ips.by_latest_used
+  = render partial: 'admin/accounts/user_ip', collection: account.user.recent_ips
 %tr
   %th= t('admin.accounts.most_recent_activity')
   %td

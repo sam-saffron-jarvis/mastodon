@@ -35,8 +35,29 @@ RSpec.describe 'Accounts Notes API' do
         expect(response).to have_http_status(422)
         expect(response.content_type)
           .to start_with('application/json')
-        expect(AccountNote.where(account_id: user.account.id, target_account_id: account.id)).to_not exist
+        expect(AccountNote.exists_between?(user.account_id, account.id)).to be(false)
       end
     end
+  end
+
+  it 'writes and clears only the caller’s private note, leaving an identical write unchanged' do
+    another_author = Fabricate(:account)
+    other_note = Fabricate(:account_note, account: another_author, target_account: account, comment: 'Other private note')
+    url = "/api/v1/accounts/#{account.id}/note"
+
+    post url, params: { comment: 'My private note' }, headers: headers
+    expect(response.parsed_body).to include('note' => 'My private note')
+    original = AccountNote.find_pair(user.account_id, account.id)
+
+    travel 1.minute do
+      post url, params: { comment: 'My private note' }, headers: headers
+      expect(AccountNote.find_pair(user.account_id, account.id).updated_at).to eq(original.updated_at)
+
+      post url, params: { comment: '  ' }, headers: headers
+      expect(response.parsed_body).to include('note' => '')
+    end
+
+    expect(AccountNote.find_pair(user.account_id, account.id)).to be_nil
+    expect(other_note.reload.comment).to eq('Other private note')
   end
 end

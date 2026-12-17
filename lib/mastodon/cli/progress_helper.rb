@@ -3,7 +3,7 @@
 dev_null = Logger.new(File::NULL)
 
 Rails.logger                 = dev_null
-ActiveRecord::Base.logger    = dev_null
+ActiveRecord::Base.logger    = dev_null unless Mastodon::QsqlRuntime.ar_free?
 ActiveJob::Base.logger       = dev_null
 HttpLog.configuration.logger = dev_null if defined?(HttpLog)
 Paperclip.options[:log]      = false
@@ -24,17 +24,18 @@ module Mastodon::CLI
       )
     end
 
-    def parallelize_with_progress(scope)
+    def parallelize_batches_with_progress(count:, batches:)
       fail_with_message 'Cannot run with this concurrency setting, must be at least 1' if options[:concurrency] < 1
 
       reset_connection_pools!
 
-      progress  = create_progress_bar(scope.count)
+      progress  = create_progress_bar(count.call)
       pool      = Concurrent::FixedThreadPool.new(options[:concurrency])
       total     = Concurrent::AtomicFixnum.new(0)
       aggregate = Concurrent::AtomicFixnum.new(0)
 
-      scope.reorder(nil).find_in_batches do |items|
+      # Batching owns cursor order. In particular, media scans advance by ID.
+      batches.each do |items|
         futures = items.map do |item|
           Concurrent::Future.execute(executor: pool) do
             if !progress.total.nil? && progress.progress + 1 > progress.total
@@ -48,8 +49,12 @@ module Mastodon::CLI
             progress.log("Processing #{item.id}") if options[:verbose]
 
             Chewy.strategy(:mastodon) do
-              result = ActiveRecord::Base.connection_pool.with_connection do
-                yield(item)
+              result = begin
+                if Mastodon::QsqlRuntime.ar_free?
+                  yield(item)
+                else
+                  ActiveRecord::Base.connection_pool.with_connection { yield(item) }
+                end
               ensure
                 RedisConnection.pool.checkin if Thread.current[:redis]
                 Thread.current[:redis] = nil

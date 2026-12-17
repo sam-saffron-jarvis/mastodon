@@ -17,14 +17,14 @@
                   - if @warning.text.present?
                     = linkify(@warning.text)
 
-                  - if @warning.include_rule_violations? && @warning.report && !@warning.report.other?
+                  - if @report_category
                     %p
                       %strong= t('user_mailer.warning.reason')
-                      = t("user_mailer.warning.categories.#{@warning.report.category}")
+                      = t("user_mailer.warning.categories.#{@report_category}")
 
-                    - if @warning.report.violation? && @warning.report.rule_ids.present?
+                    - if @violated_rules
                       %ul.rules-list
-                        - @warning.report.rules.each do |rule|
+                        - @violated_rules.each do |rule|
                           %li= rule.text
 
                   - unless @statuses.empty?

@@ -21,7 +21,7 @@ RSpec.describe 'FASP Management', feature: :fasp do
                             path: '/capabilities/callback/0/activation')
     end
     let(:callback_capability) do
-      provider.fasp_capabilities.find_by(name: 'callback')
+      provider.fasp_capabilities.find { |capability| capability.name == 'callback' }
     end
 
     it 'allows enabling and disabling of capabilities' do

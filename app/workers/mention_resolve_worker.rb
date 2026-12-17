@@ -16,8 +16,8 @@ class MentionResolveWorker
 
     return if account.nil?
 
-    status.mentions.upsert({ account_id: account.id, silent: false }, unique_by: %w(status_id account_id))
-  rescue ActiveRecord::RecordNotFound
+    Posting::Mentions.resolve_recipient(status, account.id)
+  rescue Mastodon::Persistence::RecordNotFound
     # Do nothing
   rescue Mastodon::UnexpectedResponseError => e
     response = e.response

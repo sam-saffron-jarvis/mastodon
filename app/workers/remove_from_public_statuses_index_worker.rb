@@ -4,12 +4,15 @@ class RemoveFromPublicStatusesIndexWorker
   include Sidekiq::Worker
 
   def perform(account_id)
-    account = Account.find(account_id)
+    id = Account.cast_id(account_id)
+    return true if id.nil?
 
-    return if account.indexable?
+    indexable = AccountSearch::PublicStatuses.indexability(id)
+    return true if indexable.nil?
+    return if indexable
 
-    account.remove_from_public_statuses_index!
-  rescue ActiveRecord::RecordNotFound
+    AccountSearch::PublicStatuses.remove(id)
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

@@ -8,13 +8,7 @@ class Api::V1::Accounts::NotesController < Api::V1::Accounts::BaseController
   before_action :set_account
 
   def create
-    if params[:comment].blank?
-      current_account.account_notes.find_by(target_account: @account)&.destroy
-    else
-      @note = current_account.account_notes.find_or_initialize_by(target_account: @account)
-      @note.comment = params[:comment]
-      @note.save! if @note.changed?
-    end
+    AccountNote.write_private_comment!(account: current_account, target_account: @account, comment: params[:comment])
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships_presenter
   end
 

@@ -47,7 +47,7 @@ RSpec.describe 'Requests' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect(NotificationPermission.find_by(account: notification_request.account, from_account: notification_request.from_account)).to_not be_nil
+      expect(NotificationPermission.allowed?(notification_request.account_id, notification_request.from_account_id)).to be(true)
     end
 
     context 'when notification request belongs to someone else' do
@@ -73,7 +73,7 @@ RSpec.describe 'Requests' do
     it_behaves_like 'forbidden for wrong scope', 'read read:notifications'
 
     it 'returns http success and destroys the notification request', :aggregate_failures do
-      expect { subject }.to change(NotificationRequest, :count).by(-1)
+      expect { subject }.to change { NotificationRequests.count }.by(-1)
 
       expect(response).to have_http_status(200)
       expect(response.content_type)
@@ -105,7 +105,7 @@ RSpec.describe 'Requests' do
     it 'returns http success and creates notification permission', :aggregate_failures do
       subject
 
-      expect(NotificationPermission.find_by(account: notification_request.account, from_account: notification_request.from_account)).to_not be_nil
+      expect(NotificationPermission.allowed?(notification_request.account_id, notification_request.from_account_id)).to be(true)
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
@@ -123,7 +123,7 @@ RSpec.describe 'Requests' do
 
     it 'returns http success and destroys the notification request', :aggregate_failures do
       expect { subject }
-        .to change(NotificationRequest, :count).by(-1)
+        .to change { NotificationRequests.count }.by(-1)
         .and enqueue_sidekiq_job(FilteredNotificationCleanupWorker).with(user.account_id, be_a(Array))
 
       expect(response).to have_http_status(200)

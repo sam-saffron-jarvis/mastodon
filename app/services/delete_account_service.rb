@@ -39,13 +39,10 @@ class DeleteAccountService < BaseService
   ASSOCIATIONS_WITHOUT_SIDE_EFFECTS = %w(
     account_notes
     account_pins
-    aliases
     conversation_mutes
     conversations
-    custom_filters
     domain_blocks
     featured_tags
-    follow_requests
     list_accounts
     migrations
     mute_relationships
@@ -62,8 +59,14 @@ class DeleteAccountService < BaseService
     reports
     targeted_moderation_notes
     targeted_reports
-    severed_relationships
-    remote_severed_relationships
+  ).freeze
+
+  # The retired Mute model's two directions keep their entries in the lists
+  # above (order preserved); purge_association maps them to plain statements,
+  # because they were already deleted without callbacks.
+  MUTE_ASSOCIATIONS = %w(
+    mute_relationships
+    muted_by_relationships
   ).freeze
 
   # Suspend or remove an account and remove as much of its data
@@ -118,8 +121,10 @@ class DeleteAccountService < BaseService
     # to access toots it would receive because it follows local accounts,
     # we have to force it to unfollow them.
 
-    ActivityPub::DeliveryWorker.push_bulk(Follow.where(account: @account)) do |follow|
-      [serialize_payload(follow, ActivityPub::RejectFollowSerializer).to_json, follow.target_account_id, @account.inbox_url]
+    Follow.outgoing_batches(@account.id).each do |edges|
+      ActivityPub::DeliveryWorker.push_bulk(edges) do |follow|
+        [serialize_payload(follow, ActivityPub::RejectFollowSerializer).to_json, follow.target_account_id, @account.inbox_url]
+      end
     end
   end
 
@@ -130,8 +135,10 @@ class DeleteAccountService < BaseService
     # follow relationships are severed to avoid confusion and potential issues
     # if the remote account gets un-suspended.
 
-    ActivityPub::DeliveryWorker.push_bulk(Follow.where(target_account: @account)) do |follow|
-      [serialize_payload(follow, ActivityPub::UndoFollowSerializer).to_json, follow.account_id, @account.inbox_url]
+    Follow.incoming_batches(@account.id).each do |edges|
+      ActivityPub::DeliveryWorker.push_bulk(edges) do |follow|
+        [serialize_payload(follow, ActivityPub::UndoFollowSerializer).to_json, follow.account_id, @account.inbox_url]
+      end
     end
   end
 
@@ -140,7 +147,7 @@ class DeleteAccountService < BaseService
 
     if keep_user_record?
       @account.user.disable!
-      @account.user.invites.where(uses: 0).destroy_all
+      Invite.write { |db| InviteQueries::DeleteUnused.call(db, user_id: @account.user.id) }
     else
       @account.user.destroy
     end
@@ -162,23 +169,60 @@ class DeleteAccountService < BaseService
     # This needs to happen *after* delivery of `Delete` activities is scheduled
     @account.reach_filter&.destroy
 
-    @account.destroy unless keep_account_record?
+    # Severance snapshots survive suspensions; both account FKs cascade on
+    # hard deletion. They have no callbacks that need a row-by-row teardown.
+    AccountLifecycle::Remove.call(@account) unless keep_account_record?
   end
 
-  def purge_statuses!
-    @account.statuses.reorder(nil).where(id: reported_status_ids).in_batches.update_all('deleted_at = COALESCE(statuses.deleted_at, NOW())')
+  PURGE_BATCH_SIZE = 1_000
+  PURGE_STATEMENTS = {
+    'account_notes' => AccountPurgeQueries::DeleteAccountNotes,
+    'account_pins' => AccountPurgeQueries::DeleteAccountPins,
+    'conversations' => AccountPurgeQueries::DeleteConversations,
+    'domain_blocks' => AccountPurgeQueries::DeleteDomainBlocks,
+    'migrations' => AccountPurgeQueries::DeleteMigrations,
+    'notifications' => AccountPurgeQueries::DeleteNotifications,
+    'status_pins' => AccountPurgeQueries::DeleteStatusPins,
+    'generated_annual_reports' => AccountPurgeQueries::DeleteGeneratedAnnualReports,
+  }.freeze
 
-    @account.statuses.reorder(nil).where.not(id: reported_status_ids).in_batches do |statuses|
+  def purge_statuses!
+    reported_status_ids.each_slice(PURGE_BATCH_SIZE) do |ids|
+      Account.write { |db| AccountPurgeQueries::PreserveReported.call(db, account_id: @account.id, ids:) }
+    end
+
+    each_purge_batch(AccountPurgeQueries::Statuses, Status, retained: reported_status_ids) do |statuses|
       BatchedRemoveStatusService.new.call(statuses, skip_side_effects: skip_side_effects?)
     end
   end
 
+  def each_purge_batch(query, model, **params)
+    args = params.merge(account_id: @account.id, limit: PURGE_BATCH_SIZE)
+    loop do
+      statement = args.key?(:after_id) ? query.variant(:after) : query
+      rows = Account.read { |db| statement.call(db, **args) }
+      break if rows.empty?
+
+      yield rows.map { |row| model.instantiate(row.to_h.stringify_keys) }
+      break if rows.size < PURGE_BATCH_SIZE
+
+      args[:after_id] = rows.last.id
+    end
+  end
+
+  def delete_batches(query, **params)
+    loop do
+      count = Account.write { |db| query.call(db, account_id: @account.id, limit: PURGE_BATCH_SIZE, **params) }
+      break if count < PURGE_BATCH_SIZE
+    end
+  end
+
   def purge_mentions!
-    @account.mentions.reorder(nil).where.not(status_id: reported_status_ids).in_batches.delete_all
+    delete_batches(AccountPurgeQueries::DeleteMentions, retained: reported_status_ids)
   end
 
   def purge_media_attachments!
-    @account.media_attachments.find_each do |media_attachment|
+    MediaAttachment.each_for_account(@account.id) do |media_attachment|
       next if keep_account_record? && reported_status_ids.include?(media_attachment.status_id)
 
       media_attachment.destroy
@@ -186,37 +230,46 @@ class DeleteAccountService < BaseService
   end
 
   def purge_polls!
-    @account.polls.reorder(nil).where.not(status_id: reported_status_ids).in_batches.delete_all
+    delete_batches(AccountPurgeQueries::DeletePolls, retained: reported_status_ids)
   end
 
   def purge_generated_notifications!
     # By deleting polls and statuses without callbacks, we've left behind
     # polymorphically associated notifications generated by this account
 
-    Notification.where(from_account: @account).in_batches.delete_all
-    NotificationRequest.where(from_account: @account).in_batches.delete_all
+    delete_batches(AccountPurgeQueries::DeleteSentNotifications)
+    delete_batches(AccountPurgeQueries::DeleteSentRequests)
   end
 
   def purge_favourites!
-    @account.favourites.in_batches do |favourites|
-      ids = favourites.pluck(:status_id)
-      StatusStat.where(status_id: ids).update_all('favourites_count = GREATEST(0, favourites_count - 1)')
+    FavouriteRepository.each_purge_batch(@account.id) do |ids|
+      Account.write { |db| AccountPurgeQueries::DecrementFavourites.call(db, ids:) }
       Chewy.strategy.current.update(StatusesIndex, ids) if Chewy.enabled?
       Rails.cache.delete_multi(ids.flat_map { |id| ["v3:statuses/#{id}", "statuses/show:v3:statuses/#{id}"] })
-      favourites.delete_all
     end
   end
 
   def purge_bookmarks!
-    @account.bookmarks.in_batches do |bookmarks|
-      Chewy.strategy.current.update(StatusesIndex, bookmarks.pluck(:status_id)) if Chewy.enabled?
-      bookmarks.delete_all
+    BookmarkRepository.each_account_batch(@account.id) do |bookmarks|
+      Chewy.strategy.current.update(StatusesIndex, bookmarks.map(&:status_id)) if Chewy.enabled?
+      BookmarkRepository.purge_batch(@account.id, bookmarks.map(&:id))
     end
   end
 
   def purge_other_associations!
     associations_for_destruction.each do |association_name|
-      purge_association(association_name)
+      case association_name
+      when 'custom_filters'
+        FilterRepository.new(@account).purge!
+      when 'follow_requests'
+        FollowRequests.purge_outgoing!(@account.id)
+      when 'list_accounts'
+        Lists::Purge.memberships_for_account!(@account.id)
+      when 'owned_lists'
+        Lists::Purge.owned_lists!(@account.id)
+      else
+        purge_association(association_name)
+      end
     end
   end
 
@@ -224,7 +277,9 @@ class DeleteAccountService < BaseService
     return unless @account.local?
 
     FeedManager.instance.clean_feeds!(:home, [@account.id])
-    FeedManager.instance.clean_feeds!(:list, @account.owned_lists.pluck(:id))
+    # Match the stock unordered association pluck, not the sorted traversal
+    # used by other Lists callers. This is the sole owned-feed cleanup here.
+    FeedManager.instance.clean_feeds!(:list, Lists::Purge.feed_ids(@account.id))
   end
 
   def purge_profile!
@@ -268,12 +323,50 @@ class DeleteAccountService < BaseService
   end
 
   def purge_association(association_name)
-    association = @account.public_send(association_name)
+    # Alias purge was already callback-free, unlike dependent Account destroy.
+    return AccountAliases.purge(@account.id) if association_name == 'aliases'
 
-    if ASSOCIATIONS_WITHOUT_SIDE_EFFECTS.include?(association_name)
-      association.in_batches.delete_all
+    # featured_tags is a value record with a repository, not an association.
+    return FeaturedTags.destroy_for_account(@account) if association_name == 'featured_tags'
+    return TagFollows.destroy_for_account(@account) if association_name == 'tag_follows'
+
+    # The ScheduledStatus model and its association are retired, but the purge
+    # step keeps its position in ASSOCIATIONS_ON_PURGE. The replacement is the
+    # same account-scoped batched delete the association issued.
+    return NativeScheduledStatus.delete_all_for_account(@account.id) if association_name == 'scheduled_statuses'
+
+    # Keep both retired model branches in their stock association slots.
+    case association_name
+    when 'conversation_mutes'
+      ConversationMutes.purge(@account.id)
+    when *MUTE_ASSOCIATIONS
+      purge_mute_association(association_name)
+    when 'reports'
+      each_purge_batch(ReportQueries::FiledForPurge, Report) { |reports| reports.each(&:destroy) }
+    when 'targeted_reports'
+      each_purge_batch(ReportQueries::TargetingForPurge, Report) { |reports| reports.each(&:destroy) }
+    when 'report_notes'
+      ReportNote.authored_by(@account.id).each(&:destroy)
+    when 'targeted_moderation_notes'
+      AccountModerationNote.delete_about_accounts([@account.id])
+    when 'active_relationships', 'passive_relationships'
+      query = association_name == 'active_relationships' ? AccountPurgeQueries::OutgoingFollows : AccountPurgeQueries::IncomingFollows
+      each_purge_batch(query, Follow) { |batch| batch.each(&:destroy) }
+    when 'block_relationships', 'blocked_by_relationships'
+      query = association_name == 'block_relationships' ? AccountPurgeQueries::OutgoingBlocks : AccountPurgeQueries::IncomingBlocks
+      each_purge_batch(query, Block) { |batch| batch.each(&:destroy) }
+    when *ASSOCIATIONS_WITHOUT_SIDE_EFFECTS
+      delete_batches(PURGE_STATEMENTS.fetch(association_name))
     else
-      association.in_batches.destroy_all
+      @account.public_send(association_name).each(&:destroy)
+    end
+  end
+
+  def purge_mute_association(association_name)
+    if association_name == 'mute_relationships'
+      NativeMute.purge_owner(@account.id)
+    else
+      NativeMute.purge_target(@account.id)
     end
   end
 
@@ -290,12 +383,12 @@ class DeleteAccountService < BaseService
   def record_severed_relationships!
     return if relationship_severance_event.nil?
 
-    @account.active_relationships.in_batches do |follows|
+    each_purge_batch(AccountPurgeQueries::OutgoingFollows, Follow) do |follows|
       # NOTE: these follows are passive with regards to the local accounts
       relationship_severance_event.import_from_passive_follows!(follows)
     end
 
-    @account.passive_relationships.in_batches do |follows|
+    each_purge_batch(AccountPurgeQueries::IncomingFollows, Follow) do |follows|
       # NOTE: these follows are active with regards to the local accounts
       relationship_severance_event.import_from_active_follows!(follows)
     end
@@ -306,7 +399,7 @@ class DeleteAccountService < BaseService
   end
 
   def delivery_inboxes
-    @delivery_inboxes ||= @account.followers.inboxes + Relay.enabled.for_account(@account.id).pluck(:inbox_url)
+    @delivery_inboxes ||= Relationships::Follows::Audience.inboxes(@account.id) + Relay.delivery_inboxes(@account.id)
   end
 
   def low_priority_delivery_inboxes
@@ -316,7 +409,7 @@ class DeleteAccountService < BaseService
   end
 
   def reported_status_ids
-    @reported_status_ids ||= @account.targeted_reports.unresolved.pluck(:status_ids).flatten.uniq
+    @reported_status_ids ||= Report.open_evidence_ids(@account.id)
   end
 
   def associations_for_destruction

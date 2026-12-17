@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe Status::Visibility do
+RSpec.describe Status, 'visibility' do
   describe 'Validations' do
     context 'when status is a reblog' do
       subject { Fabricate.build :status, reblog: Fabricate(:status) }
@@ -18,16 +18,18 @@ RSpec.describe Status::Visibility do
     end
   end
 
-  describe 'Scopes' do
+  describe 'Visibility classification' do
     let!(:direct_status) { Fabricate :status, visibility: :direct }
     let!(:limited_status) { Fabricate :status, visibility: :limited }
     let!(:private_status) { Fabricate :status, visibility: :private }
     let!(:public_status) { Fabricate :status, visibility: :public }
     let!(:unlisted_status) { Fabricate :status, visibility: :unlisted }
 
-    describe '.list_eligible_visibility' do
+    let(:statuses) { [direct_status, limited_status, private_status, public_status, unlisted_status] }
+
+    describe 'visibility choices for lists' do
       it 'returns appropriate records' do
-        expect(Status.list_eligible_visibility)
+        expect(statuses.select { |status| Status.selectable_visibilities.include?(status.visibility) })
           .to include(
             private_status,
             public_status,
@@ -38,9 +40,9 @@ RSpec.describe Status::Visibility do
       end
     end
 
-    describe '.distributable_visibility' do
+    describe '#distributable?' do
       it 'returns appropriate records' do
-        expect(Status.distributable_visibility)
+        expect(statuses.select(&:distributable?))
           .to include(
             public_status,
             unlisted_status
@@ -51,9 +53,9 @@ RSpec.describe Status::Visibility do
       end
     end
 
-    describe '.not_direct_visibility' do
+    describe '#direct_visibility?' do
       it 'returns appropriate records' do
-        expect(Status.not_direct_visibility)
+        expect(statuses.reject(&:direct_visibility?))
           .to include(
             limited_status,
             private_status,

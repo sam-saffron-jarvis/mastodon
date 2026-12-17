@@ -13,40 +13,85 @@
 #  last_status_id      :bigint(8)
 #
 
-class NotificationRequest < ApplicationRecord
-  include Paginable
+# Value object for a notification request. Reads and writes are named
+# operations in NotificationRequests and NotificationRequestQueries.
+class NotificationRequest
+  include ActiveModel::Model
+  include ActiveModel::Attributes
 
   MAX_MEANINGFUL_COUNT = 100
 
-  belongs_to :account
-  belongs_to :from_account, class_name: 'Account'
-  belongs_to :last_status, class_name: 'Status'
+  I = ActiveModel::Type::Integer.new(limit: 8)
 
-  before_save :prepare_notifications_count
+  attribute :id, I
+  attribute :notifications_count, I, default: 0
+  attribute :created_at, StatusGraph::Record::TimeType.new
+  attribute :updated_at, StatusGraph::Record::TimeType.new
+  attribute :account_id, I
+  attribute :from_account_id, I
+  attribute :last_status_id, I
 
-  scope :without_suspended, -> { joins(:from_account).merge(Account.without_suspended) }
+  validate :associated_records_present
 
-  def self.preload_cache_collection(requests)
-    cached_statuses_by_id = yield(requests.filter_map(&:last_status)).index_by(&:id) # Call cache_collection in block
-
-    requests.each do |request|
-      request.last_status = cached_statuses_by_id[request.last_status_id] unless request.last_status_id.nil?
-    end
+  def initialize(attributes = nil, **kwargs)
+    attrs = {}
+    (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
+    kwargs.each { |key, value| attrs[key.to_s] = value }
+    account = attrs.delete('account')
+    from_account = attrs.delete('from_account')
+    last_status = attrs.delete('last_status')
+    super(attrs.transform_keys(&:to_sym).slice(*self.class.attribute_names.map(&:to_sym)))
+    self.account = account if account
+    self.from_account = from_account if from_account
+    self.last_status = last_status if last_status
   end
 
-  def reconsider_existence!
-    prepare_notifications_count
+  def account=(value)
+    @account = value
+    self.account_id = value&.id
+  end
 
-    if notifications_count.positive?
-      save
-    else
-      destroy
-    end
+  def from_account=(value)
+    @from_account = value
+    self.from_account_id = value&.id
+  end
+
+  def last_status=(value)
+    @last_status = value
+    self.last_status_id = value&.id
+  end
+
+  def preload_last_status(status)
+    @last_status = status
+  end
+
+  def read_attribute_for_serialization(attribute)
+    public_send(attribute)
+  end
+
+  def account
+    return @account if defined?(@account)
+
+    @account = account_id && Account.find_by(id: account_id)
+  end
+
+  def from_account
+    return @from_account if defined?(@from_account)
+
+    @from_account = from_account_id && Account.find_by(id: from_account_id)
+  end
+
+  def last_status
+    return @last_status if defined?(@last_status)
+
+    @last_status = last_status_id && Status.find_by(id: last_status_id)
   end
 
   private
 
-  def prepare_notifications_count
-    self.notifications_count = Notification.where(account: account, from_account: from_account, type: [:mention, :quote], filtered: true).limit(MAX_MEANINGFUL_COUNT).count
+  def associated_records_present
+    errors.add(:account, :blank) if account_id.nil? && !defined?(@account)
+    errors.add(:from_account, :blank) if from_account_id.nil? && !defined?(@from_account)
+    errors.add(:last_status, :blank) if last_status_id.nil? && !defined?(@last_status)
   end
 end

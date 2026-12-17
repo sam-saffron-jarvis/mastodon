@@ -78,7 +78,7 @@ Rails.application.configure do
   config.i18n.fallbacks = [:en]
 
   # Do not dump schema after migrations.
-  config.active_record.dump_schema_after_migration = false
+  config.active_record.dump_schema_after_migration = false unless Mastodon::QsqlRuntime.ar_free?
   config.action_mailer.perform_caching = false
 
   # E-mails
@@ -106,7 +106,7 @@ Rails.application.configure do
   }
 
   # Only use :id for inspections in production.
-  config.active_record.attributes_for_inspect = [:id]
+  config.active_record.attributes_for_inspect = [:id] unless Mastodon::QsqlRuntime.ar_free?
 
   # Enable DNS rebinding protection and other `Host` header attacks.
   # config.hosts = [

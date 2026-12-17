@@ -3,6 +3,12 @@
 require 'rails_helper'
 
 RSpec.describe ActivityPub::Activity::Create do
+  module FederatedBallotQueries
+    extend Qsql::Queries
+
+    BallotUri = value('SELECT uri FROM poll_votes WHERE poll_id = :poll_id AND account_id = :account_id')
+  end
+
   let(:sender) { Fabricate(:account, followers_url: 'http://example.com/followers', domain: 'example.com', uri: 'https://example.com/actor') }
 
   let(:json) do
@@ -127,7 +133,7 @@ RSpec.describe ActivityPub::Activity::Create do
       FeedInsertWorker.drain
 
       # …it creates a status with an unknown parent
-      reply = Status.find_by(uri: reply_json[:id])
+      reply = Posting::FederatedUri.find(reply_json[:id])
       expect(reply.reply?).to be true
       expect(reply.in_reply_to_id).to be_nil
 
@@ -143,7 +149,7 @@ RSpec.describe ActivityPub::Activity::Create do
       Sidekiq::Worker.drain_all
 
       # …it creates a status and insert it into timelines
-      parent = Status.find_by(uri: object_json[:id])
+      parent = Posting::FederatedUri.find(object_json[:id])
       expect(parent.reply?).to be false
       expect(parent.in_reply_to_id).to be_nil
       expect(reply.reload.in_reply_to_id).to eq parent.id
@@ -153,7 +159,7 @@ RSpec.describe ActivityPub::Activity::Create do
       expect(redis.zscore(FeedManager.instance.key(:home, follower.id), reply.id)).to be_within(0.1).of(reply.id.to_f)
 
       # Creates two notifications
-      expect(Notification.count).to eq 2
+      expect(Notifications.count).to eq 2
     end
 
     it 'ignores unprocessable mentions and tagged collections', :aggregate_failures do
@@ -168,7 +174,7 @@ RSpec.describe ActivityPub::Activity::Create do
       FeedInsertWorker.drain
 
       # …it creates a status
-      status = Status.find_by(uri: invalid_mention_json[:id])
+      status = Posting::FederatedUri.find(invalid_mention_json[:id])
 
       # Check the process did not crash
       expect(status.nil?).to be false
@@ -193,9 +199,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status with a valid creation date', :aggregate_failures do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.text).to eq 'Lorem ipsum'
@@ -212,9 +218,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status with a valid creation date', :aggregate_failures do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.text).to eq 'Lorem ipsum'
@@ -232,9 +238,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status with appropriate creation and edition dates', :aggregate_failures do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.text).to eq 'Lorem ipsum'
@@ -255,9 +261,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status and does not mark it as edited' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.text).to eq 'Lorem ipsum'
@@ -273,7 +279,7 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'does not create a status' do
-          expect { subject.perform }.to_not change(sender.statuses, :count)
+          expect { subject.perform }.to_not change { Status.kept_count_for_account(sender.id) }
         end
       end
 
@@ -281,9 +287,9 @@ RSpec.describe ActivityPub::Activity::Create do
         let(:object_json) { build_object }
 
         it 'creates a status with expected text and direct privacy' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.text).to eq 'Lorem ipsum'
@@ -299,9 +305,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.visibility).to eq 'public'
@@ -316,9 +322,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.visibility).to eq 'public'
@@ -335,9 +341,9 @@ RSpec.describe ActivityPub::Activity::Create do
 
         it 'creates a status and schedules link fetching job for first link' do
           expect { subject.perform }
-            .to change(sender.statuses, :count).by(1)
+            .to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
 
@@ -362,9 +368,9 @@ RSpec.describe ActivityPub::Activity::Create do
 
         it 'creates a status and schedules link fetching job for specified link' do
           expect { subject.perform }
-            .to change(sender.statuses, :count).by(1)
+            .to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
 
@@ -382,9 +388,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.visibility).to eq 'public'
@@ -399,9 +405,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.visibility).to eq 'unlisted'
@@ -416,9 +422,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.visibility).to eq 'unlisted'
@@ -433,9 +439,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.visibility).to eq 'unlisted'
@@ -450,9 +456,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.visibility).to eq 'private'
@@ -471,9 +477,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.visibility).to eq 'private'
@@ -490,9 +496,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status with a silent mention' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.visibility).to eq 'limited'
@@ -538,12 +544,77 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.visibility).to eq 'direct'
+        end
+      end
+
+      context 'when delivering an existing direct status to a local account' do
+        subject { described_class.new(json, sender, delivery: true, delivered_to_account_id: recipient.id) }
+
+        let(:recipient) { Fabricate(:account) }
+        let(:object_json) { build_object }
+        let!(:status) { Fabricate(:status, uri: object_json[:id], account: sender, text: object_json[:content], visibility: :direct) }
+
+        before { recipient.follow!(sender) }
+
+        it 'does not overwrite a visibility change since the URI lookup' do
+          allow(subject).to receive(:find_existing_status).and_wrap_original do |find|
+            found = find.call
+            StatusFixture.write_row(status, visibility: :private)
+            found
+          end
+
+          subject.perform
+
+          expect(status.reload.visibility).to eq 'private'
+          expect(status.mentions.sole).to have_attributes(account_id: recipient.id, silent: true)
+        end
+
+        it 'does not grant access or distribute after the author changes', :aggregate_failures do
+          replacement = Fabricate(:remote_account)
+          allow(subject).to receive(:find_existing_status).and_wrap_original do |find|
+            found = find.call
+            StatusFixture.write_row(status, account_id: replacement.id)
+            found
+          end
+
+          expect(subject.perform).to be_nil
+
+          expect(status.reload.mentions).to be_empty
+          expect(status).to be_direct_visibility
+          expect(FeedInsertWorker).not_to have_enqueued_sidekiq_job(status.id, recipient.id, 'home')
+        end
+
+        it 'does not enqueue a feed insert if delivery rolls back' do
+          Status.write do
+            subject.perform
+            raise Mastodon::Persistence::Rollback
+          end
+
+          expect(status.reload.mentions).to be_empty
+          expect(status).to be_direct_visibility
+          expect(FeedInsertWorker).not_to have_enqueued_sidekiq_job(status.id, recipient.id, 'home')
+        end
+
+        it 'does not enqueue another insert for a repeat delivery' do
+          2.times { expect(described_class.new(json, sender, delivery: true, delivered_to_account_id: recipient.id).perform).to eq(status) }
+
+          expect(status.reload.mentions.sole.account_id).to eq(recipient.id)
+          expect(FeedInsertWorker).to have_enqueued_sidekiq_job(status.id, recipient.id, 'home').once
+        end
+
+        it 'adds a silent mention and transitions visibility to limited', :aggregate_failures do
+          subject.perform
+          status.reload
+
+          expect(status.visibility).to eq 'limited'
+          expect(status.mentions.any? { |mention| mention.account_id == recipient.id && mention.silent? }).to be true
+          expect(FeedInsertWorker).to have_enqueued_sidekiq_job(status.id, recipient.id, 'home')
         end
       end
 
@@ -557,9 +628,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.thread).to eq original_status
@@ -581,9 +652,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.thread).to eq original_status
@@ -608,9 +679,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.mentions.map(&:account)).to include(recipient)
@@ -629,9 +700,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
         end
       end
@@ -655,9 +726,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status with correctly-ordered media attachments' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.ordered_media_attachments.map(&:remote_url)).to eq ['http://example.com/attachment.png', 'http://example.com/emoji.png']
@@ -680,9 +751,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status with truncated description' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.media_attachments.map(&:description)).to include('*' * MediaAttachment::MAX_DESCRIPTION_HARD_LENGTH_LIMIT)
@@ -704,9 +775,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status with truncated description' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.media_attachments.map(&:description)).to include('*' * MediaAttachment::MAX_DESCRIPTION_HARD_LENGTH_LIMIT)
@@ -728,9 +799,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.media_attachments.map(&:focus)).to include('0.5,-0.7')
@@ -750,9 +821,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
         end
       end
@@ -773,9 +844,9 @@ RSpec.describe ActivityPub::Activity::Create do
 
         it 'creates the status with appropriate tagged objects' do
           expect { subject.perform }
-            .to change(sender.statuses, :count).by(1)
+            .to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status.tagged_objects.map(&:object)).to contain_exactly(featured_collection)
         end
@@ -795,9 +866,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.tags.map(&:name)).to include('test')
@@ -819,16 +890,16 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         before do
-          sender.featured_tags.create!(name: 'test')
+          FeaturedTags.create!(sender, 'test')
         end
 
         it 'creates status and updates featured tag' do
           expect { subject.perform }
-            .to change(sender.statuses, :count).by(1)
-            .and change { sender.featured_tags.first.reload.statuses_count }.by(1)
-            .and change { sender.featured_tags.first.reload.last_status_at }.from(nil).to(be_present)
+            .to change { Status.kept_count_for_account(sender.id) }.by(1)
+            .and change { FeaturedTags.for_account(sender).first.statuses_count }.by(1)
+            .and change { FeaturedTags.for_account(sender).first.last_status_at }.from(nil).to(be_present)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.tags.map(&:name)).to include('test')
@@ -848,9 +919,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
         end
       end
@@ -869,9 +940,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
         end
       end
@@ -893,9 +964,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.emojis.map(&:shortcode)).to include('tinking')
@@ -919,9 +990,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
 
           expect(status).to_not be_nil
           expect(status.emojis.map(&:shortcode)).to include('tinkong')
@@ -944,9 +1015,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
         end
       end
@@ -965,9 +1036,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
         end
       end
@@ -997,13 +1068,13 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates status with a poll' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
           expect(status.poll).to_not be_nil
 
-          poll = sender.polls.first
+          poll = Poll.first_for_account(sender.id)
           expect(poll).to_not be_nil
           expect(poll.status).to_not be_nil
           expect(poll.options).to eq %w(Yellow Blue)
@@ -1024,9 +1095,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates a status with an unverified quote' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
           expect(status.spoiler_text).to eq 'beware of what she said'
           expect(status.content).to eq ''
@@ -1050,9 +1121,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates a status with an unverified quote' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
           expect(status.quote).to_not be_nil
           expect(status.quote).to have_attributes(
@@ -1074,9 +1145,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates a status with an unverified quote' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
           expect(status.quote).to_not be_nil
           expect(status.quote).to have_attributes(
@@ -1102,9 +1173,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates a status with an unverified quote' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
           expect(status.quote).to_not be_nil
           expect(status.quote).to have_attributes(
@@ -1162,9 +1233,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates a status with a verified quote' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
           expect(status.quote).to_not be_nil
           expect(status.quote).to have_attributes(
@@ -1222,9 +1293,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'creates a status without the verified quote' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status).to_not be_nil
           expect(status.quote).to_not be_nil
           expect(status.quote.state).to_not eq 'accepted'
@@ -1244,11 +1315,10 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'adds a vote to the poll with correct uri' do
-          expect { subject.perform }.to change(poll.votes, :count).by(1)
+          expect { subject.perform }.to change { poll.own_votes(sender) }.from([]).to([0])
 
-          vote = poll.votes.first
-          expect(vote).to_not be_nil
-          expect(vote.uri).to eq object_json[:id]
+          uri = Poll.read { |db| FederatedBallotQueries::BallotUri.call(db, poll_id: poll.id, account_id: sender.id) }
+          expect(uri).to eq object_json[:id]
           expect(poll.reload.cached_tallies).to eq [1, 0]
         end
       end
@@ -1269,9 +1339,7 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'does not add a vote to the poll' do
-          expect { subject.perform }.to_not change(poll.votes, :count)
-
-          expect(poll.votes.first).to be_nil
+          expect { subject.perform }.to_not(change { poll.own_votes(sender) })
         end
       end
 
@@ -1292,9 +1360,9 @@ RSpec.describe ActivityPub::Activity::Create do
         end
 
         it 'uses the counts from the created object' do
-          expect { subject.perform }.to change(sender.statuses, :count).by(1)
+          expect { subject.perform }.to change { Status.kept_count_for_account(sender.id) }.by(1)
 
-          status = sender.statuses.first
+          status = Status.latest_for_account(sender.id)
           expect(status.untrusted_favourites_count).to eq 50
           expect(status.untrusted_reblogs_count).to eq 100
         end
@@ -1331,7 +1399,7 @@ RSpec.describe ActivityPub::Activity::Create do
       end
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status).to have_attributes(
@@ -1352,7 +1420,7 @@ RSpec.describe ActivityPub::Activity::Create do
       let(:object_json) { build_object(to: 'http://example.com/followers') }
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status.text).to eq 'Lorem ipsum'
@@ -1375,7 +1443,7 @@ RSpec.describe ActivityPub::Activity::Create do
       end
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status.text).to eq 'Lorem ipsum'
@@ -1398,7 +1466,7 @@ RSpec.describe ActivityPub::Activity::Create do
       end
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status.text).to eq 'Lorem ipsum'
@@ -1420,7 +1488,7 @@ RSpec.describe ActivityPub::Activity::Create do
       end
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status.text).to eq 'Lorem ipsum'
@@ -1437,7 +1505,7 @@ RSpec.describe ActivityPub::Activity::Create do
       let(:object_json) { build_object }
 
       it 'does not create anything' do
-        expect(sender.statuses.count).to eq 0
+        expect(Status.kept_count_for_account(sender.id)).to eq 0
       end
     end
 

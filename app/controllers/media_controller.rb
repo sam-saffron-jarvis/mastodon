@@ -24,12 +24,12 @@ class MediaController < ApplicationController
   private
 
   def set_media_attachment
-    @media_attachment = MediaAttachment.local.attached.identified(params[:id])
+    @media_attachment = MediaAttachment.find_local_attachment!(params[:id])
   end
 
   def verify_permitted_status!
     authorize @media_attachment.status, :show?
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 

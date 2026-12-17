@@ -26,7 +26,7 @@ RSpec.describe ActivityPub::ProcessActivityService do
   describe '#call' do
     context 'when actor is suspended' do
       before do
-        actor.suspend!(origin: :remote)
+        AccountLifecycle::Availability.suspend!(actor, origin: :remote)
       end
 
       %w(Accept Add Announce Block Create Flag Follow Like Move Remove).each do |activity_type|
@@ -411,7 +411,7 @@ RSpec.describe ActivityPub::ProcessActivityService do
           allow(ActivityPub::Activity).to receive(:factory)
 
           expect { subject.call(json, forwarder) }
-            .to_not change(actor.reload.statuses, :count)
+            .to_not change { Status.kept_count_for_account(actor.reload.id) }
 
           expect(ActivityPub::Activity).to_not have_received(:factory).with(
             hash_including(
@@ -433,7 +433,7 @@ RSpec.describe ActivityPub::ProcessActivityService do
             anything
           )
 
-          expect(Status.exists?(uri: 'https://example.com/users/bob/fake-status')).to be false
+          expect(Posting::FederatedUri.find('https://example.com/users/bob/fake-status')).to be_nil
         end
       end
     end

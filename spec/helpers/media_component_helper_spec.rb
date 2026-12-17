@@ -42,7 +42,7 @@ RSpec.describe MediaComponentHelper do
 
   def controller_helpers
     Module.new do
-      def current_account = Account.last
+      def current_account = AccountFilter.new({}).cursor_page(limit: 1).first
     end
   end
 end

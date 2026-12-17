@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::BlocksController < Api::BaseController
+  include Api::AccountSafetyIndexAuth
+
   before_action -> { doorkeeper_authorize! :follow, :read, :'read:blocks' }
   before_action :require_user!
   after_action :insert_pagination_headers
@@ -13,19 +15,16 @@ class Api::V1::BlocksController < Api::BaseController
   private
 
   def load_accounts
-    paginated_blocks.map(&:target_account)
+    Relationships::Blocks::Page.target_accounts(paginated_blocks)
   end
 
   def paginated_blocks
-    @paginated_blocks ||= Block.eager_load(target_account: [:account_stat, :user])
-      .joins(:target_account)
-      .merge(Account.without_suspended)
-      .where(account: current_account)
-      .paginate_by_max_id(
-        limit_param(DEFAULT_ACCOUNTS_LIMIT),
-        params[:max_id],
-        params[:since_id]
-      )
+    @paginated_blocks ||= Relationships::Blocks::Page.load(
+      current_account.id,
+      limit: limit_param(DEFAULT_ACCOUNTS_LIMIT),
+      max_id: params[:max_id],
+      since_id: params[:since_id]
+    )
   end
 
   def next_path

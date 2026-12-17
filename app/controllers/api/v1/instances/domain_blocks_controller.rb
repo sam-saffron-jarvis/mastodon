@@ -35,7 +35,7 @@ class Api::V1::Instances::DomainBlocksController < Api::V1::Instances::BaseContr
   end
 
   def set_domain_blocks
-    @domain_blocks = DomainBlock.with_user_facing_limitations.by_severity
+    @domain_blocks = DomainBlock.public_rules
   end
 
   def show_rationale_in_response?

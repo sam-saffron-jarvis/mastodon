@@ -32,7 +32,7 @@ class Settings::ImportsController < Settings::BaseController
   def show; end
 
   def failures
-    @bulk_import = current_account.bulk_imports.state_finished.find(params[:id])
+    @bulk_import = BulkImport.find_finished_for_account!(current_account.id, params[:id])
 
     respond_to do |format|
       format.csv do
@@ -40,7 +40,7 @@ class Settings::ImportsController < Settings::BaseController
         headers = TYPE_TO_HEADERS_MAP[@bulk_import.type.to_sym]
 
         export_data = CSV.generate(headers: headers, write_headers: true) do |csv|
-          @bulk_import.rows.find_each do |row|
+          @bulk_import.stored_rows.each do |row|
             case @bulk_import.type.to_sym
             when :following
               csv << [row.data['acct'], row.data.fetch('show_reblogs', true), row.data.fetch('notify', false), row.data['languages']&.join(', ')]
@@ -65,7 +65,7 @@ class Settings::ImportsController < Settings::BaseController
         filename = TYPE_TO_FILENAME_MAP[@bulk_import.type.to_sym]
 
         data_collection = { custom_filters: [] }
-        @bulk_import.rows.find_each do |row|
+        @bulk_import.stored_rows.each do |row|
           case @bulk_import.type.to_sym
           when :custom_filters
             data_collection[:custom_filters] << row.data
@@ -79,7 +79,7 @@ class Settings::ImportsController < Settings::BaseController
   end
 
   def confirm
-    @bulk_import.update!(state: :scheduled)
+    @bulk_import.schedule_for!(current_account)
     BulkImportWorker.perform_async(@bulk_import.id)
     redirect_to settings_imports_path, notice: I18n.t('imports.success')
   end
@@ -97,7 +97,7 @@ class Settings::ImportsController < Settings::BaseController
   end
 
   def destroy
-    @bulk_import.destroy!
+    @bulk_import.cancel_for!(current_account)
     redirect_to settings_imports_path
   end
 
@@ -108,10 +108,10 @@ class Settings::ImportsController < Settings::BaseController
   end
 
   def set_bulk_import
-    @bulk_import = current_account.bulk_imports.state_unconfirmed.find(params[:id])
+    @bulk_import = BulkImport.find_unconfirmed_for_account!(current_account.id, params[:id])
   end
 
   def set_recent_imports
-    @recent_imports = current_account.bulk_imports.reorder(id: :desc).limit(RECENT_IMPORTS_LIMIT)
+    @recent_imports = BulkImport.recent_for_account(current_account.id, limit: RECENT_IMPORTS_LIMIT)
   end
 end

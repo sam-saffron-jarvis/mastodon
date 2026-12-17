@@ -18,6 +18,6 @@ class WrapstodonController < ApplicationController
   private
 
   def set_generated_annual_report
-    @generated_annual_report = GeneratedAnnualReport.find_by!(account: @account, year: params[:year], share_key: params[:share_key])
+    @generated_annual_report = GeneratedAnnualReport.find_shared!(@account.id, params[:year], params[:share_key])
   end
 end

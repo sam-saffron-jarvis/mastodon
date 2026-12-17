@@ -3,9 +3,25 @@
 require 'rails_helper'
 
 RSpec.describe Block do
-  describe 'Associations' do
-    it { is_expected.to belong_to(:account).required }
-    it { is_expected.to belong_to(:target_account).required }
+  describe 'relationship endpoints' do
+    it 'requires a source account' do
+      edge = described_class.new(target_account: Fabricate(:account))
+      expect(edge).not_to be_valid
+      expect(edge.errors[:account]).not_to be_empty
+    end
+
+    it 'requires a target account' do
+      edge = described_class.new(account: Fabricate(:account))
+      expect(edge).not_to be_valid
+      expect(edge.errors[:target_account]).not_to be_empty
+    end
+
+    it 'does not expose an earlier account after changing the endpoint id' do
+      edge = described_class.new(account: Fabricate(:account), target_account: Fabricate(:account))
+      replacement = Fabricate(:account)
+      edge.target_account_id = replacement.id
+      expect(edge.target_account).to eq(replacement)
+    end
   end
 
   describe '#local?' do
@@ -32,6 +48,27 @@ RSpec.describe Block do
         end
       end
     end
+  end
+
+  it 'returns the same persisted block when the pair is already blocked', :aggregate_failures do
+    account = Fabricate(:account)
+    target = Fabricate(:account)
+    original = account.block!(target, uri: 'https://example.org/blocks/original')
+
+    expect(account.block!(target, uri: 'https://example.org/blocks/repeated'))
+      .to have_attributes(id: original.id, uri: original.uri)
+    expect(Block.blocked_ids(account.id).size).to eq(1)
+  end
+
+  it 'does not remove a refreshed block when an obsolete federation URI is undone', :aggregate_failures do
+    account = Fabricate(:remote_account)
+    target = Fabricate(:account)
+    original = account.block!(target, uri: 'https://example.org/blocks/original')
+    receipt = 'https://example.org/blocks/new'
+    Relationships::Blocks::Lifecycle.update_federation_uri!(original, receipt)
+
+    expect(UnblockService.new.call(account, target, expected_block: original)).to be_nil
+    expect(Relationships::Blocks::Lifecycle.find_pair(account, target)).to have_attributes(id: original.id, uri: receipt)
   end
 
   it 'removes blocking cache after creation' do

@@ -118,7 +118,7 @@ module SignatureVerification
     account = ResolveAccountService.new.call(acct, suppress_errors: false)
     return if account.nil?
 
-    account.keypairs.first || Keypair.from_legacy_account(account)
+    Keypair.first_for_account(account.id) || Keypair.from_legacy_account(account)
   end
 
   def stoplight_wrapper
@@ -133,9 +133,9 @@ module SignatureVerification
   def keypair_refresh_key!(keypair)
     return if keypair.actor.local? || !keypair.actor.activitypub?
 
-    actor = if keypair.actor.possibly_stale?
+    actor = if AccountRefresh.stale?(keypair.actor)
               # Doing a full profile refresh
-              keypair.actor.refresh!
+              AccountRefresh.refresh_profile(keypair.actor)
             else
               # Only refreshing keys, skipping potentially more expensive requests
               ActivityPub::FetchRemoteActorService.new.call(keypair.actor.uri, only_key: true, suppress_errors: false)
@@ -144,7 +144,7 @@ module SignatureVerification
 
     keypair_uri = keypair.uri
 
-    keypair = actor.keypairs.find_by(uri: keypair_uri)
+    keypair = Keypair.find_owned_by_uri(actor.id, keypair_uri)
     return keypair if keypair.present?
 
     Keypair.from_legacy_account(actor, uri: keypair_uri) if actor.public_key.present?

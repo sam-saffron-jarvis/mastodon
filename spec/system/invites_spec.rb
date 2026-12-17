@@ -32,7 +32,7 @@ RSpec.describe 'Invites' do
       fill_invite_form
 
       expect { submit_form }
-        .to change(user.invites, :count).by(1)
+        .to change { Invite.count_for_owner(user.id) }.by(1)
     end
   end
 
@@ -43,7 +43,7 @@ RSpec.describe 'Invites' do
       visit invites_path
 
       expect { delete_invite(invite) }
-        .to change { invite.reload.expired? }.to(true)
+        .to change { Invite.find(invite.id).expired? }.to(true)
 
       within css_id(invite) do
         expect(page).to have_text I18n.t('invites.expired')

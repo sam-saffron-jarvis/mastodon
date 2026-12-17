@@ -177,12 +177,12 @@ class ActivityPub::TagManager
     when 'direct', 'limited'
       if status.account.silenced?
         # Only notify followers if the account is locally silenced
-        account_ids = status.active_mentions.pluck(:account_id)
-        to = status.account.followers.where(id: account_ids).each_with_object([]) do |account, result|
+        account_ids = status.active_mentions.map(&:account_id)
+        to = Relationships::Follows::Audience.mentioned_followers(status.account_id, account_ids).each_with_object([]) do |account, result|
           result << uri_for(account)
           result << followers_uri_for(account) if account.group?
         end
-        to.concat(FollowRequest.where(target_account_id: status.account_id, account_id: account_ids).each_with_object([]) do |request, result|
+        to.concat(FollowRequests.incoming(status.account_id, account_ids:).each_with_object([]) do |request, result|
           result << uri_for(request.account)
           result << followers_uri_for(request.account) if request.account.group?
         end).compact
@@ -215,12 +215,12 @@ class ActivityPub::TagManager
     unless status.direct_visibility? || status.limited_visibility?
       if status.account.silenced?
         # Only notify followers if the account is locally silenced
-        account_ids = status.active_mentions.pluck(:account_id)
-        cc.concat(status.account.followers.where(id: account_ids).each_with_object([]) do |account, result|
+        account_ids = status.active_mentions.map(&:account_id)
+        cc.concat(Relationships::Follows::Audience.mentioned_followers(status.account_id, account_ids).each_with_object([]) do |account, result|
           result << uri_for(account)
           result << followers_uri_for(account) if account.group?
         end.compact)
-        cc.concat(FollowRequest.where(target_account_id: status.account_id, account_id: account_ids).each_with_object([]) do |request, result|
+        cc.concat(FollowRequests.incoming(status.account_id, account_ids:).each_with_object([]) do |request, result|
           result << uri_for(request.account)
           result << followers_uri_for(request.account) if request.account.group?
         end.compact)
@@ -255,7 +255,11 @@ class ActivityPub::TagManager
       ids << value if param == :id
     end
 
-    Account.local.with_username(usernames).or(Account.local.where(id: ids))
+    ids = ids.filter_map { |id| Account.cast_id(id) }
+    return [] if ids.empty? && usernames.empty?
+
+    rows = Account.read { |db| AccountQueries::LocalRecipients.call(db, usernames:, ids:) }
+    rows.map { |row| Account.instantiate(row.account_attributes) }
   end
 
   def uri_to_actor(uri)
@@ -275,7 +279,7 @@ class ActivityPub::TagManager
     return unless path_params[:controller] == 'activitypub/contexts'
 
     account_id, conversation_id = path_params[:id].split('-')
-    Conversation.find_by(parent_account_id: account_id, id: conversation_id)
+    Conversation.for_parent(account_id, conversation_id)
   end
 
   def uri_to_resource(uri, klass)
@@ -294,10 +298,14 @@ class ActivityPub::TagManager
       end
     elsif OStatus::TagManager.instance.local_id?(uri)
       klass.find_by(id: OStatus::TagManager.instance.unique_tag_to_local_id(uri, klass.to_s))
+    elsif klass == Collection
+      Collection.by_uri(uri.split('#').first)
+    elsif klass == Status
+      Posting::FederatedUri.find(uri.split('#').first)
     else
       klass.find_by(uri: uri.split('#').first)
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     nil
   end
 

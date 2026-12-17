@@ -62,6 +62,14 @@ RSpec.describe ActivityPub::FetchRemoteKeyService do
         stub_request(:get, public_key_id).to_return(body: actor.to_json, headers: { 'Content-Type': 'application/activity+json' })
       end
 
+      it 'refreshes an existing stale actor for an unknown key' do
+        known = Fabricate(:remote_account, domain: 'example.com', username: 'alice', uri: actor[:id], last_webfingered_at: 2.days.ago)
+
+        expect(keypair.account.id).to eq(known.id)
+        expect(keypair.uri).to eq(public_key_id)
+        expect(keypair.public_key).to eq(public_key_pem)
+      end
+
       it 'returns the expected account' do
         expect(keypair.account.uri).to eq 'https://example.com/alice'
         expect(keypair.uri).to eq public_key_id

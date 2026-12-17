@@ -4,10 +4,14 @@ class RemoveDomainsFromFollowersService < BaseService
   include Payloadable
 
   def call(source_account, target_domains)
-    source_account.passive_relationships.where(account_id: Account.where(domain: target_domains)).find_each do |follow|
-      follow.destroy
-
-      create_notification(follow) if source_account.local? && !follow.account.local? && follow.account.activitypub?
+    rows = Follow.read do |db|
+      Relationships::Follows::Queries::ForFollowerDomains.call(db, account_id: source_account.id, domains: target_domains)
+    end
+    rows.each do |row|
+      follow = Follow.instantiate(row.to_h)
+      follow.destroy do
+        create_notification(follow) if source_account.local? && follow.account&.activitypub? && !follow.account.local?
+      end
     end
   end
 

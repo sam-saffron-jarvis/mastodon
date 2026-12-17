@@ -1,53 +1,343 @@
 # frozen_string_literal: true
 
-# == Schema Information
-#
-# Table name: keypairs
-#
-#  id             :bigint(8)        not null, primary key
-#  expires_at     :datetime
-#  local_fragment :string
-#  private_key    :string
-#  public_key     :string           not null
-#  revoked        :boolean          default(FALSE), not null
-#  type           :integer          not null
-#  uri            :string
-#  created_at     :datetime         not null
-#  updated_at     :datetime         not null
-#  account_id     :bigint(8)        not null
-#
+require 'active_record/encryption'
 
-class Keypair < ApplicationRecord
-  include Expireable
+class Keypair
+  extend PlainModelTransaction
+  include ActiveModel::Model
+  include ActiveModel::Attributes
   include JsonLdHelper
 
-  self.inheritance_column = nil
+  TYPES = { 'rsa' => 0, 'ed25519' => 1, 'ml-dsa-44' => 2 }.freeze
+  COLUMN_NAMES = %w(id account_id created_at expires_at local_fragment private_key public_key revoked type uri updated_at).freeze
 
-  encrypts :private_key
+  class EnumType < ActiveModel::Type::Value
+    def cast(value)
+      return nil if value.nil?
 
-  belongs_to :account
+      if value.is_a?(Integer)
+        TYPES.key(value) || value
+      else
+        value.to_s
+      end
+    end
+  end
 
-  enum :type, {
-    rsa: 0,
-    ed25519: 1,
-    'ml-dsa-44': 2,
-  }, validate: true
+  attribute :id, :integer, limit: 8
+  attribute :account_id, :integer, limit: 8
+  attribute :created_at, :datetime
+  attribute :expires_at, :datetime
+  attribute :local_fragment, :string
+  attribute :private_key, :string
+  attribute :public_key, :string
+  attribute :revoked, :boolean, default: false
+  attribute :type, EnumType.new
+  attribute :uri, :string
+  attribute :updated_at, :datetime
 
-  validates :uri, presence: true, uniqueness: true, if: -> { account.remote? }
-  validates :uri, absence: true, if: -> { account.local? }
-  validate :validate_uri_origin, if: -> { account.remote? }
+  class << self
+    def i18n_scope = :activerecord
+    def model_name = @model_name ||= ActiveModel::Name.new(self, nil, 'Keypair')
 
-  validates :local_fragment, presence: true, uniqueness: { scope: :account_id }, format: { with: /\A#[A-Z0-9-]+\Z/i }, if: -> { account.local? }
-  validates :local_fragment, absence: true, if: -> { account.remote? }
+    def instantiate(attributes)
+      return if attributes.nil?
 
+      attrs = attributes.respond_to?(:to_h) ? attributes.to_h : attributes
+      record = allocate
+      record.send(:init_from_row, attrs.transform_keys(&:to_s))
+      record
+    end
+
+    def read(&block)
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+    end
+
+    def write(&block)
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+    end
+
+    def type_value_for(value)
+      return nil if value.nil?
+      return value if value.is_a?(Integer)
+
+      TYPES.fetch(value.to_s) { raise ArgumentError, "unknown Keypair type #{value.inspect}" }
+    end
+
+    def encryption_type
+      @encryption_type ||= begin
+        unless ActiveRecord::Encryption.config.has_primary_key?
+          ActiveRecord::Encryption.configure(
+            primary_key: ENV.fetch('ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY'),
+            deterministic_key: ENV.fetch('ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY'),
+            key_derivation_salt: ENV.fetch('ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT'),
+            support_sha1_for_non_deterministic_encryption: true
+          )
+        end
+        scheme = ActiveRecord::Encryption::Scheme.new
+        scheme.previous_schemes = ActiveRecord::Encryption.config.previous_schemes.filter_map do |previous_scheme|
+          scheme.merge(previous_scheme) if scheme.compatible_with?(previous_scheme)
+        end
+        ActiveRecord::Encryption::EncryptedAttributeType.new(scheme: scheme, cast_type: ActiveModel::Type::String.new)
+      end
+    end
+
+    def find(id)
+      cast = cast_id(id)
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}" unless cast
+
+      row = read { |db| KeypairQueries::Find.call(db, id: cast) }
+      return instantiate(row.attributes) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}"
+    end
+
+    def find_owned_by_uri(account_id, uri)
+      return unless account_id && uri
+
+      row = read { |db| KeypairQueries::FindOwnedByUri.call(db, account_id:, uri:) }
+      instantiate(row&.attributes)
+    end
+
+    def first_for_account(account_id)
+      return unless account_id
+
+      row = read { |db| KeypairQueries::FirstForAccount.call(db, account_id:) }
+      instantiate(row&.attributes)
+    end
+
+    def first_usable_for_account(account_id, type: nil)
+      return unless account_id
+
+      row = read do |db|
+        KeypairQueries::FirstUsableForAccount.call(db, account_id:, type: type_value_for(type), now: Time.now.utc)
+      end
+      instantiate(row&.attributes)
+    end
+
+    def for_account(account_id)
+      return [] unless account_id
+
+      read { |db| KeypairQueries::ForAccount.call(db, account_id:) }.map { |row| instantiate(row.attributes) }
+    end
+
+    def any_for_account?(account_id)
+      return false unless account_id
+
+      !!read { |db| KeypairQueries::ExistsForAccount.call(db, account_id:) }
+    end
+
+    def public_keys_for_account(account_id)
+      return [] unless account_id
+
+      read { |db| KeypairQueries::PublicKeysForAccount.call(db, account_id:) }
+    end
+
+    def find_by_uri(uri)
+      return if uri.nil?
+
+      row = read { |db| KeypairQueries::FindByUri.call(db, uri:) }
+      instantiate(row&.attributes)
+    end
+
+    def store_remote_keys(account_id, keys)
+      raise ArgumentError, 'Keypair storage requires an account ID' unless account_id
+      return if keys.empty?
+
+      now = Time.current.floor(6)
+      write do |db|
+        keys.each do |key|
+          KeypairQueries::UpsertRemote.call(
+            db, account_id:, created_at: now, expires_at: key[:expires_at],
+                local_fragment: key[:local_fragment], private_key_ciphertext: nil,
+                public_key: key[:public_key], revoked: !!key[:revoked], type: type_value_for(key[:type]),
+                uri: key[:uri], updated_at: now
+          )
+        end
+      end
+    end
+
+    def discard_unpublished_keys(account_id, published_uris)
+      return unless account_id
+
+      ids = read { |db| KeypairQueries::UnpublishedIds.call(db, account_id:, published_uris:) }
+      return if ids.empty?
+
+      write { |db| KeypairQueries::DeleteByIds.call(db, account_id:, ids:) }
+    end
+
+    def delete_for_account(account_id)
+      return unless account_id
+
+      write { |db| KeypairQueries::DeleteByAccountId.call(db, account_id:) }
+    end
+
+    def create(attributes = nil)
+      record = new(attributes)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil)
+      record = new(attributes)
+      record.save!
+      record
+    end
+
+    def from_keyid(uri)
+      return if uri.blank?
+
+      keypair = find_by_uri(uri)
+      return keypair unless keypair.nil?
+
+      account = ActivityPub::TagManager.instance.uri_to_actor(uri)
+      return if account&.public_key.blank?
+
+      from_legacy_account(account, uri: uri)
+    end
+
+    def from_legacy_account(account, uri: nil)
+      Keypair.new(
+        account:,
+        uri: uri.presence || ActivityPub::TagManager.instance.key_uri_for(account),
+        public_key: account.public_key,
+        private_key: nil,
+        type: :rsa
+      )
+    end
+
+    def from_worker_arg(account, private_key_pem_or_hash)
+      if private_key_pem_or_hash.is_a?(String)
+        Keypair.new(
+          account:,
+          private_key: private_key_pem_or_hash,
+          local_fragment: '#main-key',
+          type: :rsa
+        )
+      else
+        Keypair.new(
+          account:,
+          private_key: private_key_pem_or_hash['private_key'],
+          public_key: private_key_pem_or_hash['public_key'],
+          uri: private_key_pem_or_hash['uri'],
+          local_fragment: private_key_pem_or_hash['local_fragment'],
+          type: private_key_pem_or_hash['type']
+        )
+      end
+    end
+
+    private
+
+    def cast_id(value)
+      return value if value.is_a?(Integer)
+      return nil if value.nil?
+
+      Integer(value.to_s, 10)
+    rescue ArgumentError, TypeError
+      nil
+    end
+  end
+
+  validates :account_id, presence: true
+  validates :type, inclusion: { in: TYPES.keys }
   validates :public_key, presence: true
-  validates :private_key, presence: true, if: -> { account.local? }
-  validates :private_key, absence: true, if: -> { account.remote? }
+  validate :validate_account_and_uri
+  validate :validate_private_key_presence
+  validate :validate_uri_uniqueness
+  validate :validate_local_fragment_uniqueness
 
-  scope :unexpired, -> { where(expires_at: nil).or(where.not(expires_at: ..Time.now.utc)) }
-  scope :usable, -> { unexpired.where(revoked: false) }
+  def initialize(attributes = nil)
+    @new_record = true
+    @destroyed = false
+    @cached_account = nil
+    @cached_account_id = nil
+    super()
+    @original_attributes = self.attributes
+    assign_attributes(attributes) if attributes
+  end
 
+  def init_from_row(attributes)
+    initialize
+    @new_record = false
+    @destroyed = false
+    attributes.each do |key, value|
+      next unless COLUMN_NAMES.include?(key)
+
+      if key == 'private_key'
+        self[:private_key] = value.nil? ? nil : self.class.encryption_type.deserialize(value)
+      else
+        self[key] = value
+      end
+    end
+    @original_attributes = self.attributes
+    self
+  end
+  private :init_from_row
+
+  def [](attribute) = @attributes.fetch_value(attribute.to_s)
+  def []=(attribute, value)
+    @attributes.write_from_user(attribute.to_s, value)
+  end
+
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
+  def new_record? = @new_record
+  def persisted? = !(@new_record || @destroyed)
+  def destroyed? = @destroyed
+
+  def changes
+    baseline = @original_attributes || {}
+    attributes.each_with_object({}) { |(k, v), out| out[k] = [baseline[k], v] unless baseline[k] == v }
+  end
+  def changed? = changes.any?
+
+  def account
+    return @cached_account if @cached_account_id == account_id
+
+    @cached_account = account_id && Account.find_by(id: account_id)
+    @cached_account_id = account_id
+    @cached_account
+  end
+
+  def account=(record)
+    self.account_id = record&.id
+    @cached_account = record
+    @cached_account_id = account_id
+  end
   alias actor account
+
+  def rsa? = type == 'rsa'
+  def ed25519? = type == 'ed25519'
+  def revoked? = !!self[:revoked]
+
+  def expires?
+    !expires_at.nil?
+  end
+
+  def expires_in
+    return @expires_in if defined?(@expires_in)
+    return nil if expires_at.nil? || created_at.nil?
+
+    (expires_at - created_at).to_i
+  end
+
+  def expires_in=(interval)
+    self.expires_at = interval.present? ? interval.to_i.seconds.from_now : nil
+    @expires_in = interval
+  end
+
+  def expired?
+    expires? && expires_at < Time.now.utc
+  end
+
+  def expire!
+    update!(expires_at: Time.current)
+  end
+
+  def usable?
+    !revoked? && !expired?
+  end
 
   def full_uri
     return ActivityPub::TagManager.instance.uri_for(account) + local_fragment if local_fragment.present?
@@ -90,54 +380,170 @@ class Keypair < ApplicationRecord
     end
   end
 
-  def usable?
-    !revoked? && !expired?
+  def save(**options)
+    return false unless options[:validate] == false || valid?(new_record? ? :create : :update)
+
+    @new_record ? insert_record : update_record
   end
 
-  def self.from_keyid(uri)
-    return if uri.blank?
+  def save!(**options)
+    raise Mastodon::Persistence::RecordInvalid, self unless save(**options)
 
-    keypair = find_by(uri: uri)
-    return keypair unless keypair.nil?
-
-    # No keypair found, try the old way we used to store RSA keypairs
-    account = ActivityPub::TagManager.instance.uri_to_actor(uri)
-    return if account&.public_key.blank?
-
-    from_legacy_account(account, uri: uri)
+    true
   end
 
-  def self.from_legacy_account(account, uri: nil)
-    Keypair.new(
-      account:,
-      uri: uri.presence || ActivityPub::TagManager.instance.key_uri_for(account),
-      public_key: account.public_key,
-      private_key: nil,
-      type: :rsa
-    )
+  def update(attributes = {})
+    assign_attributes(attributes)
+    save
   end
 
-  def self.from_worker_arg(account, private_key_pem_or_hash)
-    if private_key_pem_or_hash.is_a?(String)
-      account.keypairs.build(
-        private_key: private_key_pem_or_hash,
-        local_fragment: '#main-key',
-        type: :rsa
-      )
-    else
-      account.keypairs.build(
-        private_key: private_key_pem_or_hash['private_key'],
-        public_key: private_key_pem_or_hash['public_key'],
-        uri: private_key_pem_or_hash['uri'],
-        local_fragment: private_key_pem_or_hash['local_fragment'],
-        type: private_key_pem_or_hash['type']
-      )
-    end
+  def update!(attributes = {})
+    assign_attributes(attributes)
+    save!
   end
+
+  def reload
+    return self if new_record?
+
+    row = self.class.read { |db| KeypairQueries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Keypair with 'id'=#{id.inspect}" unless row
+
+    init_from_row(row.attributes.to_h.transform_keys(&:to_s))
+    self
+  end
+
+  def destroy
+    return false if @destroyed
+
+    self.class.write { |db| KeypairQueries::Delete.call(db, id: id) }
+    @destroyed = true
+    true
+  end
+  alias destroy! destroy
+
+  def ==(other) = other.instance_of?(self.class) && id.present? && other.id == id
+  alias eql? ==
+  def hash = id.nil? ? object_id.hash : [self.class, id].hash
 
   private
 
-  def validate_uri_origin
-    errors.add(:uri, :cross_origin) if non_matching_uri_hosts?(uri, account.uri)
+  def validate_account_and_uri
+    record = account
+    if record.nil?
+      errors.add(:account, :blank)
+      return
+    end
+
+    if record.remote?
+      errors.add(:uri, :blank) if uri.blank?
+      errors.add(:local_fragment, :present) if local_fragment.present?
+      errors.add(:uri, :cross_origin) if uri.present? && non_matching_uri_hosts?(uri, record.uri)
+    else
+      errors.add(:uri, :present) if uri.present?
+      errors.add(:local_fragment, :blank) if local_fragment.blank?
+      errors.add(:local_fragment, :invalid) if local_fragment.present? && !local_fragment.match?(/\A#[A-Z0-9-]+\Z/i)
+    end
+  end
+
+  def validate_private_key_presence
+    record = account
+    return if record.nil?
+
+    if record.local?
+      errors.add(:private_key, :blank) if private_key.blank?
+    elsif private_key.present?
+      errors.add(:private_key, :present)
+    end
+  end
+
+  def validate_uri_uniqueness
+    record = account
+    return unless record&.remote? && uri.present?
+
+    exists = self.class.read do |db|
+      if persisted? && id
+        KeypairQueries::ExistsUri.variant(:except_id).call(db, uri: uri, id: id)
+      else
+        KeypairQueries::ExistsUri.call(db, uri: uri)
+      end
+    end
+    errors.add(:uri, :taken) if exists
+  end
+
+  def validate_local_fragment_uniqueness
+    record = account
+    return unless record&.local? && local_fragment.present?
+
+    exists = self.class.read do |db|
+      if persisted? && id
+        KeypairQueries::ExistsLocalFragment.variant(:except_id).call(db, account_id: account_id, local_fragment: local_fragment, id: id)
+      else
+        KeypairQueries::ExistsLocalFragment.call(db, account_id: account_id, local_fragment: local_fragment)
+      end
+    end
+    errors.add(:local_fragment, :taken) if exists
+  end
+
+  def encrypted_private_key
+    private_key.nil? ? nil : self.class.encryption_type.serialize(private_key)
+  end
+
+  def insert_record
+    self.created_at ||= Time.current.floor(6)
+    self.updated_at ||= Time.current.floor(6)
+    binds = insert_binds
+    row = self.class.write do |db|
+      if id.present?
+        KeypairQueries::InsertWithId.call(db, **binds.merge(id: id))
+      else
+        KeypairQueries::Insert.call(db, **binds)
+      end
+    end
+    self.id = row.id
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+    @original_attributes = self.attributes
+    @new_record = false
+    @destroyed = false
+    true
+  end
+
+  def update_record
+    self.updated_at = Time.current.floor(6)
+    row = self.class.write do |db|
+      KeypairQueries::UpdateAll.call(db, **update_binds.merge(id: id, updated_at: updated_at))
+    end
+    self.updated_at = row&.updated_at || updated_at
+    @original_attributes = self.attributes
+    @new_record = false
+    true
+  end
+
+  def insert_binds
+    {
+      account_id: account_id,
+      created_at: created_at,
+      expires_at: expires_at,
+      local_fragment: local_fragment,
+      private_key_ciphertext: encrypted_private_key,
+      public_key: public_key,
+      revoked: revoked?,
+      type: self.class.type_value_for(type),
+      uri: uri,
+      updated_at: updated_at,
+    }
+  end
+
+  def update_binds
+    {
+      account_id: account_id,
+      expires_at: expires_at,
+      local_fragment: local_fragment,
+      private_key_ciphertext: encrypted_private_key,
+      public_key: public_key,
+      revoked: revoked?,
+      type: self.class.type_value_for(type),
+      uri: uri,
+    }
   end
 end

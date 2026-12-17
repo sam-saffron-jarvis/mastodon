@@ -157,21 +157,21 @@ RSpec.describe FeedManager do
         expect(subject.filter?(:home, status, alice)).to be false
       end
 
+      # The native store reads the row, so exclusive must be persisted instead
+      # of stubbing the retired List.where scope.
       it 'returns true for post from followee on exclusive list' do
-        list.exclusive = true
+        list.update!(exclusive: true)
         alice.follow!(bob)
-        list.accounts << bob
-        allow(List).to receive(:where).and_return(list)
+        list.add_members!(bob)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         expect(subject.filter?(:home, status, alice)).to be true
         expect(subject.filter(:home, status, alice)).to be :skip_home
       end
 
       it 'returns true for reblog from followee on exclusive list' do
-        list.exclusive = true
+        list.update!(exclusive: true)
         alice.follow!(jeff)
-        list.accounts << jeff
-        allow(List).to receive(:where).and_return(list)
+        list.add_members!(jeff)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         reblog = Fabricate(:status, reblog: status, account: jeff)
         expect(subject.filter?(:home, reblog, alice)).to be true
@@ -181,7 +181,7 @@ RSpec.describe FeedManager do
       it 'returns false for post from followee on non-exclusive list' do
         list.exclusive = false
         alice.follow!(bob)
-        list.accounts << bob
+        list.add_members!(bob)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         expect(subject.filter?(:home, status, alice)).to be false
       end
@@ -189,7 +189,7 @@ RSpec.describe FeedManager do
       it 'returns false for reblog from followee on non-exclusive list' do
         list.exclusive = false
         alice.follow!(jeff)
-        list.accounts << jeff
+        list.add_members!(jeff)
         status = Fabricate(:status, text: 'I post a lot', account: bob)
         reblog = Fabricate(:status, reblog: status, account: jeff)
         expect(subject.filter?(:home, reblog, alice)).to be false
@@ -201,7 +201,7 @@ RSpec.describe FeedManager do
 
       before do
         bob.follow!(alice)
-        list.list_accounts.create!(account: alice)
+        Lists::Membership.create!(list:, account: alice)
       end
 
       it "returns false for followee's status" do
@@ -244,6 +244,23 @@ RSpec.describe FeedManager do
         bob.follow!(alice)
         expect(subject.filter?(:mentions, status, bob)).to be false
       end
+    end
+  end
+
+  describe 'tag delivery' do
+    it 'checks the author domain and active mentions without applying the follow language filter' do
+      viewer = Fabricate(:account)
+      remote = Fabricate(:remote_account)
+      muted = Fabricate(:account)
+      viewer.follow!(remote, languages: %w(en))
+      viewer.mute!(muted)
+      post = Fabricate(:status, account: remote, language: 'de')
+      other = Fabricate(:status, account: remote)
+      Fabricate(:mention, status: other, account: muted)
+      expect(subject.filter(:tags, post, viewer)).to be_nil
+      expect(subject.filter(:tags, other, viewer)).to eq(:filter)
+      viewer.block_domain!(remote.domain)
+      expect(subject.filter(:tags, post, viewer)).to eq(:filter)
     end
   end
 
@@ -429,8 +446,8 @@ RSpec.describe FeedManager do
       list_owner.follow!(bob)
       list_owner.follow!(eve)
 
-      list.accounts << alice
-      list.accounts << bob
+      list.add_members!(alice)
+      list.add_members!(bob)
     end
 
     it "does not push when the given status's reblog is already inserted" do
@@ -574,6 +591,75 @@ RSpec.describe FeedManager do
     end
   end
 
+  describe 'home and list backfill', :skip_stub do
+    let(:viewer) { Fabricate(:account) }
+    let(:author) { Fabricate(:account) }
+    let(:list) { Fabricate(:list, account: viewer, replies_policy: :list) }
+
+    before do
+      viewer.follow!(author, languages: %w(en))
+      list.add_members!(author)
+    end
+
+    it 'uses the same policies for queued posts and a whole page, without restoring a model per post' do
+      muted = Fabricate(:account)
+      viewer.mute!(muted)
+      remote = Fabricate(:remote_account)
+      viewer.block_domain!(remote.domain)
+      hidden = Fabricate(:status)
+      Fabricate(:mention, status: hidden, account: muted)
+      discarded = Fabricate(:status)
+      missing = Fabricate(:status, account: author, reblog: discarded)
+      StatusFixture.write_row(discarded, deleted_at: Time.current)
+      denied = [Fabricate(:status, account: author, language: 'de'),
+                Fabricate(:status, account: author, reblog: hidden),
+                Fabricate(:status, account: author, reblog: Fabricate(:status, account: remote)),
+                Fabricate(:status, account: author, thread: Fabricate(:status)), Status.find(missing.id)]
+      allowed = [Fabricate(:status, account: author, visibility: :private, language: 'en'),
+                 Fabricate(:status, account: author, visibility: :unlisted, language: 'en'),
+                 Fabricate(:status, account: author, reblog: Fabricate(:status)),
+                 Fabricate(:status, account: author, thread: Fabricate(:status, account: viewer))]
+      Fabricate(:status, account: author, visibility: :direct)
+      Fabricate(:mention, status: allowed.first, account: muted, silent: true)
+      denied.each { |post| expect(subject.filter(:home, post, viewer)).to eq(:filter) }
+      allowed.each { |post| expect(subject.filter(:home, post, viewer)).to be_nil }
+      viewer.user.aggregates_reblogs?
+      expect(Status).not_to receive(:instantiate)
+      expect(Account).not_to receive(:instantiate)
+
+      reads = capture_notifications('sql.qsql') { subject.merge_into_home(author, viewer) }
+      subject.merge_into_list(author, list)
+
+      expect(reads.size).to be <= 3
+      expect(redis.zrange(subject.key(:home, viewer.id), 0, -1)).to match_array(allowed.map { |post| post.id.to_s })
+      expect(redis.zrange(subject.key(:list, list.id), 0, -1)).to match_array(allowed.map { |post| post.id.to_s })
+    end
+
+    it 'honours list reply membership and keeps an exclusive author out of home when rebuilding' do
+      other = Fabricate(:account)
+      viewer.follow!(other)
+      list.update!(exclusive: true)
+      list.add_members!(other)
+      reply = Fabricate(:status, account: author, thread: Fabricate(:status, account: other))
+      outsider = Fabricate(:status, account: author, thread: Fabricate(:status))
+      own = Fabricate(:status, account: viewer, visibility: :direct)
+
+      viewer.user.aggregates_reblogs?
+      expect(Account).not_to receive(:instantiate)
+      expect(Status).not_to receive(:instantiate)
+      stub_const('FeedMaintenance::BATCH_SIZE', 1)
+      expect(FeedMaintenance.home_members(viewer.id).map(&:account_id)).to eq([other.id, author.id])
+      subject.populate_home(viewer)
+      subject.populate_list(list)
+
+      expect(redis.zrange(subject.key(:home, viewer.id), 0, -1)).to eq([own.id.to_s])
+      ids = redis.zrange(subject.key(:list, list.id), 0, -1)
+      expect(ids).to include(reply.id.to_s)
+      expect(ids).not_to include(outsider.id.to_s)
+      expect(ids).not_to include(own.id.to_s)
+    end
+  end
+
   describe '#merge_into_home' do
     it "does not push source account's statuses whose reblogs are already inserted" do
       account = Fabricate(:account, id: 0)
@@ -657,9 +743,27 @@ RSpec.describe FeedManager do
     let(:receiver) { Fabricate(:account) }
     let(:tag) { Fabricate(:tag) }
 
+    it 'removes every post whose last source was the tag, including older replies, but keeps another followed tag' do
+      other = Fabricate(:tag)
+      TagFollows.find_or_create!(account: receiver, tag: other)
+      shared = Fabricate(:status)
+      shared.add_tag(other)
+      reply = Fabricate(:status, thread: Fabricate(:status))
+      edited = Fabricate(:status, visibility: :unlisted)
+      key = subject.key(:home, receiver.id)
+      [shared, reply, edited, *Fabricate.times(11, :status)].each do |post|
+        post.add_tag(tag)
+        redis.zadd(key, post.id, post.id)
+      end
+
+      subject.unmerge_tag_from_home(tag, receiver)
+
+      expect(redis.zrange(key, 0, -1)).to eq([shared.id.to_s])
+    end
+
     it 'leaves a tagged status' do
       status = Fabricate(:status)
-      status.tags << tag
+      status.add_tag(tag)
       subject.push_to_home(receiver, status)
 
       subject.unmerge_tag_from_home(tag, receiver)
@@ -672,7 +776,7 @@ RSpec.describe FeedManager do
       receiver.follow!(followee)
 
       status = Fabricate(:status, account: followee)
-      status.tags << tag
+      status.add_tag(tag)
       subject.push_to_home(receiver, status)
 
       subject.unmerge_tag_from_home(tag, receiver)
@@ -682,7 +786,7 @@ RSpec.describe FeedManager do
 
     it 'remains a tagged status written by receiver' do
       status = Fabricate(:status, account: receiver)
-      status.tags << tag
+      status.add_tag(tag)
       subject.push_to_home(receiver, status)
 
       subject.unmerge_tag_from_home(tag, receiver)
@@ -697,8 +801,8 @@ RSpec.describe FeedManager do
     let(:target_account) { Fabricate(:account) }
     let(:status_from_followed_account_first) { Fabricate(:status, account: followed_account) }
     let(:status_from_target_account) { Fabricate(:status, account: target_account) }
-    let(:status_from_followed_account_mentions_target_account) { Fabricate(:status, account: followed_account, mentions: [Fabricate(:mention, account: target_account)]) }
-    let(:status_mentions_target_account) { Fabricate(:status, mentions: [Fabricate(:mention, account: target_account)]) }
+    let(:status_from_followed_account_mentions_target_account) { Fabricate(:status, account: followed_account).tap { |post| Fabricate(:mention, account: target_account, status: post) } }
+    let(:status_mentions_target_account) { Fabricate(:status).tap { |post| Fabricate(:mention, account: target_account, status: post) } }
     let(:status_from_followed_account_reblogs_status_mentions_target_account) { Fabricate(:status, account: followed_account, reblog: status_mentions_target_account) }
     let(:status_from_followed_account_reblogs_status_from_target_account) { Fabricate(:status, account: followed_account, reblog: status_from_target_account) }
     let(:status_from_followed_account_next) { Fabricate(:status, account: followed_account) }
@@ -715,10 +819,39 @@ RSpec.describe FeedManager do
       end
     end
 
+    it 'uses one selection and no status instances to remove list entries and announce their exact IDs' do
+      list = Fabricate(:list, account: account)
+      key = subject.key(:list, list.id)
+      silent = Fabricate(:status)
+      Fabricate(:mention, account: target_account, status: silent, silent: true)
+      discarded = Fabricate(:status, account: target_account)
+      StatusFixture.write_row(discarded, deleted_at: Time.current)
+      removed = [status_from_target_account, status_from_followed_account_mentions_target_account,
+                 status_from_followed_account_reblogs_status_mentions_target_account,
+                 status_from_followed_account_reblogs_status_from_target_account]
+      kept = [silent, discarded, status_from_followed_account_first]
+      (removed + kept).each { |post| redis.zadd(key, post.id, post.id) }
+      list.account.user.aggregates_reblogs?
+      allow(redis).to receive(:publish)
+      expect(Status).not_to receive(:instantiate)
+
+      reads = capture_notifications('sql.qsql') { subject.clear_from_list(list, target_account) }
+
+      expect(reads.size).to eq(1)
+      expect(redis.zrange(key, 0, -1)).to match_array(kept.map { |post| post.id.to_s })
+      expect(redis).to have_received(:publish).exactly(removed.size).times
+      removed.each do |post|
+        expect(redis).to have_received(:publish).with("timeline:list:#{list.id}", { event: :delete, payload: post.id.to_s }.to_json)
+      end
+    end
+
     it 'correctly cleans the home timeline' do
       subject.clear_from_home(account, target_account)
 
-      expect(redis.zrange("feed:home:#{account.id}", 0, -1)).to eq [status_from_followed_account_first.id.to_s, status_from_followed_account_next.id.to_s]
+      # Snowflake IDs within the same millisecond need not be monotonic.
+      # Check the original feed order rather than fixture creation order.
+      survivor_ids = [status_from_followed_account_first.id.to_s, status_from_followed_account_next.id.to_s]
+      expect(redis.zrange("feed:home:#{account.id}", 0, -1)).to eq survivor_ids.sort_by(&:to_i)
     end
   end
 end

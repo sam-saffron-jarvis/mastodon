@@ -19,7 +19,7 @@ module Admin
     private
 
     def check
-      @check ||= Admin::ServerCheck.find_or_initialize_by(key: params[:key])
+      @check ||= Admin::ServerCheck.for_management(params[:key])
     end
   end
 end

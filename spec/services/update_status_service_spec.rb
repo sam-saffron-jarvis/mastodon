@@ -27,7 +27,7 @@ RSpec.describe UpdateStatusService do
     let(:preview_card) { Fabricate(:preview_card) }
 
     before do
-      PreviewCardsStatus.create(status: status, preview_card: preview_card)
+      PreviewCardsStatus.attach!(status: status, preview_card: preview_card)
     end
 
     it 'updates text, resets card, saves edit history' do
@@ -38,7 +38,7 @@ RSpec.describe UpdateStatusService do
           text: 'Bar',
           preview_card: be_nil
         )
-      expect(status.edits.ordered.pluck(:text)).to eq %w(Foo Bar)
+      expect(status.edits.pluck(:text)).to eq %w(Foo Bar)
     end
 
     context 'when the status has a quote' do
@@ -52,7 +52,7 @@ RSpec.describe UpdateStatusService do
             text: 'Bar',
             preview_card: be_nil
           )
-        expect(status.edits.ordered.pluck(:text)).to eq %w(Foo Bar)
+        expect(status.edits.pluck(:text)).to eq %w(Foo Bar)
       end
     end
 
@@ -68,8 +68,138 @@ RSpec.describe UpdateStatusService do
             spoiler_text: 'Bar',
             preview_card: be_nil
           )
-        expect(status.edits.ordered.pluck(:text)).to eq ['Foo', '']
+        expect(status.edits.pluck(:text)).to eq ['Foo', '']
       end
+    end
+  end
+
+  context 'with committed edits', :clean_committed_records, use_transactional_tests: false do
+    let(:status) { Fabricate(:status, text: 'Original #before', language: 'en') }
+
+    it 'commits history before recrawling, indexing mentions and distributing', :aggregate_failures do
+      status
+      expect(LinkCrawlWorker).to receive(:perform_async).with(status.id).once.ordered.and_wrap_original do |enqueue, *args|
+        on_separate_database_connection(ApplicationRecord) do
+          current = Status.find(status.id)
+          expect(current.text).to eq('Changed #after')
+          expect(current.edits.pluck(:text)).to eq(['Original #before', 'Changed #after'])
+        end
+        enqueue.call(*args)
+      end
+      expect(DistributionWorker).to receive(:perform_async).with(status.id, { 'update' => true }).once.ordered.and_call_original
+      expect(ActivityPub::StatusUpdateDistributionWorker).to receive(:perform_async).with(status.id).once.ordered.and_call_original
+
+      ApplicationRecord.transaction do
+        subject.call(status, status.account_id, text: 'Changed #after')
+        expect(status.edits.pluck(:text)).to eq(['Original #before', 'Changed #after'])
+        expect(LinkCrawlWorker).not_to have_enqueued_sidekiq_job
+        expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job
+      end
+
+      expect(status.reload.tags.map(&:name)).to eq(['after'])
+    end
+
+    it 'does not broadcast a rolled back policy change or record a text edit', :aggregate_failures do
+      original = status
+      expect(DistributionWorker).not_to receive(:perform_async)
+      expect(ActivityPub::StatusUpdateDistributionWorker).not_to receive(:perform_async)
+      expect(TriggerWebhookWorker).not_to receive(:perform_async)
+
+      ApplicationRecord.transaction do
+        policy = InteractionPolicy::POLICY_FLAGS[:followers] << 16
+        Posting::Edit.change_quote_policy!(original, policy)
+        expect(original.reload.quote_approval_policy).to eq(policy)
+        expect(original.edits).to be_empty
+        raise ActiveRecord::Rollback
+      end
+
+      expect(original.reload.quote_approval_policy).to be_zero
+    end
+
+    it 'rolls back history and media changes without emitting edit effects', :aggregate_failures do
+      original = status
+      media = Fabricate(:media_attachment, account: original.account)
+      expect(LinkCrawlWorker).not_to receive(:perform_async)
+      expect(PollExpirationNotifyWorker).not_to receive(:perform_at)
+      expect(DistributionWorker).not_to receive(:perform_async)
+      expect(ActivityPub::StatusUpdateDistributionWorker).not_to receive(:perform_async)
+      expect(TriggerWebhookWorker).not_to receive(:perform_async)
+
+      ApplicationRecord.transaction do
+        subject.call(original, original.account_id, text: 'Changed', media_ids: [media.id.to_s])
+        expect(original.edits.pluck(:text)).to eq(['Original #before', 'Changed'])
+        expect(media.reload.status_id).to eq(original.id)
+        raise ActiveRecord::Rollback
+      end
+
+      expect(original.reload.text).to eq('Original #before')
+      expect(original.edits).to be_empty
+      expect(media.reload.status_id).to be_nil
+    end
+
+    it 'does not rerun the edit or publish effects if COMMIT acknowledgment is lost', :aggregate_failures do
+      original = status
+      expect(StatusGraphQueries::LockStatus).to receive(:call).with(anything, id: original.id).once.and_call_original
+      allow(ApplicationRecord.lease_connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+        commit.call
+        raise ActiveRecord::ConnectionFailed, 'lost status edit COMMIT reply'
+      end
+      expect(LinkCrawlWorker).not_to receive(:perform_async)
+      expect(ActivityPub::StatusUpdateDistributionWorker).not_to receive(:perform_async)
+      expect(TriggerWebhookWorker).not_to receive(:perform_async)
+
+      expect { subject.call(original, original.account_id, text: 'Changed') }
+        .to raise_error(ActiveRecord::ConnectionFailed, 'lost status edit COMMIT reply')
+      expect(original.reload.text).to eq('Changed')
+      expect(original.edits.pluck(:text)).to eq(['Original #before', 'Changed'])
+    end
+
+    it 'snapshots the most recently committed version rather than a stale request object', :aggregate_failures do
+      stale_status = status
+      status_id = stale_status.id
+      on_separate_database_connection(ApplicationRecord) do
+        current = Status.find(status_id)
+        described_class.new.call(current, current.account_id, text: 'Earlier edit')
+      end
+      expect(stale_status.text).to eq('Original #before')
+
+      subject.call(stale_status, stale_status.account_id, text: 'Later edit')
+
+      expect(stale_status.reload.text).to eq('Later edit')
+      expect(stale_status.edits.pluck(:text)).to eq(['Original #before', 'Earlier edit', 'Later edit'])
+    end
+
+    it 'checks existing history without hydrating old revisions to write a new one', :aggregate_failures do
+      subject.call(status, status.account_id, text: 'First edit')
+      expect(StatusGraphQueries::StatusEditsForStatus).not_to receive(:call)
+      expect(Posting::Queries::HasEditHistory).to receive(:call).with(anything, status_id: status.id).once.and_call_original
+      expect(Posting::History).to receive(:record_in!).with(anything, anything, status, account_id: status.account_id).once.and_call_original
+
+      expect(subject.call(status, status.account_id, text: 'Second edit')).to have_attributes(text: 'Second edit')
+    end
+
+    it 'does not update or create history when a concurrent delete has discarded the loaded post', :aggregate_failures do
+      stale_status = status
+      status_id = stale_status.id
+      on_separate_database_connection(ApplicationRecord) { Posting::Delete.call(Status.find(status_id), redraft: true) }
+
+      expect { subject.call(stale_status, stale_status.account_id, text: 'Must not return') }
+        .to raise_error(Mastodon::Persistence::RecordNotFound)
+      removed = Status.find_including_discarded!(status_id)
+      expect(removed).to have_attributes(text: 'Original #before', discarded?: true)
+      expect(removed.edits).to be_empty
+      expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job
+    end
+
+    it 'rejects media owned by another account without changing the post or history', :aggregate_failures do
+      other_media = Fabricate(:media_attachment)
+
+      expect { subject.call(status, status.account_id, text: 'Changed', media_ids: [other_media.id.to_s]) }
+        .to raise_error(Mastodon::ValidationError, /#{other_media.id}/)
+      expect(status.reload.text).to eq('Original #before')
+      expect(status.edits).to be_empty
+      expect(other_media.reload.status_id).to be_nil
+      expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job
     end
   end
 
@@ -78,7 +208,7 @@ RSpec.describe UpdateStatusService do
     let(:preview_card) { Fabricate(:preview_card) }
 
     before do
-      PreviewCardsStatus.create(status: status, preview_card: preview_card)
+      PreviewCardsStatus.attach!(status: status, preview_card: preview_card)
     end
 
     it 'updates content warning and saves history' do
@@ -86,7 +216,7 @@ RSpec.describe UpdateStatusService do
 
       expect(status.reload.spoiler_text)
         .to eq 'Bar'
-      expect(status.edits.ordered.pluck(:text, :spoiler_text))
+      expect(status.edits.pluck(:text, :spoiler_text))
         .to eq [['Foo', ''], ['Foo', 'Bar']]
     end
   end
@@ -97,7 +227,7 @@ RSpec.describe UpdateStatusService do
     let!(:attached_media_attachment) { Fabricate(:media_attachment, account: status.account) }
 
     before do
-      status.media_attachments << detached_media_attachment
+      status.attach_media(detached_media_attachment)
     end
 
     it 'updates media attachments, handles attachments, saves history' do
@@ -109,7 +239,7 @@ RSpec.describe UpdateStatusService do
         .to eq status.id
       expect(attached_media_attachment.reload.status_id)
         .to eq status.id
-      expect(status.edits.ordered.pluck(:ordered_media_attachment_ids))
+      expect(status.edits.pluck(:ordered_media_attachment_ids))
         .to eq [[detached_media_attachment.id], [attached_media_attachment.id]]
     end
   end
@@ -119,7 +249,7 @@ RSpec.describe UpdateStatusService do
     let!(:media_attachment) { Fabricate(:media_attachment, account: status.account, description: 'Old description') }
 
     before do
-      status.media_attachments << media_attachment
+      status.attach_media(media_attachment)
     end
 
     it 'does not detach media attachment, updates description, and saves history' do
@@ -130,7 +260,7 @@ RSpec.describe UpdateStatusService do
           status_id: status.id,
           description: 'New description'
         )
-      expect(status.edits.ordered.map { |edit| edit.ordered_media_attachments.map(&:description) })
+      expect(status.edits.map { |edit| edit.ordered_media_attachments.map(&:description) })
         .to eq [['Old description'], ['New description']]
     end
   end
@@ -142,7 +272,8 @@ RSpec.describe UpdateStatusService do
     let!(:voter) { Fabricate(:account) }
 
     before do
-      status.update(poll: poll)
+      status.poll = poll
+      Posting::Revision.commit!(status)
       VoteService.new.call(voter, poll, [0])
     end
 
@@ -157,10 +288,9 @@ RSpec.describe UpdateStatusService do
           votes_count: 0,
           cached_tallies: [0, 0, 0]
         )
-      expect(poll.votes.count)
-        .to eq(0)
+      expect(poll.votes_exist?).to be false
 
-      expect(status.edits.ordered.pluck(:poll_options))
+      expect(status.edits.pluck(:poll_options))
         .to eq [%w(Foo Bar), %w(Bar Baz Foo)]
 
       expect(PollExpirationNotifyWorker)

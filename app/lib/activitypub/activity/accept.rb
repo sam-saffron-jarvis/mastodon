@@ -20,17 +20,19 @@ class ActivityPub::Activity::Accept < ActivityPub::Activity
 
     return if target_account.nil? || !target_account.local?
 
-    follow_request = FollowRequest.find_by(account: target_account, target_account: @account)
+    follow_request = FollowRequests.find_pair(target_account.id, @account.id)
     accept_follow!(follow_request)
   end
 
   def accept_follow!(request)
     return if request.nil?
 
-    is_first_follow = !request.target_account.followers.local.exists?
-    request.authorize!
+    is_first_follow = Relationships::Follows::Audience.local_follower(request.target_account_id).nil?
+    return unless FollowRequests.authorize!(request)
 
-    RemoteAccountRefreshWorker.perform_async(request.target_account_id) if is_first_follow
+    if is_first_follow
+      ApplicationRecord.current_transaction.after_commit { RemoteAccountRefreshWorker.perform_async(request.target_account_id) }
+    end
   end
 
   def accept_feature_request!
@@ -46,12 +48,14 @@ class ActivityPub::Activity::Accept < ActivityPub::Activity
 
   def accept_quote!(quote)
     approval_uri = value_or_id(first_of_value(@json['result']))
-    return if unsupported_uri_scheme?(approval_uri) || non_matching_uri_hosts?(approval_uri, @account.uri) || quote.quoted_account != @account || !quote.status.local? || !quote.pending?
+    return if unsupported_uri_scheme?(approval_uri) || non_matching_uri_hosts?(approval_uri, @account.uri) || quote.quoted_account != @account || !quote.status&.local? || !quote.pending?
 
     # NOTE: we are not going through `ActivityPub::VerifyQuoteService` as the `Accept` is as authoritative
     # as the stamp, but this means we are not checking the stamp, which may lead to inconsistencies
     # in case of an implementation bug
-    quote.update!(state: :accepted, approval_uri: approval_uri)
+    quote.state = :accepted
+    quote.approval_uri = approval_uri
+    quote.save!
 
     DistributionWorker.perform_async(quote.status_id, { 'update' => true })
     ActivityPub::StatusUpdateDistributionWorker.perform_async(quote.status_id, { 'updated_at' => Time.now.utc.iso8601 })
@@ -62,7 +66,7 @@ class ActivityPub::Activity::Accept < ActivityPub::Activity
   end
 
   def relay
-    @relay ||= Relay.find_by(follow_activity_id: object_uri) unless object_uri.nil?
+    @relay ||= Relay.for_follow_activity(object_uri) unless object_uri.nil?
   end
 
   def relay_follow?

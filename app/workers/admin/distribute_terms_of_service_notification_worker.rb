@@ -7,16 +7,16 @@ class Admin::DistributeTermsOfServiceNotificationWorker
   def build_enumerator(terms_of_service_id, cursor:)
     @terms_of_service = TermsOfService.find(terms_of_service_id)
 
-    active_record_batches_enumerator(@terms_of_service.scope_for_notification, cursor:)
-  rescue ActiveRecord::RecordNotFound
+    InstanceTerms::Distribution.batches(@terms_of_service, cursor:)
+  rescue Mastodon::Persistence::RecordNotFound
     nil
   end
 
   def each_iteration(batch_of_users, _terms_of_service_id)
-    push_bulk_mailer(UserMailer, :terms_of_service_changed, batch_of_users.map { |user| [user, @terms_of_service] })
+    push_bulk_mailer(UserMailer, :terms_of_service_changed, batch_of_users.map { |id| [id, @terms_of_service.id] })
   end
 
   def on_start
-    @terms_of_service.scope_for_interstitial.in_batches.update_all(require_tos_interstitial: true)
+    @terms_of_service.require_interstitial!
   end
 end

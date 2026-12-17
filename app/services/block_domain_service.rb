@@ -6,6 +6,7 @@ class BlockDomainService < BaseService
   def call(domain_block, update: false)
     @domain_block = domain_block
     @domain_block_event = nil
+    @accounts = DomainBlockAccounts.new(domain_block)
 
     process_domain_block!
     process_retroactive_updates! if update
@@ -16,10 +17,8 @@ class BlockDomainService < BaseService
 
   def process_retroactive_updates!
     # If the domain block severity has been changed, undo the appropriate limitations
-    scope = Account.by_domain_and_subdomains(domain_block.domain)
-
-    scope.where(silenced_at: domain_block.created_at).in_batches.update_all(silenced_at: nil) unless domain_block.silence?
-    scope.where(suspended_at: domain_block.created_at).in_batches.update_all(suspended_at: nil, suspension_origin: nil) unless domain_block.suspend?
+    @accounts.apply(DomainBlockQueries::UnsilenceAccounts) unless domain_block.silence?
+    @accounts.apply(DomainBlockQueries::UnsuspendAccounts) unless domain_block.suspend?
   end
 
   def process_domain_block!
@@ -38,13 +37,13 @@ class BlockDomainService < BaseService
   end
 
   def silence_accounts!
-    blocked_domain_accounts.without_silenced.in_batches.update_all(silenced_at: @domain_block.created_at)
+    @accounts.apply(DomainBlockQueries::SilenceAccounts)
   end
 
   def suspend_accounts!
-    blocked_domain_accounts.without_suspended.in_batches.update_all(suspended_at: @domain_block.created_at, suspension_origin: :local)
+    @accounts.apply(DomainBlockQueries::SuspendAccounts)
 
-    blocked_domain_accounts.where(suspended_at: @domain_block.created_at).reorder(nil).find_each do |account|
+    @accounts.each_suspended do |account|
       DeleteAccountService.new.call(account, reserve_username: true, suspended_at: @domain_block.created_at, relationship_severance_event: domain_block_event)
     end
   end
@@ -52,11 +51,10 @@ class BlockDomainService < BaseService
   def notify_of_severed_relationships!
     return if @domain_block_event.nil?
 
-    # find_in_batches and perform_bulk both default to batches of 1000
-    @domain_block_event.affected_local_accounts.reorder(nil).find_in_batches do |accounts|
-      notification_jobs_args = accounts.map do |account|
-        event = AccountRelationshipSeveranceEvent.create!(account:, relationship_severance_event: @domain_block_event)
-        [account.id, event.id, 'AccountRelationshipSeveranceEvent', 'severed_relationships']
+    @domain_block_event.each_affected_account_id_batch do |account_ids|
+      notification_jobs_args = account_ids.map do |account_id|
+        event = AccountRelationshipSeveranceEvent.record_for_account!(account_id:, relationship_severance_event_id: @domain_block_event.id)
+        [account_id, event.id, 'AccountRelationshipSeveranceEvent', 'severed_relationships']
       end
 
       LocalNotificationWorker.perform_bulk(notification_jobs_args)
@@ -68,10 +66,6 @@ class BlockDomainService < BaseService
   end
 
   def domain_block_event
-    @domain_block_event ||= RelationshipSeveranceEvent.create!(type: :domain_block, target_name: blocked_domain)
-  end
-
-  def blocked_domain_accounts
-    Account.by_domain_and_subdomains(blocked_domain)
+    @domain_block_event ||= RelationshipSeveranceEvent.record_domain_block!(blocked_domain, initiated_by_account: false)
   end
 end

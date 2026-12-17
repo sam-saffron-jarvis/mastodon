@@ -91,7 +91,7 @@ module ApplicationHelper
 
   def label_for_scope(scope)
     safe_join [
-      tag.samp(scope, class: { 'scope-danger' => SessionActivation::DEFAULT_SCOPES.include?(scope.to_s) }),
+      tag.samp(scope, class: { 'scope-danger' => BrowserSessions::DEFAULT_SCOPES.include?(scope.to_s) }),
       tag.span(t("doorkeeper.scopes.#{scope}"), class: :hint),
     ]
   end
@@ -191,9 +191,9 @@ module ApplicationHelper
   def html_classes
     output = []
     output << content_for(:html_classes)
-    output << 'system-font' if current_account&.user&.setting_system_font_ui
-    output << 'custom-scrollbars' unless current_account&.user&.setting_system_scrollbars_ui
-    output << (current_account&.user&.setting_reduce_motion ? 'reduce-motion' : 'no-reduce-motion')
+    output << 'system-font' if current_account&.user&.settings&.[]('web.use_system_font')
+    output << 'custom-scrollbars' unless current_account&.user&.settings&.[]('web.use_system_scrollbars')
+    output << (current_account&.user&.settings&.[]('web.reduce_motion') ? 'reduce-motion' : 'no-reduce-motion')
     output << 'rtl' if locale_direction == 'rtl'
     output.compact_blank.join(' ')
   end
@@ -237,8 +237,8 @@ module ApplicationHelper
     state_params[:visibility] = params[:visibility] if permit_visibilities.include? params[:visibility]
 
     if user_signed_in? && current_user.functional?
-      state_params[:settings]          = state_params[:settings].merge(Web::Setting.find_by(user: current_user)&.data || {})
-      state_params[:push_subscription] = current_account.user.web_push_subscription(current_session)
+      state_params[:settings]          = state_params[:settings].merge(WebSettings.fetch(current_user) || {})
+      state_params[:push_subscription] = current_session&.web_push_subscription
       state_params[:current_account]   = current_account
       state_params[:token]             = current_session.token
       state_params[:admin]             = Account.find_local(Setting.site_contact_username.strip.gsub(/\A@/, ''))
@@ -249,7 +249,7 @@ module ApplicationHelper
       state_params[:moved_to_account] = current_account.moved_to_account
     end
 
-    state_params[:owner] = Account.local.without_suspended.without_internal.first if single_user_mode?
+    state_params[:owner] = Account.single_user_owner if single_user_mode?
 
     json = ActiveModelSerializers::SerializableResource.new(InitialStatePresenter.new(state_params), serializer: InitialStateSerializer).to_json
     # rubocop:disable-next Rails/OutputSafety
@@ -281,10 +281,6 @@ module ApplicationHelper
 
   def copyable_input(options = {})
     tag.input(type: :text, maxlength: 999, spellcheck: false, readonly: true, **options)
-  end
-
-  def recent_tag_users(tag)
-    tag.statuses.public_visibility.joins(:account).merge(Account.without_suspended.without_silenced).includes(:account).limit(3).map(&:account)
   end
 
   def recent_tag_usage(tag)

@@ -2,8 +2,8 @@
 
 require 'rails_helper'
 
-RSpec.describe Account::Search do
-  describe '.search_for' do
+RSpec.describe AccountSearch::Database do
+  describe 'anonymous database search' do
     before do
       _missing = Fabricate(
         :account,
@@ -22,7 +22,7 @@ RSpec.describe Account::Search do
         suspended: true
       )
 
-      results = Account.search_for('username')
+      results = described_class.search('username')
       expect(results).to eq []
     end
 
@@ -35,7 +35,7 @@ RSpec.describe Account::Search do
 
       match.user.update(approved: false)
 
-      results = Account.search_for('username')
+      results = described_class.search('username')
       expect(results).to eq []
     end
 
@@ -48,7 +48,7 @@ RSpec.describe Account::Search do
 
       match.user.update(confirmed_at: nil)
 
-      results = Account.search_for('username')
+      results = described_class.search('username')
       expect(results).to eq []
     end
 
@@ -60,7 +60,7 @@ RSpec.describe Account::Search do
         domain: 'example.com'
       )
 
-      results = Account.search_for('A?l\i:c e')
+      results = described_class.search('A?l\i:c e')
       expect(results).to eq [match]
     end
 
@@ -72,7 +72,7 @@ RSpec.describe Account::Search do
         domain: 'example.com'
       )
 
-      results = Account.search_for('display')
+      results = described_class.search('display')
       expect(results).to eq [match]
     end
 
@@ -84,7 +84,7 @@ RSpec.describe Account::Search do
         domain: 'example.com'
       )
 
-      results = Account.search_for('username')
+      results = described_class.search('username')
       expect(results).to eq [match]
     end
 
@@ -96,20 +96,20 @@ RSpec.describe Account::Search do
         domain: 'example.com'
       )
 
-      results = Account.search_for('example')
+      results = described_class.search('example')
       expect(results).to eq [match]
     end
 
     it 'limits via constant by default' do
-      stub_const('Account::Search::DEFAULT_LIMIT', 1)
+      stub_const('AccountSearch::Database::DEFAULT_LIMIT', 1)
       2.times.each { Fabricate(:account, display_name: 'Display Name') }
-      results = Account.search_for('display')
+      results = described_class.search('display')
       expect(results.size).to eq 1
     end
 
     it 'accepts arbitrary limits' do
       2.times.each { Fabricate(:account, display_name: 'Display Name') }
-      results = Account.search_for('display', limit: 1)
+      results = described_class.search('display', limit: 1)
       expect(results.size).to eq 1
     end
 
@@ -119,12 +119,12 @@ RSpec.describe Account::Search do
         { display_name: 'Display Name', username: 'username', domain: 'example.com' },
       ].map(&method(:Fabricate).curry(2).call(:account))
 
-      results = Account.search_for('username')
+      results = described_class.search('username')
       expect(results).to eq matches
     end
   end
 
-  describe '.advanced_search_for' do
+  describe 'database search with a viewer' do
     let(:account) { Fabricate(:account) }
 
     context 'when limiting search to followed accounts' do
@@ -137,7 +137,7 @@ RSpec.describe Account::Search do
         )
         account.follow!(match)
 
-        results = Account.advanced_search_for('A?l\i:c e', account, limit: 10, following: true)
+        results = described_class.for_viewer('A?l\i:c e', viewer_id: account.id, limit: 10, following: true)
         expect(results).to eq [match]
       end
 
@@ -149,7 +149,7 @@ RSpec.describe Account::Search do
           domain: 'example.com'
         )
 
-        results = Account.advanced_search_for('A?l\i:c e', account, limit: 10, following: true)
+        results = described_class.for_viewer('A?l\i:c e', viewer_id: account.id, limit: 10, following: true)
         expect(results).to eq []
       end
 
@@ -162,7 +162,7 @@ RSpec.describe Account::Search do
           suspended: true
         )
 
-        results = Account.advanced_search_for('username', account, limit: 10, following: true)
+        results = described_class.for_viewer('username', viewer_id: account.id, limit: 10, following: true)
         expect(results).to eq []
       end
 
@@ -175,7 +175,7 @@ RSpec.describe Account::Search do
 
         match.user.update(approved: false)
 
-        results = Account.advanced_search_for('username', account, limit: 10, following: true)
+        results = described_class.for_viewer('username', viewer_id: account.id, limit: 10, following: true)
         expect(results).to eq []
       end
 
@@ -188,7 +188,7 @@ RSpec.describe Account::Search do
 
         match.user.update(confirmed_at: nil)
 
-        results = Account.advanced_search_for('username', account, limit: 10, following: true)
+        results = described_class.for_viewer('username', viewer_id: account.id, limit: 10, following: true)
         expect(results).to eq []
       end
     end
@@ -202,7 +202,7 @@ RSpec.describe Account::Search do
         suspended: true
       )
 
-      results = Account.advanced_search_for('username', account)
+      results = described_class.for_viewer('username', viewer_id: account.id)
       expect(results).to eq []
     end
 
@@ -215,7 +215,7 @@ RSpec.describe Account::Search do
 
       match.user.update(approved: false)
 
-      results = Account.advanced_search_for('username', account)
+      results = described_class.for_viewer('username', viewer_id: account.id)
       expect(results).to eq []
     end
 
@@ -228,7 +228,7 @@ RSpec.describe Account::Search do
 
       match.user.update(confirmed_at: nil)
 
-      results = Account.advanced_search_for('username', account)
+      results = described_class.for_viewer('username', viewer_id: account.id)
       expect(results).to eq []
     end
 
@@ -240,20 +240,20 @@ RSpec.describe Account::Search do
         domain: 'example.com'
       )
 
-      results = Account.advanced_search_for('A?l\i:c e', account)
+      results = described_class.for_viewer('A?l\i:c e', viewer_id: account.id)
       expect(results).to eq [match]
     end
 
     it 'limits result count by default value' do
-      stub_const('Account::Search::DEFAULT_LIMIT', 1)
+      stub_const('AccountSearch::Database::DEFAULT_LIMIT', 1)
       2.times { Fabricate(:account, display_name: 'Display Name') }
-      results = Account.advanced_search_for('display', account)
+      results = described_class.for_viewer('display', viewer_id: account.id)
       expect(results.size).to eq 1
     end
 
     it 'accepts arbitrary limits' do
       2.times { Fabricate(:account, display_name: 'Display Name') }
-      results = Account.advanced_search_for('display', account, limit: 1)
+      results = described_class.for_viewer('display', viewer_id: account.id, limit: 1)
       expect(results.size).to eq 1
     end
 
@@ -262,9 +262,11 @@ RSpec.describe Account::Search do
       followed_match = Fabricate(:account, username: 'Matcher')
       Fabricate(:follow, account: account, target_account: followed_match)
 
-      results = Account.advanced_search_for('match', account)
+      results = described_class.for_viewer('match', viewer_id: account.id)
       expect(results).to eq [followed_match, match]
-      expect(results.first.rank).to be > results.last.rank
+      expect(described_class.for_viewer('match', viewer_id: account.id, limit: 1, offset: 1)).to eq([match])
+      ranks = Account.read { |db| AccountSearch::Queries::ViewerMatches.call(db, id: account.id, tsquery: 'match:*', limit: 2, offset: 0).map(&:rank) }
+      expect(ranks.first).to be > ranks.last
     end
   end
 end

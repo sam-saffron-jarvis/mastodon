@@ -4,10 +4,10 @@ if Rails.env.development?
   domain = ENV['LOCAL_DOMAIN'] || Rails.configuration.x.local_domain
   domain = domain.gsub(/:\d+$/, '')
 
-  admin = Account.where(username: 'admin').first_or_initialize(username: 'admin')
+  admin = Account.find_local('admin') || Account.new(username: 'admin')
   admin.save(validate: false)
 
-  user = User.where(email: "admin@#{domain}").first_or_initialize(
+  user = User.find_by(email: "admin@#{domain}") || User.new(
     email: "admin@#{domain}",
     password: 'mastodonadmin',
     password_confirmation: 'mastodonadmin',

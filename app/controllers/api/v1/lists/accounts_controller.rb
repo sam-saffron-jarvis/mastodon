@@ -10,32 +10,24 @@ class Api::V1::Lists::AccountsController < Api::BaseController
   after_action :insert_pagination_headers, only: :show
 
   def show
-    @accounts = load_accounts
+    @accounts = Lists::Membership.visible_accounts(@list.id, limit: (limit_param(DEFAULT_ACCOUNTS_LIMIT) unless unlimited?), max_id: params[:max_id], since_id: params[:since_id])
     render json: @accounts, each_serializer: REST::AccountSerializer
   end
 
   def create
-    AddAccountsToListService.new.call(@list, Account.find(account_ids))
+    Lists::ManageMembers.add!(@list, Account.find(account_ids))
     render_empty
   end
 
   def destroy
-    RemoveAccountsFromListService.new.call(@list, Account.where(id: account_ids))
+    Lists::ManageMembers.remove!(@list, account_ids)
     render_empty
   end
 
   private
 
   def set_list
-    @list = List.where(account: current_account).find(params[:list_id])
-  end
-
-  def load_accounts
-    if unlimited?
-      @list.accounts.without_suspended.includes(:account_stat, :user).all
-    else
-      @list.accounts.without_suspended.includes(:account_stat, :user).paginate_by_max_id(limit_param(DEFAULT_ACCOUNTS_LIMIT), params[:max_id], params[:since_id])
-    end
+    @list = Lists::List.find_owned!(current_user.account_id, params[:list_id])
   end
 
   def account_ids

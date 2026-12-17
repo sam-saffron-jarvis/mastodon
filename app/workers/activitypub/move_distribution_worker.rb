@@ -7,24 +7,32 @@ class ActivityPub::MoveDistributionWorker
   sidekiq_options queue: 'push'
 
   def perform(migration_id)
-    @migration = AccountMigration.find(migration_id)
-    @account   = @migration.account
+    @migration = AccountMigration.delivery_record(migration_id)
+    return true unless @migration
+
+    @account = @migration.account
 
     ActivityPub::DeliveryWorker.push_bulk(inboxes, limit: 1_000) do |inbox_url|
       [signed_payload, @account.id, inbox_url]
     end
 
-    ActivityPub::DeliveryWorker.push_bulk(Relay.enabled.for_account(@account.id).pluck(:inbox_url)) do |inbox_url|
+    ActivityPub::DeliveryWorker.push_bulk(Relay.delivery_inboxes(@account.id)) do |inbox_url|
       [signed_payload, @account.id, inbox_url]
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 
   private
 
   def inboxes
-    @inboxes ||= (@migration.account.followers.inboxes + @migration.account.blocked_by.inboxes).uniq
+    @inboxes ||= begin
+      urls = Account.read do |db|
+        MoveDistributionQueries::FollowerInboxes.call(db, account_id: @account.id) +
+          MoveDistributionQueries::BlockerInboxes.call(db, account_id: @account.id)
+      end.uniq
+      DeliveryFailureTracker.without_unavailable(urls)
+    end
   end
 
   def signed_payload

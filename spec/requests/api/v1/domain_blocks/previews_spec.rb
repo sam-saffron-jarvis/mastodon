@@ -7,7 +7,7 @@ RSpec.describe 'Domain Blocks Previews API' do
   let(:token)   { Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: scopes) }
   let(:scopes)  { 'write:blocks' }
   let(:headers) { { 'Authorization' => "Bearer #{token.token}" } }
-  let(:account) { Fabricate(:account, user: user) }
+  let(:account) { user.account }
 
   describe 'GET /api/v1/domain_blocks/preview' do
     subject { get '/api/v1/domain_blocks/preview', params: { domain: domain }, headers: headers }
@@ -32,5 +32,23 @@ RSpec.describe 'Domain Blocks Previews API' do
         .to include(followers_count: 1)
         .and include(following_count: 1)
     end
+  end
+
+  it 'counts only exact-domain follows in each direction, excluding pending deletions' do
+    actor = user.account
+    exact = Fabricate(:account, domain: 'host.example')
+    suspended = Fabricate(:account, domain: 'host.example', suspended: true)
+    deleting = Fabricate(:account, domain: 'host.example', requested_deletion: true)
+    subdomain = Fabricate(:account, domain: 'sub.host.example')
+    actor.follow!(exact)
+    actor.follow!(suspended)
+    actor.follow!(deleting)
+    deleting.follow!(actor)
+    subdomain.follow!(actor)
+
+    get '/api/v1/domain_blocks/preview', params: { domain: 'HOST.Example/' }, headers: headers
+
+    expect(response).to have_http_status(:ok)
+    expect(response.parsed_body).to include(following_count: 2, followers_count: 0)
   end
 end

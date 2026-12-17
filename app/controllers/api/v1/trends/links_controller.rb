@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::Trends::LinksController < Api::BaseController
+  include Api::RequestTokenSnapshot
+
   vary_by 'Authorization, Accept-Language'
 
   before_action :set_links
@@ -16,22 +18,24 @@ class Api::V1::Trends::LinksController < Api::BaseController
 
   private
 
+  def request_snapshot_allowed?
+    NativeApiAuth.trending_links_request?(request)
+  end
+
   def enabled?
     Setting.trends
   end
 
   def set_links
     @links = if enabled?
-               links_from_trends.offset(offset_param).limit(limit_param(DEFAULT_LINKS_LIMIT))
+               links_from_trends(limit: limit_param(DEFAULT_LINKS_LIMIT), offset: offset_param)
              else
                []
              end
   end
 
-  def links_from_trends
-    scope = Trends.links.query.allowed.in_locale(content_locale)
-    scope = scope.filtered_for(current_account) if user_signed_in?
-    scope
+  def links_from_trends(limit:, offset:)
+    Trends.links.public_page(limit:, offset:, account: (current_account if user_signed_in?), locale: content_locale)
   end
 
   def next_path

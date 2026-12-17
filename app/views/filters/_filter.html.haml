@@ -1,39 +1,40 @@
-.filters-list__item{ class: [filter.expired? && 'expired'] }
-  = link_to edit_filter_path(filter), class: 'filters-list__item__title' do
+- expired = filter.expires_at.present? && filter.expires_at < Time.now.utc
+.filters-list__item{ class: [expired && 'expired'] }
+  = link_to edit_filter_path(filter.id), class: 'filters-list__item__title' do
     = filter.title
 
-    - if filter.expires?
+    - if filter.expires_at.present?
       .expiration{ title: t('filters.index.expires_on', date: l(filter.expires_at)) }
-        - if filter.expired?
+        - if expired
           = t('invites.expired')
         - else
           = t('filters.index.expires_in', distance: distance_of_time_in_words_to_now(filter.expires_at))
 
   .filters-list__item__permissions
     %ul.permissions-list
-      - unless filter.keywords.empty?
+      - if filter.keyword_count.positive?
         %li.permissions-list__item
           .permissions-list__item__icon
             = material_symbol('format_paragraph')
           .permissions-list__item__text
             .permissions-list__item__text__title
-              = t('filters.index.keywords', count: filter.keywords.size)
+              = t('filters.index.keywords', count: filter.keyword_count)
             .permissions-list__item__text__type
-              = filter_keywords(filter)
-      - unless filter.statuses.empty?
+              = filter_keyword_preview(filter.keyword_preview, count: filter.keyword_count)
+      - if filter.status_count.positive?
         %li.permissions-list__item
           .permissions-list__item__icon
             = material_symbol('chat')
           .permissions-list__item__text
             .permissions-list__item__text__title
-              = t('filters.index.statuses', count: filter.statuses.size)
+              = t('filters.index.statuses', count: filter.status_count)
             .permissions-list__item__text__type
-              = t('filters.index.statuses_long', count: filter.statuses.size)
+              = t('filters.index.statuses_long', count: filter.status_count)
 
   .filters-list__item__action-bar
     .filters-list__item__meta
       = t('filters.index.contexts', contexts: filter.context.map { |context| I18n.t("filters.contexts.#{context}") }.join(', '))
 
     .filters-list__item__actions
-      = table_link_to 'edit', t('filters.edit.title'), edit_filter_path(filter)
-      = table_link_to 'close', t('filters.index.delete'), filter_path(filter), method: :delete, data: { confirm: t('admin.accounts.are_you_sure') }
+      = table_link_to 'edit', t('filters.edit.title'), edit_filter_path(filter.id)
+      = table_link_to 'close', t('filters.index.delete'), filter_path(filter.id), method: :delete, data: { confirm: t('admin.accounts.are_you_sure') }

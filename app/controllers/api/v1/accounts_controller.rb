@@ -12,10 +12,10 @@ class Api::V1::AccountsController < Api::BaseController
 
   before_action :require_user!, except: [:index, :show, :create]
   before_action :require_client_credentials!, only: [:create]
-  before_action :set_account, except: [:index, :create]
+  before_action :set_account, except: [:index, :create, :show]
   before_action :set_accounts, only: [:index]
-  before_action :check_account_approval, except: [:index, :create]
-  before_action :check_account_confirmation, except: [:index, :create]
+  before_action :check_account_approval, except: [:index, :create, :show]
+  before_action :check_account_confirmation, except: [:index, :create, :show]
   before_action :check_enabled_registrations, only: [:create]
   before_action :check_accounts_limit, only: [:index]
   before_action :check_following_self, only: [:follow]
@@ -31,6 +31,9 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def show
+    @account = AccountProfiles::Profile.find!(params[:id])
+    check_account_approval
+    check_account_confirmation
     cache_if_unauthenticated!
     render json: @account, serializer: REST::AccountSerializer
   end
@@ -43,12 +46,12 @@ class Api::V1::AccountsController < Api::BaseController
 
     self.response_body = response.body.to_json
     self.status        = response.status
-  rescue ActiveRecord::RecordInvalid => e
+  rescue Mastodon::Persistence::RecordInvalid => e
     render json: ValidationErrorFormatter.new(e, 'account.username': :username, 'invite_request.text': :reason).as_json, status: 422
   end
 
   def follow
-    follow  = FollowService.new.call(current_user.account, @account, reblogs: params.key?(:reblogs) ? truthy_param?(:reblogs) : nil, notify: params.key?(:notify) ? truthy_param?(:notify) : nil, languages: params.key?(:languages) ? params[:languages] : nil, with_rate_limit: true, ref: params[:ref])
+    follow  = follow_account
     options = @account.locked? || current_user.account.silenced? ? {} : { following_map: { @account.id => { reblogs: follow.show_reblogs?, notify: follow.notify?, languages: follow.languages } }, requested_map: { @account.id => false } }
 
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships(**options)
@@ -86,20 +89,57 @@ class Api::V1::AccountsController < Api::BaseController
 
   private
 
+  def doorkeeper_token
+    return @doorkeeper_token if @native_account_action_auth
+    return super if defined?(@doorkeeper_token)
+    return account_action_token { super } if action_name.in?(%w(mute unmute block unblock))
+
+    super
+  end
+
+  def account_action_token
+    return yield unless NativeApiAuth.request_snapshot_present?(request) && NativeAccountActionAuth.request?(request)
+
+    snapshot = NativeApiAuth.request_snapshot(request, path: request.path_info)
+    return yield unless snapshot
+
+    @native_account_action_auth = true
+    @native_api_auth_lookup = snapshot.lookup(status_create: true)
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def track_access_token_last_use(token)
+    return NativeApiAuth.track_guarded_last_use(token, request) if @native_account_action_auth && token.resource_owner_id
+
+    super
+  end
+
+  def follow_account
+    FollowService.new.call(
+      current_user.account,
+      @account,
+      reblogs: params.key?(:reblogs) ? truthy_param?(:reblogs) : nil,
+      notify: params.key?(:notify) ? truthy_param?(:notify) : nil,
+      languages: params[:languages],
+      with_rate_limit: true,
+      ref: params[:ref]
+    )
+  end
+
   def set_account
-    @account = Account.without_requested_deletion.find(params[:id])
+    @account = Account.find_not_deleted!(params[:id])
   end
 
   def set_accounts
-    @accounts = Account.where(id: account_ids).without_unapproved.without_requested_deletion
+    @accounts = AccountProfiles::Profile.visible_by_ids(account_ids)
   end
 
   def check_account_approval
-    raise(ActiveRecord::RecordNotFound) if @account.local? && @account.user_pending?
+    raise(Mastodon::Persistence::RecordNotFound) if @account.local? && @account.user_pending?
   end
 
   def check_account_confirmation
-    raise(ActiveRecord::RecordNotFound) if @account.local? && !@account.user_confirmed?
+    raise(Mastodon::Persistence::RecordNotFound) if @account.local? && !@account.user_confirmed?
   end
 
   def check_accounts_limit
@@ -127,7 +167,7 @@ class Api::V1::AccountsController < Api::BaseController
   end
 
   def invite
-    Invite.find_by(code: params[:invite_code]) if params[:invite_code].present?
+    Invite.lookup_code(params[:invite_code]) if params[:invite_code].present?
   end
 
   def check_enabled_registrations

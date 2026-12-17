@@ -64,7 +64,7 @@ RSpec.describe '/api/v1/accounts' do
       let(:other_account) { Fabricate(:account) }
 
       before do
-        other_account.mark_deleted!
+        AccountLifecycle::Availability.request_deletion!(other_account)
         get "/api/v1/accounts/#{other_account.id}"
       end
 

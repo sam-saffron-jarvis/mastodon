@@ -142,14 +142,18 @@ RSpec.describe Collection do
     context 'when called multiple times' do
       let(:account) { subject.account }
 
-      it 'memoizes results' do
-        subject.items_for.to_a
+      it 'memoizes accepted and owner-visible results separately', :aggregate_failures do
+        first_reads = capture_notifications('sql.qsql') do
+          expect(subject.items_for).to match_array(accepted_items)
+          expect(subject.items_for(account)).to match_array(accepted_items + [pending_item])
+        end
+        expect(first_reads.count { |event| event.payload[:label] == 'FeaturedCollections::Queries::CollectionItemsFor' }).to eq(2)
 
-        expect { subject.items_for.to_a }.to_not execute_queries
-
-        expect { subject.items_for(account).to_a }.to execute_queries
-
-        expect { subject.items_for(account).to_a }.to_not execute_queries
+        repeat_reads = capture_notifications('sql.qsql') do
+          expect(subject.items_for).to match_array(accepted_items)
+          expect(subject.items_for(account)).to match_array(accepted_items + [pending_item])
+        end
+        expect(repeat_reads).to be_empty
       end
     end
   end
@@ -239,7 +243,49 @@ RSpec.describe Collection do
     it 'removes the collection and all notifications that reference it' do
       expect { collection.destroy }
         .to change(described_class, :count).by(-1)
-        .and change(Notification, :count).by(-2)
+        .and change { Notifications.count }.by(-2)
+    end
+
+    it 'rolls back dependent notification deletes when the collection delete fails' do
+      collection
+      allow(FeaturedCollections::Queries::DeleteCollection).to receive(:call).and_wrap_original do |query, db, **binds|
+        query.call(db, **binds)
+        raise 'collection delete failed'
+      end
+
+      expect { expect { collection.destroy }.to raise_error('collection delete failed') }.not_to change { Notifications.count }
+      expect(Collection.find(collection.id)).to eq(collection)
+    end
+  end
+
+  describe 'featured collection boundaries' do
+    it 'restricts ID and URI lookups to the supplied owner' do
+      collection = Fabricate(:remote_collection)
+      stranger = Fabricate(:account)
+      expect(Collection.find_owned!(account_id: collection.account_id, id: collection.id)).to eq(collection)
+      expect { Collection.find_owned!(account_id: stranger.id, id: collection.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(Collection.owned_by_uri(account_id: stranger.id, uri: collection.uri)).to be_nil
+    end
+
+    it 'does not reveal hidden rows through next page links' do
+      owner = Fabricate(:account)
+      Fabricate(:collection, account: owner, discoverable: false)
+      visible = Fabricate(:collection, account: owner)
+      page = FeaturedCollections::Page.owned(account_id: owner.id, public_only: true, offset: 0, limit: 1)
+      expect(page.records).to eq([visible])
+      expect(page.more).to be(false)
+      expect(FeaturedCollections::Page.owned(account_id: owner.id, public_only: false, offset: 0, limit: 1).more).to be(true)
+    end
+
+    it 'does not mix up the curator, the featured account and the accepted member' do
+      item = Fabricate(:collection_item)
+      owner = item.collection.account_id
+      expect(CollectionItem.find_curated!(account_id: owner, id: item.id)).to eq(item)
+      expect(CollectionItem.find_accepted!(account_id: item.account_id, id: item.id)).to eq(item)
+      expect { CollectionItem.find_accepted!(account_id: owner, id: item.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect { Fabricate(:collection).collection_items.fetch!(item.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      item.update!(state: :pending)
+      expect { CollectionItem.find_accepted!(account_id: item.account_id, id: item.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
     end
   end
 end

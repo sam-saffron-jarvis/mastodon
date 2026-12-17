@@ -10,11 +10,18 @@ class AnnualReportsPresenter
   end
 
   def accounts
-    @accounts ||= Account.where(id: @annual_reports.flat_map(&:account_ids)).includes(:account_stat, :moved_to_account, user: :role)
+    @accounts ||= Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      HomeStatusPage.load_authors(db, @annual_reports.flat_map(&:account_ids).uniq).values
+    end
   end
 
   def statuses
-    @statuses ||= Status.where(id: @annual_reports.flat_map(&:status_ids)).with_includes
+    @statuses ||= begin
+      statuses = Status.find_many(@annual_reports.flat_map(&:status_ids).uniq)
+      # Reports can be shared years after generation. Do not serialize a
+      # formerly public post once it has become unavailable or non-public.
+      statuses.select { |status| status.distributable? && StatusPolicy.new(nil, status).show? }
+    end
   end
 
   def self.model_name

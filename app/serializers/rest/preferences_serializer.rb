@@ -22,7 +22,7 @@ class REST::PreferencesSerializer < ActiveModel::Serializer
   end
 
   def posting_default_sensitive
-    object.user.setting_default_sensitive
+    object.user.settings.default_sensitive
   end
 
   def posting_default_language
@@ -30,22 +30,22 @@ class REST::PreferencesSerializer < ActiveModel::Serializer
   end
 
   def reading_default_sensitive_media
-    object.user.setting_display_media
+    object.user.settings['web.display_media']
   end
 
   def reading_default_sensitive_text
-    object.user.setting_expand_spoilers
+    object.user.settings['web.expand_content_warnings']
   end
 
   def reading_autoplay_gifs
-    object.user.setting_auto_play_gif
+    object.user.settings['web.auto_play']
   end
 
   def displaying_own_boosts
-    object.user.setting_display_own_boosts
+    object.user.settings.display_own_boosts
   end
 
   def displaying_own_posts
-    object.user.setting_display_own_posts
+    object.user.settings.display_own_posts
   end
 end

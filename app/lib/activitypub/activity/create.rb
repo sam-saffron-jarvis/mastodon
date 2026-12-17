@@ -5,7 +5,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   PROCESSING_DELAY = (30.seconds)..(10.minutes)
 
   def perform
-    @account.schedule_refresh_if_stale!
+    AccountRefresh.schedule(@account)
 
     dereference_object!
 
@@ -28,11 +28,9 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     return reject_payload! unless related_to_local_activity?
 
     with_redis_lock("create:#{object_uri}") do
-      Status.uncached do
-        return if delete_arrived_first?(object_uri) || poll_vote?
+      return if delete_arrived_first?(object_uri) || poll_vote?
 
-        @status = find_existing_status
-      end
+      @status = find_existing_status
 
       if @status.nil?
         process_status
@@ -40,7 +38,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
         Rails.logger.debug { "Not processing #{object_uri}: authorship change is not supported" }
         return reject_payload!
       elsif @options[:delivered_to_account_id].present?
-        postprocess_audience_and_deliver
+        return reject_payload! unless Posting::Mentions.deliver_to_inbox(@status, delivered_to_account)
       end
     end
 
@@ -52,7 +50,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   def process_status
     @tags                 = []
     @mentions             = []
-    @tagged_objects       = []
+    @tagged_collections   = []
     @links                = []
     @unresolved_mentions  = []
     @unresolved_collections = []
@@ -67,10 +65,12 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     process_quote
     process_audience
 
-    ApplicationRecord.transaction do
-      @status = Status.create!(@params.merge(quote: @quote))
+    Status.write do
+      conversation = conversation_from_uri(@object['conversation'])
+      @status = Status.new(@params.merge(quote: @quote, conversation: conversation), media_attachments: @attachments)
+      Posting::Insert.call(@status)
       attach_tags(@status)
-      attach_tagged_objects(@status)
+      attach_tagged_collections(@status)
       attach_mentions(@status)
       attach_counts(@status)
     end
@@ -94,12 +94,13 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
 
   def find_existing_status
     status   = status_from_uri(object_uri)
-    status ||= Status.find_by(uri: @object['atomUri']) if @object['atomUri'].present?
+    status ||= Posting::FederatedUri.find(@object['atomUri']) if @object['atomUri'].present?
     status
   end
 
   def process_status_params
-    attachment_ids = process_attachments.take(Status::MEDIA_ATTACHMENTS_LIMIT).map(&:id)
+    @attachments = process_attachments.take(Status::MEDIA_ATTACHMENTS_LIMIT)
+    attachment_ids = @attachments.map(&:id)
 
     @params = {
       uri: @status_parser.uri,
@@ -115,7 +116,6 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
       sensitive: @account.sensitized? || @status_parser.sensitive || false,
       visibility: @status_parser.visibility,
       thread: replied_to_status,
-      conversation: conversation_from_uri(@object['conversation']),
       media_attachment_ids: attachment_ids,
       ordered_media_attachment_ids: attachment_ids,
       poll: process_poll,
@@ -142,7 +142,9 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
       # mentions, which take precedence
       next if @mentions.any? { |mention| mention.account_id == account.id }
 
-      @mentions << Mention.new(account: account, silent: true)
+      mention = Mention.new(account_id: account.id, silent: true)
+      mention.preload_account(account)
+      @mentions << mention
 
       # If there is at least one silent mention, then the status can be considered
       # as a limited-audience status, and not strictly a direct message, but only
@@ -155,25 +157,14 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     @silenced_account_ids = @mentions.filter_map { |mention| mention.account_id if mention.account.local? } - accounts_in_audience.map(&:id)
   end
 
-  def postprocess_audience_and_deliver
-    return if @status.mentions.find_by(account_id: @options[:delivered_to_account_id])
-
-    @status.mentions.create(account: delivered_to_account, silent: true)
-    @status.update(visibility: :limited) if @status.direct_visibility?
-
-    return unless delivered_to_account.following?(@account)
-
-    FeedInsertWorker.perform_async(@status.id, delivered_to_account.id, 'home')
-  end
-
   def delivered_to_account
     @delivered_to_account ||= Account.find(@options[:delivered_to_account_id])
   end
 
   def attach_tags(status)
     @tags.each do |tag|
-      status.tags << tag
-      tag.update(last_status_at: status.created_at) if tag.last_status_at.nil? || (tag.last_status_at < status.created_at && tag.last_status_at < 12.hours.ago)
+      status.add_tag(tag)
+      tag.record_status_usage!(status.created_at)
     end
 
     # If we're processing an old status, this may register tags as being used now
@@ -184,35 +175,24 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     # Update featured tags
     return if @tags.empty? || !status.distributable?
 
-    @account.featured_tags.where(tag_id: @tags.pluck(:id)).find_each do |featured_tag|
-      featured_tag.increment(status.created_at)
-    end
+    FeaturedTags.increment_for(@account, @tags.pluck(:id), status.created_at)
   end
 
-  def attach_tagged_objects(status)
-    @tagged_objects.each do |tagged_object|
-      tagged_object.status = status
-      tagged_object.save
-    end
+  def attach_tagged_collections(status)
+    Posting::TaggedCollections.attach_collections(status, @tagged_collections)
   end
 
   def attach_mentions(status)
     @mentions.each do |mention|
       mention.status = status
-      mention.save
+      mention.save!
     end
   end
 
   def attach_counts(status)
     likes = @status_parser.favourites_count
     shares = @status_parser.reblogs_count
-    return if likes.nil? && shares.nil?
-
-    status.status_stat.tap do |status_stat|
-      status_stat.untrusted_reblogs_count = shares unless shares.nil?
-      status_stat.untrusted_favourites_count = likes unless likes.nil?
-      status_stat.save if status_stat.changed?
-    end
+    Posting::RemoteCounts.call(status, likes:, shares:)
   end
 
   def process_tags
@@ -245,10 +225,9 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   def process_hashtag(tag)
     return if tag['name'].blank?
 
-    Tag.find_or_create_by_names(tag['name']) do |hashtag|
-      @tags << hashtag unless @tags.include?(hashtag) || !hashtag.valid?
-    end
-  rescue ActiveRecord::RecordInvalid
+    hashtag = Tag.find_or_create_by({ name: Tag.normalize_value_for(:name, tag['name']), display_name: tag['name'] })
+    @tags << hashtag if hashtag.persisted? && !@tags.include?(hashtag)
+  rescue Mastodon::Persistence::RecordInvalid
     nil
   end
 
@@ -258,9 +237,11 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     account = account_from_uri(tag['href'])
     account = ActivityPub::FetchRemoteAccountService.new.call(tag['href'], request_id: @options[:request_id]) if account.nil?
 
-    return if account.nil?
+    return if account.nil? || @mentions.any? { |mention| mention.account_id == account.id }
 
-    @mentions << Mention.new(account: account, silent: false)
+    mention = Mention.new(account_id: account.id, silent: false)
+    mention.preload_account(account)
+    @mentions << mention
   rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
     @unresolved_mentions << tag['href']
   end
@@ -272,13 +253,14 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
 
     return if custom_emoji_parser.shortcode.blank? || custom_emoji_parser.image_remote_url.blank?
 
-    emoji = CustomEmoji.find_by(shortcode: custom_emoji_parser.shortcode, domain: @account.domain)
+    emoji = CustomEmoji.by_shortcode(custom_emoji_parser.shortcode, domain: @account.domain)
 
     return unless emoji.nil? || custom_emoji_parser.image_remote_url != emoji.image_remote_url || (custom_emoji_parser.updated_at && custom_emoji_parser.updated_at >= emoji.updated_at)
 
     begin
       emoji ||= CustomEmoji.new(domain: @account.domain, shortcode: custom_emoji_parser.shortcode, uri: custom_emoji_parser.uri)
       emoji.image_remote_url = custom_emoji_parser.image_remote_url
+      emoji.download_image!
       emoji.save
     rescue Seahorse::Client::NetworkingError => e
       Rails.logger.warn "Error storing emoji: #{e}"
@@ -292,7 +274,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     collection = ActivityPub::TagManager.instance.uri_to_resource(tag['id'], Collection)
     collection ||= ActivityPub::FetchRemoteFeaturedCollectionService.new.call(tag['id'], request_id: @options[:request_id])
 
-    @tagged_objects << TaggedObject.new(uri: ActivityPub::TagManager.instance.uri_for(collection), object: collection, ap_type: 'FeaturedCollection') if collection.present?
+    @tagged_collections << collection if collection.present?
   rescue Mastodon::UnexpectedResponseError, *Mastodon::HTTP_CONNECTION_ERRORS
     @unresolved_collections << tag['id']
   end
@@ -349,7 +331,8 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
 
     return unless poll_parser.valid?
 
-    @account.polls.new(
+    Poll.new(
+      account: @account,
       multiple: poll_parser.multiple,
       expires_at: poll_parser.expires_at,
       options: poll_parser.options,
@@ -371,11 +354,14 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     already_voted = true
 
     with_redis_lock("vote:#{replied_to_status.poll_id}:#{@account.id}") do
-      already_voted = poll.votes.exists?(account: @account)
-      poll.votes.create!(account: @account, choice: poll.options.index(@object['name']), uri: object_uri)
+      already_voted = poll.vote_exists?(@account)
+      ApplicationRecord.with_connection do |connection|
+        duplicate = already_voted if !poll.multiple? && connection.query_cache_enabled
+        Polls::Vote.create!(poll: poll, account: @account, choice: poll.options.index(@object['name']), uri: object_uri, duplicate_snapshot: duplicate)
+      end
     end
 
-    increment_voters_count! unless already_voted
+    poll.increment_voters_count! unless already_voted
     ActivityPub::DistributePollUpdateWorker.perform_in(3.minutes, replied_to_status.id) unless replied_to_status.preloadable_poll.hide_totals?
   end
 
@@ -424,11 +410,7 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     return Conversation.find_by(id: OStatus::TagManager.instance.unique_tag_to_local_id(uri, 'Conversation')) if OStatus::TagManager.instance.local_id?(uri)
     return ActivityPub::TagManager.instance.uri_to_resource(uri, Conversation) if ActivityPub::TagManager.instance.local_uri?(uri)
 
-    begin
-      Conversation.find_or_create_by!(uri: uri)
-    rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
-      retry
-    end
+    Conversation.find_or_create_by_uri!(uri)
   end
 
   def replied_to_status
@@ -475,13 +457,13 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
   end
 
   def responds_to_followed_account?
-    !replied_to_status.nil? && (replied_to_status.account.local? || replied_to_status.account.passive_relationships.exists?)
+    !replied_to_status.nil? && (replied_to_status.account.local? || ::Follow.has_followers?(replied_to_status.account_id))
   end
 
   def addresses_local_accounts?
     return true if @options[:delivered_to_account_id]
 
-    ActivityPub::TagManager.instance.uris_to_local_accounts((audience_to + audience_cc).uniq).exists?
+    ActivityPub::TagManager.instance.uris_to_local_accounts((audience_to + audience_cc).uniq).any?
   end
 
   def tombstone_exists?
@@ -492,17 +474,5 @@ class ActivityPub::Activity::Create < ActivityPub::Activity
     return unless @status.distributable? && @options[:forwardable_json].present? && reply_to_local?
 
     ActivityPub::RawDistributionWorker.perform_async(JSON.generate(@options[:forwardable_json]), replied_to_status.account_id, [@account.preferred_inbox_url])
-  end
-
-  def increment_voters_count!
-    poll = replied_to_status.preloadable_poll
-
-    unless poll.voters_count.nil?
-      poll.voters_count = poll.voters_count + 1
-      poll.save
-    end
-  rescue ActiveRecord::StaleObjectError
-    poll.reload
-    retry
   end
 end

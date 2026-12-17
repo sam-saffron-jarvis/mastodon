@@ -42,7 +42,7 @@ RSpec.describe Admin::StatusPolicy do
 
         context 'when the status mentions the admin' do
           before do
-            status.mentions.create!(account: admin)
+            status.build_mention(account: admin).save!
           end
 
           it 'permits' do

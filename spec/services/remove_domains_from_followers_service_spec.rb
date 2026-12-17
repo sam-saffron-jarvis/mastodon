@@ -3,6 +3,20 @@
 require 'rails_helper'
 
 RSpec.describe RemoveDomainsFromFollowersService do
+  it 'delivers rejects only after the domain removal commits', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+    owner = Fabricate(:account)
+    remote = Fabricate(:remote_account, protocol: :activitypub)
+    follow = remote.follow!(owner)
+
+    ApplicationRecord.transaction do
+      subject.call(owner, [remote.domain])
+      expect(Follow.lookup(follow.id)).to be_nil
+      expect(ActivityPub::DeliveryWorker).not_to have_enqueued_sidekiq_job
+    end
+
+    expect(ActivityPub::DeliveryWorker).to have_enqueued_sidekiq_job(match_json_values(type: 'Reject'), owner.id, remote.inbox_url).once
+  end
+
   describe '#call' do
     context 'with account followers' do
       let(:account) { Fabricate(:account, domain: nil) }

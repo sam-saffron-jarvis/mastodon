@@ -3,12 +3,18 @@
 class UnblockService < BaseService
   include Payloadable
 
-  def call(account, target_account)
-    return unless account.blocking?(target_account)
+  def call(account, target_account, expected_block: nil)
+    removed = if expected_block
+                Relationships::Blocks::Lifecycle.unblock!(account, target_account, expected_block:)
+              else
+                account.unblock!(target_account)
+              end
+    return unless removed
 
-    unblock = account.unblock!(target_account)
-    create_notification(unblock) if !target_account.local? && target_account.activitypub?
-    unblock
+    if !target_account.local? && target_account.activitypub?
+      ApplicationRecord.current_transaction.after_commit { create_notification(removed) }
+    end
+    removed
   end
 
   private

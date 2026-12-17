@@ -37,10 +37,10 @@ Devise::Test::ControllerHelpers.module_eval do
   def sign_in(resource, _deprecated = nil, scope: nil)
     original_sign_in(resource, scope: scope)
 
-    SessionActivation.deactivate warden.cookies.signed['_session_id']
+    BrowserSessions.revoke_cookie(warden.cookies.signed['_session_id'])
 
     warden.cookies.signed['_session_id'] = {
-      value: resource.activate_session(warden.request),
+      value: BrowserSessions.activate(resource.id, user_agent: warden.request.user_agent, ip: warden.request.remote_ip),
       expires: 1.year.from_now,
       httponly: true,
     }

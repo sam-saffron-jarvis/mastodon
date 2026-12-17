@@ -55,7 +55,7 @@ RSpec.describe PermalinkRedirector do
 
     context 'when account is suspended' do
       before do
-        remote_account.suspend!
+        AccountLifecycle::Availability.suspend!(remote_account)
       end
 
       it 'returns nil for legacy account links' do

@@ -142,32 +142,32 @@ class ActivityPub::Activity
   end
 
   def first_local_follower
-    @account.followers.local.first
+    Relationships::Follows::Audience.local_follower(@account.id)
   end
 
   def follow_request_from_object
-    @follow_request_from_object ||= FollowRequest.find_by(target_account: @account, uri: object_uri) unless object_uri.nil?
+    @follow_request_from_object ||= FollowRequests.find_by_uri(object_uri, target_account_id: @account.id) unless object_uri.nil?
   end
 
   def quote_request_from_object
-    @quote_request_from_object ||= Quote.find_by(quoted_account: @account, activity_uri: object_uri) unless object_uri.nil?
+    @quote_request_from_object ||= Quote.find_request(object_uri, quoted_account_id: @account.id) unless object_uri.nil?
   end
 
   def follow_from_object
-    @follow_from_object ||= ::Follow.find_by(target_account: @account, uri: object_uri) unless object_uri.nil?
+    @follow_from_object ||= ::Follow.find_incoming_by_uri(@account.id, object_uri) unless object_uri.nil?
   end
 
   def feature_request_from_object
     return @collection_item if instance_variable_defined?(:@collection_item)
 
-    @collection_item = CollectionItem.local.find_by(activity_uri: value_or_id(@object), account_id: @account.id)
+    @collection_item = CollectionItem.local_request(activity_uri: value_or_id(@object), account_id: @account.id)
   end
 
   def fetch_remote_original_status
     if object_uri.start_with?('http')
       return if ActivityPub::TagManager.instance.local_uri?(object_uri)
 
-      ActivityPub::FetchRemoteStatusService.new.call(object_uri, on_behalf_of: @account.followers.local.first, request_id: @options[:request_id])
+      ActivityPub::FetchRemoteStatusService.new.call(object_uri, on_behalf_of: Relationships::Follows::Audience.local_follower(@account.id), request_id: @options[:request_id])
     elsif @object['url'].present?
       ::FetchRemoteStatusService.new.call(@object['url'], request_id: @options[:request_id])
     end
@@ -178,11 +178,11 @@ class ActivityPub::Activity
   end
 
   def followed_by_local_accounts?
-    @account.passive_relationships.exists? || (@options[:relayed_through_actor].is_a?(Account) && @options[:relayed_through_actor].passive_relationships&.exists?)
+    ::Follow.has_followers?(@account.id) || (@options[:relayed_through_actor].is_a?(Account) && ::Follow.has_followers?(@options[:relayed_through_actor].id))
   end
 
   def requested_through_relay?
-    @options[:relayed_through_actor] && Relay.may_forward_to_mastodon.find_by(account: @options[:relayed_through_actor])&.enabled?
+    @options[:relayed_through_actor] && Relay.forwarding_actor?(@options[:relayed_through_actor].id)
   end
 
   def reject_payload!

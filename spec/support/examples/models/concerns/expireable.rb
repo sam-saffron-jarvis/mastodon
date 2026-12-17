@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-RSpec.shared_examples 'Expireable' do
+RSpec.shared_examples 'Expireable' do |expired_records = nil, remove_expired: nil|
   subject { described_class.new(expires_at: expires_at) }
 
   let(:expires_at) { nil }
@@ -13,11 +13,22 @@ RSpec.shared_examples 'Expireable' do
     end
     let!(:un_expired_record) { Fabricate factory_name, expires_at: 10.days.from_now }
 
-    describe '.expired' do
-      it 'returns expired records' do
-        expect(described_class.expired)
-          .to include(expired_record)
-          .and not_include(un_expired_record)
+    if remove_expired
+      it 'deletes only expired records' do
+        instance_exec(&remove_expired)
+
+        expect { expired_record.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+        expect(un_expired_record.reload).to be_persisted
+      end
+    else
+      describe '.expired' do
+        it 'returns expired records' do
+          records = expired_records ? instance_exec(&expired_records) : described_class.expired
+
+          expect(records)
+            .to include(expired_record)
+            .and not_include(un_expired_record)
+        end
       end
     end
   end

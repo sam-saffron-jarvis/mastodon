@@ -14,7 +14,7 @@ class RegenerationWorker
     with_read_replica do
       PrecomputeFeedService.new.call(@account)
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

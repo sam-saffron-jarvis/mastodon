@@ -11,6 +11,24 @@ RSpec.describe ProcessLinksService do
     let!(:collection) { Fabricate(:collection) }
     let(:status) { Fabricate(:status, account: account, text:, visibility: :public) }
 
+    it 'keeps one persisted tag across aliases and removes it when the link leaves the text', :aggregate_failures do
+      uri = ActivityPub::TagManager.instance.uri_for(collection)
+      url = ActivityPub::TagManager.instance.url_for(collection)
+      status = Fabricate(:status, account: account, text: "#{uri} #{url}")
+      subject.call(status)
+      tag = status.reload.tagged_objects.sole
+
+      status.text = url
+      Posting::Revision.commit!(status)
+      subject.call(status)
+      expect(status.reload.tagged_objects.map(&:id)).to eq([tag.id])
+
+      status.text = 'No more collection'
+      Posting::Revision.commit!(status)
+      subject.call(status)
+      expect(status.reload.tagged_objects).to be_empty
+    end
+
     context 'when the collection is mentioned by URI' do
       let(:text) { "Hello check out this collection! #{ActivityPub::TagManager.instance.uri_for(collection)}" }
 

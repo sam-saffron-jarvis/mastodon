@@ -20,6 +20,16 @@ RSpec.describe WebhookService do
       end
     end
 
+    it 'enqueues only enabled subscriptions to the exact event' do
+      report = Fabricate(:report)
+      enabled = Fabricate(:webhook, events: ['report.created'])
+      Fabricate(:webhook, enabled: false, events: ['report.created'])
+      Fabricate(:webhook, events: ['report.updated'])
+
+      expect { subject.call('report.created', report) }
+        .to enqueue_sidekiq_job(Webhooks::DeliveryWorker).with(enabled.id, anything).once
+    end
+
     context 'without any relevant event webhooks' do
       let!(:report) { Fabricate(:report) }
 

@@ -38,13 +38,38 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
 
   before do
     mentions.each { |(account, silent)| Fabricate(:mention, status: status, account: account, silent: silent) }
-    tags.each { |t| status.tags << t }
-    media_attachments.each { |m| status.media_attachments << m }
+    tags.each { |t| status.add_tag(t) }
+    media_attachments.each { |m| status.attach_media(m) }
     stub_request(:get, bogus_mention).to_raise(HTTP::ConnectionError)
     stub_request(:get, bogus_collection).to_raise(HTTP::ConnectionError)
   end
 
   describe '#call' do
+    it 'caps a remote count without erasing an omitted observation or loading the previous stat', :aggregate_failures do
+      stat = StatusFixture.counts(StatusStat.new(status: status), favourites_count: 7, reblogs_count: 3, untrusted_favourites_count: 12, untrusted_reblogs_count: 15)
+      status.preload_status_stat(stat)
+      json['likes'] = { 'totalItems' => StatusStat::MAX_UNTRUSTED_COUNT + 1 }
+      expect(StatusStat).not_to receive(:find_by).with(status_id: status.id)
+
+      subject.call(status, json, json)
+
+      expect(status.status_stat).to have_attributes(id: stat.id, favourites_count: 7, reblogs_count: 3,
+                                                    untrusted_favourites_count: StatusStat::MAX_UNTRUSTED_COUNT, untrusted_reblogs_count: 15)
+    end
+
+    it 'reuses a known tagged collection and removes the ones absent from a federated edit', :aggregate_failures do
+      uri = ActivityPub::TagManager.instance.uri_for(featured_collection)
+      kept = Fabricate(:tagged_object, status: status, object: featured_collection, uri: uri)
+      removed = Fabricate(:tagged_object, status: status, object: Fabricate(:collection), uri: 'https://example.com/old-collection')
+      json['tag'] << { 'type' => 'FeaturedCollection', 'id' => uri }
+
+      subject.call(status, json, json)
+
+      expect(status.reload.tagged_objects.map(&:id)).to eq([kept.id])
+      expect { TaggedObject.find(removed.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(TaggedCollectionResolveWorker).to have_enqueued_sidekiq_job(status.id, bogus_collection, anything)
+    end
+
     it 'updates text and content warning, and schedules re-fetching broken mention' do
       subject.call(status, json, json)
       expect(status.reload)
@@ -54,6 +79,19 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
         )
       expect(MentionResolveWorker).to have_enqueued_sidekiq_job(status.id, bogus_mention, anything)
       expect(TaggedCollectionResolveWorker).to have_enqueued_sidekiq_job(status.id, bogus_collection, anything)
+    end
+
+    it 'records one baseline across consecutive explicit edits on the same service', :aggregate_failures do
+      subject.call(status, json, json)
+      edits = status.reload.edits
+      expect(edits.size).to eq(2)
+
+      next_edit = json.merge('content' => 'Second edit', 'updated' => '2021-09-09T22:39:25Z')
+      subject.call(status, next_edit, next_edit)
+
+      revisions = status.reload.edits
+      expect(revisions.map(&:text)).to eq(['Hello world', 'Hello universe', 'Second edit'])
+      expect(revisions.take(2).map(&:id)).to eq(edits.map(&:id))
     end
 
     context 'when the changes are only in sanitized-out HTML' do
@@ -184,6 +222,32 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
     end
 
+    context 'with an implicit update that shortens a live poll' do
+      let(:account) { Fabricate(:remote_account) }
+      let(:expiration) { 2.days.from_now.change(usec: 0) }
+      let(:new_expiration) { expiration - 1.day }
+      let!(:status) do
+        Fabricate(:status, account: account, poll_attributes: { options: %w(Foo Bar), expires_at: expiration })
+      end
+      let(:json) do
+        { 'type' => 'Question', 'id' => status.uri, 'endTime' => new_expiration.iso8601,
+          'oneOf' => [poll_option_json('Foo', 4), poll_option_json('Bar', 3)].map(&:deep_stringify_keys) }
+      end
+
+      it 'keeps votes and reschedules the expiry notification', :aggregate_failures do
+        poll = status.poll
+        vote = Fabricate(:poll_vote, poll: poll)
+        expect(PollExpirationNotifyWorker).to receive(:remove_from_scheduled).with(poll.id).once.and_call_original
+
+        subject.call(status, json, json)
+
+        expect(poll.reload).to have_attributes(expires_at: new_expiration, cached_tallies: [4, 3])
+        expect(poll.vote_exists?(vote.account)).to be(true)
+        expect(PollExpirationNotifyWorker).to have_enqueued_sidekiq_job(poll.id).at(new_expiration + 5.minutes)
+        expect(status.reload.edits).to be_empty
+      end
+    end
+
     context 'when the status changes a poll despite being not explicitly marked as updated' do
       let(:account) { Fabricate(:account, domain: 'example.com') }
       let!(:expiration) { 10.days.from_now.utc }
@@ -229,14 +293,15 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
 
     context 'when receiving an edit older than the latest processed' do
       before do
-        status.snapshot!(at_time: status.created_at, rate_limit: false)
-        status.update!(text: 'Hello newer world', edited_at: Time.now.utc)
-        status.snapshot!(rate_limit: false)
+        Posting::History.record!(status, at_time: status.created_at, rate_limit: false)
+        status.assign_attributes(text: 'Hello newer world', edited_at: Time.now.utc)
+        Posting::Revision.commit!(status)
+        Posting::History.record!(status, rate_limit: false)
       end
 
       it 'does not create any edits or update relevant attributes' do
         expect { subject.call(status, json, json) }
-          .to not_change { status.reload.edits.pluck(&:id) }
+          .to not_change { status.edits.map(&:id) }
           .and(not_change { status.reload.attributes.slice('text', 'spoiler_text', 'edited_at').values })
       end
     end
@@ -272,7 +337,8 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       before do
-        status.update(ordered_media_attachment_ids: nil)
+        status.ordered_media_attachment_ids = nil
+        Posting::Revision.commit!(status)
         subject.call(status, json, json)
       end
 
@@ -288,7 +354,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       it 'updates tags' do
-        expect(status.tagged_objects.reload.map(&:object)).to contain_exactly(featured_collection)
+        expect(status.reload.tagged_objects.map(&:object)).to contain_exactly(featured_collection)
       end
     end
 
@@ -298,7 +364,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       it 'updates tags' do
-        expect(status.tags.reload.map(&:name)).to eq %w(hoge)
+        expect(Status.find(status.id).tags.map(&:name)).to eq %w(hoge)
       end
     end
 
@@ -324,16 +390,16 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       before do
-        status.account.featured_tags.create!(name: 'bar')
-        status.account.featured_tags.create!(name: 'test')
+        FeaturedTags.create!(status.account, 'bar')
+        FeaturedTags.create!(status.account, 'test')
       end
 
       it 'updates tags and featured tags' do
         expect { subject.call(status, json, json) }
-          .to change { status.tags.reload.pluck(:name) }.from(contain_exactly('test', 'foo')).to(contain_exactly('foo', 'bar', 'foobar'))
-          .and change { status.account.featured_tags.find_by(name: 'test').statuses_count }.by(-1)
-          .and change { status.account.featured_tags.find_by(name: 'bar').statuses_count }.by(1)
-          .and change { status.account.featured_tags.find_by(name: 'bar').last_status_at }.from(nil).to(be_present)
+          .to change { Status.find(status.id).tags.map(&:name) }.from(contain_exactly('test', 'foo')).to(contain_exactly('foo', 'bar', 'foobar'))
+          .and change { FeaturedTags.find_by_name(status.account, 'test').statuses_count }.by(-1)
+          .and change { FeaturedTags.find_by_name(status.account, 'bar').statuses_count }.by(1)
+          .and change { FeaturedTags.find_by_name(status.account, 'bar').last_status_at }.from(nil).to(be_present)
       end
     end
 
@@ -343,7 +409,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       it 'updates mentions' do
-        expect(status.active_mentions.reload.map(&:account_id)).to eq [alice.id]
+        expect(Status.find(status.id).active_mentions.map(&:account_id)).to eq [alice.id]
       end
     end
 
@@ -355,7 +421,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       it 'updates mentions' do
-        expect(status.active_mentions.reload.map(&:account_id)).to eq [alice.id]
+        expect(Status.find(status.id).active_mentions.map(&:account_id)).to eq [alice.id]
       end
     end
 
@@ -367,7 +433,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       end
 
       it 'updates mentions' do
-        expect(status.active_mentions.reload.map(&:account_id)).to eq [alice.id]
+        expect(Status.find(status.id).active_mentions.map(&:account_id)).to eq [alice.id]
       end
     end
 
@@ -399,7 +465,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
         expect(a_request(:get, 'https://example.com/foo.png'))
           .to have_been_made
 
-        expect(status.edits.reload.last.ordered_media_attachment_ids)
+        expect(status.edits.last.ordered_media_attachment_ids)
           .to_not be_empty
       end
     end
@@ -432,10 +498,10 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
         expect(a_request(:get, 'https://example.com/foo.png'))
           .to have_been_made
 
-        expect(status.edits.reload.last.ordered_media_attachment_ids)
+        expect(status.edits.last.ordered_media_attachment_ids)
           .to_not be_empty
 
-        expect(status.edits.reload.last.text)
+        expect(status.edits.last.text)
           .to_not be_present
       end
     end
@@ -463,7 +529,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
       it 'updates the existing media attachment in-place, does not queue redownload, updates media, records media change' do
         subject.call(status, json, json)
 
-        expect(status.media_attachments.ordered.reload.first)
+        expect(Status.find(status.id).media_attachments.min_by(&:id))
           .to be_present
           .and have_attributes(
             remote_url: 'https://example.com/foo.png',
@@ -476,7 +542,7 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
         expect(status.ordered_media_attachments.map(&:remote_url))
           .to eq %w(https://example.com/foo.png)
 
-        expect(status.edits.reload.last.ordered_media_attachment_ids)
+        expect(status.edits.last.ordered_media_attachment_ids)
           .to_not be_empty
       end
     end
@@ -484,14 +550,15 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
     context 'when originally with a poll' do
       before do
         poll = Fabricate(:poll, status: status)
-        status.update(preloadable_poll: poll)
+        status.preloadable_poll = poll
+        Posting::Revision.commit!(status)
       end
 
       it 'removes poll and records media change in edit' do
         subject.call(status, json, json)
 
         expect(status.reload.poll).to be_nil
-        expect(status.edits.reload.last.poll_options).to be_nil
+        expect(status.edits.last.poll_options).to be_nil
       end
     end
 
@@ -519,13 +586,13 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
           .to be_present
           .and have_attributes(options: %w(Foo Bar Baz))
 
-        expect(status.edits.reload.last.poll_options).to eq %w(Foo Bar Baz)
+        expect(status.edits.last.poll_options).to eq %w(Foo Bar Baz)
       end
     end
 
     it 'creates edit history and sets edit timestamp' do
       subject.call(status, json, json)
-      expect(status.edits.reload.map(&:text))
+      expect(status.edits.map(&:text))
         .to eq ['Hello world', 'Hello universe']
       expect(status.reload.edited_at.to_s)
         .to eq '2021-09-08 22:39:25 UTC'
@@ -1197,6 +1264,15 @@ RSpec.describe ActivityPub::ProcessStatusUpdateService do
         .and change { status.quote.state }.from('accepted')
 
       expect { quote.reload }.to raise_error(ActiveRecord::RecordNotFound)
+    end
+
+    it 'rolls back the replacement and does not verify it when saving the edit fails', :aggregate_failures do
+      expect(Posting::Queries::ReviseContent).to receive(:call).with(anything, hash_including(id: status.id)).once.and_raise(Mastodon::Persistence::RecordInvalid, status)
+      expect(ActivityPub::VerifyQuoteService).not_to receive(:new)
+
+      expect { subject.call(status, json, json) }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(status.reload.quote).to have_attributes(id: quote.id, quoted_status_id: quoted_status.id, state: 'accepted')
+      expect(status.edits).to be_empty
     end
   end
 

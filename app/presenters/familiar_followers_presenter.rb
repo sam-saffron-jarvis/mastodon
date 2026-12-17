@@ -5,13 +5,32 @@ class FamiliarFollowersPresenter
     attributes :id, :accounts
   end
 
-  def initialize(accounts, current_account_id)
-    @accounts           = accounts
+  def self.for_ids(ids, current_account_id)
+    targets = Account.read { |db| Relationships::Reads::Queries::FamiliarFollowerTargets.call(db, ids:) }
+    new(targets, current_account_id)
+  end
+
+  def initialize(targets, current_account_id)
+    @targets = targets
     @current_account_id = current_account_id
   end
 
   def accounts
-    map = Follow.includes(account: :account_stat).where(target_account_id: @accounts.map(&:id)).where(account_id: Follow.where(account_id: @current_account_id).joins(:target_account).merge(Account.where(hide_collections: [nil, false])).select(:target_account_id)).group_by(&:target_account_id)
-    @accounts.map { |account| Result.new(id: account.id, accounts: (account.hide_collections? ? [] : (map[account.id] || [])).map(&:account)) }
+    queries = Relationships::Reads::Queries
+    visible_ids = @targets.reject(&:hide_collections).map(&:id)
+    groups = if visible_ids.empty?
+               {}
+             else
+               Account.read { |db| queries::FamiliarFollowers.call(db, ids: visible_ids, viewer_id: @current_account_id) }
+             end
+
+    @targets.map do |target|
+      followers = groups.fetch(target.id, []).map do |row|
+        Account.instantiate(row.account_attributes).tap do |follower|
+          follower.preload_account_stat(AccountStat.instantiate(row.stat_attributes))
+        end
+      end
+      Result.new(id: target.id, accounts: followers)
+    end
   end
 end

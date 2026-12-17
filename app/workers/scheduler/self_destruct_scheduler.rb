@@ -36,7 +36,7 @@ class Scheduler::SelfDestructScheduler
     # deletion request.
 
     # This targets accounts that have not been deleted nor marked for deletion yet
-    Account.local.without_requested_deletion.reorder(id: :asc).take(MAX_ACCOUNT_DELETIONS_PER_JOB).each do |account|
+    local_accounts(InstanceQueries::LocalAccountsWithoutDeletionRequest).each do |account|
       delete_account!(account)
     end
 
@@ -44,9 +44,14 @@ class Scheduler::SelfDestructScheduler
 
     # This targets accounts that have been marked for deletion but have not been
     # deleted yet
-    Account.local.joins(:deletion_request).take(MAX_ACCOUNT_DELETIONS_PER_JOB).each do |account|
+    local_accounts(InstanceQueries::LocalAccountsWithDeletionRequest).each do |account|
       delete_account!(account)
     end
+  end
+
+  def local_accounts(query)
+    rows = Instance.read { |db| query.call(db, limit: MAX_ACCOUNT_DELETIONS_PER_JOB) }
+    rows.map { |row| Account.instantiate(row.account_attributes) }
   end
 
   def inboxes
@@ -66,7 +71,7 @@ class Scheduler::SelfDestructScheduler
       [json, account.id, inbox_url]
     end
 
-    # Do not call `Account#mark_deleted!` because we don't want to issue a deletion request
+    # The instance is shutting down; mark the account without issuing a deletion request.
     account.update!(requested_deletion_at: Time.now.utc)
     account.deletion_request&.destroy
   end

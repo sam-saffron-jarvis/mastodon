@@ -22,7 +22,7 @@ RSpec.describe AccountSuggestions::FriendsOfFriendsSource do
       before do
         bob.block!(jerk)
         bob.request_follow!(joyce)
-        FollowRecommendationMute.create!(account: bob, target_account: neil)
+        AccountSuggestions.new(bob).remove(neil.id)
 
         # bob follows eugen, alice and larry
         [eugen, alice, larry].each { |account| bob.follow!(account) }

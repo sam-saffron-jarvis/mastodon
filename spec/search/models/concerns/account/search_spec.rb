@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe Account::Search do
+RSpec.describe AccountSearch::Document do
   describe 'Callbacks for discoverable changes' do
     let(:results) { AccountsIndex.filter(term: { username: account.username }) }
 

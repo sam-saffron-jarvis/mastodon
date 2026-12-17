@@ -7,7 +7,7 @@ module Admin
 
     def index
       authorize :relay, :update?
-      @relays = Relay.includes(:account)
+      @relays = Relay.admin_listing
     end
 
     def new

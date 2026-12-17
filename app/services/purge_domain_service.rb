@@ -12,16 +12,16 @@ class PurgeDomainService < BaseService
   end
 
   def purge_relationship_severance_events!
-    RelationshipSeveranceEvent.where(type: [:domain_block, :user_domain_block], target_name: @domain).in_batches.update_all(purged: true)
+    RelationshipSeveranceEvent.mark_domain_purged!(@domain)
   end
 
   def purge_accounts!
-    Account.remote.where(domain: @domain).find_each do |account|
+    AccountMaintenance.remote_batches(domain: @domain).lazy.flat_map(&:itself).each do |account|
       DeleteAccountService.new.call(account, reserve_username: false, skip_side_effects: true)
     end
   end
 
   def purge_emojis!
-    CustomEmoji.remote.where(domain: @domain).find_each(&:destroy)
+    EmojiPurgeTargets.for_domain(@domain).each(&:destroy)
   end
 end

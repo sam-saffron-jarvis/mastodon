@@ -13,7 +13,7 @@ class Form::IpBlockBatch < Form::BaseBatch
   private
 
   def ip_blocks
-    @ip_blocks ||= IpBlock.where(id: ip_block_ids)
+    @ip_blocks ||= IpBlock.by_ids(ip_block_ids)
   end
 
   def delete!

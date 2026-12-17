@@ -7,6 +7,31 @@ RSpec.describe ProcessMentionsService do
 
   let(:account) { Fabricate(:account, username: 'alice') }
 
+  it 'commits update effects for an unchanged scan without rewriting the post', :aggregate_failures do
+    status = Fabricate(:status, account: account, text: 'No mentions').reload
+    expect(Posting::Queries::ReviseContent).not_to receive(:call)
+    expect(Posting::Updated).to receive(:call).with(status).once.and_call_original
+
+    expect { subject.call(status) }.not_to change { status.reload.updated_at }
+  end
+
+  it 'reuses the scan transaction for an unchanged update effect' do
+    status = Fabricate(:status, account: account, text: 'No mentions').reload
+    allow(Posting::Updated).to receive(:call)
+    expect(Status).to receive(:write).once.and_call_original
+
+    subject.call(status)
+  end
+
+  it 'silences a removed mention without losing the previous recipient’s row', :aggregate_failures do
+    status = Fabricate(:status, account: account, text: 'No mentions now')
+    mention = Fabricate(:mention, status: status, silent: false)
+
+    expect { subject.call(status.reload) }.to change { mention.reload.silent? }.from(false).to(true)
+    expect(status.reload.active_mentions).to be_empty
+    expect(status.mentions.map(&:id)).to eq([mention.id])
+  end
+
   context 'when mentions contain blocked accounts' do
     let!(:non_blocked_account)          { Fabricate(:account) }
     let!(:individually_blocked_account) { Fabricate(:account) }
@@ -15,7 +40,7 @@ RSpec.describe ProcessMentionsService do
 
     before do
       account.block!(individually_blocked_account)
-      account.domain_blocks.create!(domain: domain_blocked_account.domain)
+      account.block_domain!(domain_blocked_account.domain)
     end
 
     it 'creates a mention to the non-blocked account but not the individually or domain blocked accounts' do
@@ -26,15 +51,15 @@ RSpec.describe ProcessMentionsService do
     end
 
     def create_mention_for_non_blocked
-      change { non_blocked_account.mentions.where(status: status).count }.to(1)
+      change { Mention.for_status(status.id).count { |mention| mention.account_id == non_blocked_account.id } }.to(1)
     end
 
     def skip_mention_for_individual
-      not_change { individually_blocked_account.mentions.where(status: status).count }.from(0)
+      not_change { Mention.for_status(status.id).count { |mention| mention.account_id == individually_blocked_account.id } }.from(0)
     end
 
     def skip_mention_for_domain_blocked
-      not_change { domain_blocked_account.mentions.where(status: status).count }.from(0)
+      not_change { Mention.for_status(status.id).count { |mention| mention.account_id == domain_blocked_account.id } }.from(0)
     end
   end
 
@@ -48,7 +73,7 @@ RSpec.describe ProcessMentionsService do
         it 'creates a mention' do
           subject.call(status)
 
-          expect(remote_user.mentions.where(status: status).count).to eq 1
+          expect(Mention.for_status(status.id).count { |mention| mention.account_id == remote_user.id }).to eq 1
         end
       end
 
@@ -70,7 +95,7 @@ RSpec.describe ProcessMentionsService do
         it 'creates a mention' do
           subject.call(status)
 
-          expect(remote_user.mentions.where(status: status).count).to eq 1
+          expect(Mention.for_status(status.id).count { |mention| mention.account_id == remote_user.id }).to eq 1
         end
       end
 
@@ -81,7 +106,7 @@ RSpec.describe ProcessMentionsService do
         it 'creates a mention' do
           subject.call(status)
 
-          expect(remote_user.mentions.where(status: status).count).to eq 1
+          expect(Mention.for_status(status.id).count { |mention| mention.account_id == remote_user.id }).to eq 1
         end
       end
     end
@@ -97,7 +122,7 @@ RSpec.describe ProcessMentionsService do
       it 'creates a mention' do
         subject.call(status)
 
-        expect(remote_user.mentions.where(status: status).count).to eq 1
+        expect(Mention.for_status(status.id).count { |mention| mention.account_id == remote_user.id }).to eq 1
       end
     end
   end

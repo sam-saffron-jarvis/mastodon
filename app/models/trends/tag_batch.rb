@@ -18,17 +18,27 @@ class Trends::TagBatch
   private
 
   def tags
-    Tag.where(id: tag_ids)
+    @tags ||= Tag.by_ids(tag_ids)
   end
 
   def approve!
     tags.each { |tag| authorize(tag, :review?) }
-    tags.update_all(trendable: true, reviewed_at: action_time)
+    review!(true)
   end
 
   def reject!
     tags.each { |tag| authorize(tag, :review?) }
-    tags.update_all(trendable: false, reviewed_at: action_time)
+    review!(false)
+  end
+
+  def review!(trendable)
+    ids = tags.map(&:id)
+    return if ids.empty?
+
+    Tag.write do |db, transaction|
+      RankedTrendQueries::ReviewTags.call(db, ids: ids, trendable: trendable, reviewed_at: action_time.floor(6))
+      transaction.after_commit { TagIndexSync.enqueue(ids) } if Chewy.enabled?
+    end
   end
 
   def action_time

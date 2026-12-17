@@ -96,7 +96,7 @@ RSpec.describe 'Settings Migrations' do
       let(:acct) { Fabricate(:account, also_known_as: [ActivityPub::TagManager.instance.uri_for(user.account)]) }
       let(:moved_to) { Fabricate(:account, also_known_as: [ActivityPub::TagManager.instance.uri_for(user.account)]) }
 
-      before { user.account.migrations.create!(acct: moved_to.acct) }
+      before { AccountMigration.record_operator_move!(account: user.account, acct: moved_to.acct) }
 
       it 'can not update the moved account', :aggregate_failures do
         visit settings_migration_path

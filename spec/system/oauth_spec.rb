@@ -223,7 +223,7 @@ RSpec.describe 'Using OAuth from an external app' do
 
       # Directly authorizes the app
       user = User.find_by(email: 'test@example.com')
-      grant = Doorkeeper::AccessGrant.find_by(application: client_app, resource_owner_id: user.id)
+      grant = Doorkeeper::AccessGrant.latest_for(application_id: client_app.id, resource_owner_id: user.id)
       expect(grant).to be_present
 
       # Redirects to the app's callback URL
@@ -275,7 +275,7 @@ RSpec.describe 'Using OAuth from an external app' do
 
         # Directly authorizes the app
         user = User.find_by(email: 'test@example.com')
-        grant = Doorkeeper::AccessGrant.find_by(application: client_app, resource_owner_id: user.id)
+        grant = Doorkeeper::AccessGrant.latest_for(application_id: client_app.id, resource_owner_id: user.id)
         expect(grant).to be_present
 
         # Redirects to the app's callback URL
@@ -428,10 +428,6 @@ RSpec.describe 'Using OAuth from an external app' do
   end
 
   def user_has_grant_with_client_app?
-    Doorkeeper::AccessGrant
-      .exists?(
-        application: client_app,
-        resource_owner_id: user.id
-      )
+    Doorkeeper::AccessGrant.latest_for(application_id: client_app.id, resource_owner_id: user.id).present?
   end
 end

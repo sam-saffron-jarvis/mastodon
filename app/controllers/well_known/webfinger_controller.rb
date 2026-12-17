@@ -7,7 +7,7 @@ module WellKnown
     before_action :set_account
     before_action :check_account_suspension
 
-    rescue_from ActiveRecord::RecordNotFound, with: :not_found
+    rescue_from Mastodon::Persistence::RecordNotFound, with: :not_found
     rescue_from ActionController::ParameterMissing, WebfingerResource::InvalidRequest, with: :bad_request
 
     def show
@@ -18,11 +18,7 @@ module WellKnown
     private
 
     def set_account
-      @account = WebfingerResource.new(resource_param).account
-    end
-
-    def resource_param
-      params.require(:resource)
+      @account = WebfingerResource.new(params.require(:resource)).account
     end
 
     def check_account_suspension

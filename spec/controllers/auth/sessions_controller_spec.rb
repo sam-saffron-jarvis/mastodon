@@ -46,7 +46,7 @@ RSpec.describe Auth::SessionsController do
 
     context 'with a suspended user' do
       before do
-        user.account.suspend!
+        AccountLifecycle::Availability.suspend!(user.account)
       end
 
       it 'redirects to home after sign out' do
@@ -59,7 +59,7 @@ RSpec.describe Auth::SessionsController do
 
     context 'with a deleted user' do
       before do
-        user.account.mark_deleted!
+        AccountLifecycle::Availability.request_deletion!(user.account)
       end
 
       it 'redirects to home after sign out' do
@@ -127,7 +127,7 @@ RSpec.describe Auth::SessionsController do
 
         it 'redirects to home and logs the user in' do
           expect { subject }
-            .to change(user.login_activities.where(success: true), :count).by(1)
+            .to change { LoginActivity.count_for_outcome(user.id, success: true) }.by(1)
 
           expect(response).to redirect_to(root_path)
 
@@ -290,7 +290,7 @@ RSpec.describe Auth::SessionsController do
           it 'does not log the user in, sets a flash message, and sends a suspicious sign in email', :inline_jobs do
             emails = capture_emails do
               expect { process_maximum_two_factor_attempts }
-                .to change(user.login_activities.where(success: false), :count).by(1)
+                .to change { LoginActivity.count_for_outcome(user.id, success: false) }.by(1)
 
               post :create, params: { user: { otp_attempt: user.current_otp } }, session: { attempt_user_id: user.id, attempt_user_updated_at: user.updated_at.to_s }
             end
@@ -378,13 +378,13 @@ RSpec.describe Auth::SessionsController do
         let!(:webauthn_credential) do
           user.update(webauthn_id: WebAuthn.generate_user_id)
           public_key_credential = WebAuthn::Credential.from_create(fake_client.create)
-          user.webauthn_credentials.create(
+          WebauthnCredential.register_for_user(
+            user.id,
             nickname: 'SecurityKeyNickname',
             external_id: public_key_credential.id,
             public_key: public_key_credential.public_key,
             sign_count: '1000'
           )
-          user.webauthn_credentials.take
         end
 
         let(:domain) { "#{Rails.configuration.x.use_https ? 'https' : 'http'}://#{Rails.configuration.x.web_domain}" }
@@ -436,7 +436,7 @@ RSpec.describe Auth::SessionsController do
 
             expect(controller.current_user).to eq user
 
-            expect(webauthn_credential.reload.sign_count).to eq(sign_count)
+            expect(WebauthnCredential.find(webauthn_credential.id).sign_count).to eq(sign_count)
           end
         end
       end
@@ -482,7 +482,7 @@ RSpec.describe Auth::SessionsController do
 
       context 'when using a valid sign in token' do
         before do
-          user.generate_sign_in_token
+          UserSecurity::SignInChallenge.prepare(user)
           user.save
           post :create, params: { user: { sign_in_token_attempt: user.sign_in_token } }, session: { attempt_user_id: user.id, attempt_user_updated_at: user.updated_at.to_s }
         end
@@ -493,6 +493,10 @@ RSpec.describe Auth::SessionsController do
 
         it 'logs the user in' do
           expect(controller.current_user).to eq user
+        end
+
+        it 'clears the used token and timestamp before completing sign-in' do
+          expect(user.reload).to have_attributes(sign_in_token: nil, sign_in_token_sent_at: nil)
         end
       end
 
@@ -516,7 +520,7 @@ RSpec.describe Auth::SessionsController do
         end
 
         before do
-          user.generate_sign_in_token
+          UserSecurity::SignInChallenge.prepare(user)
           user.save
         end
 

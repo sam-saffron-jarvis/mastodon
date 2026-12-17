@@ -96,4 +96,16 @@ RSpec.describe 'UnsubscriptionsController' do
       end
     end
   end
+
+  it 'removes an email subscription identified by its signed unsubscribe token', :aggregate_failures do
+    subscriber = Fabricate(:email_subscription)
+    other = Fabricate(:email_subscription, account: subscriber.account)
+    token = subscriber.to_sgid(for: 'unsubscribe').to_s
+
+    post unsubscribe_url, params: { token: }
+
+    expect(response).to have_http_status(:ok)
+    expect { subscriber.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+    expect(other.reload).to eq(other)
+  end
 end

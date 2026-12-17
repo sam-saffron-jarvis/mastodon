@@ -24,13 +24,14 @@ RSpec.describe AnnualReport::TimeSeries do
 
       let(:month_one_date) { DateTime.new(Time.zone.now.year, 1, 1, 12, 12, 12) }
 
-      let(:tag) { Fabricate :tag }
-
       before do
         _other = Fabricate :status
         Fabricate :status, account: account, created_at: month_one_date
         Fabricate :follow, account: account, created_at: month_one_date
         Fabricate :follow, target_account: account, created_at: month_one_date
+        Fabricate :follow, target_account: account, created_at: DateTime.new(Time.zone.now.year - 1, 12, 31, 23, 59, 59)
+        Fabricate :follow, target_account: account, created_at: DateTime.new(Time.zone.now.year + 1, 1, 1)
+        Fabricate :status, account: account, id: Mastodon::Snowflake.id_at(Time.utc(Time.zone.now.year - 1, 12, 31, 12))
       end
 
       it 'builds a report for an account' do

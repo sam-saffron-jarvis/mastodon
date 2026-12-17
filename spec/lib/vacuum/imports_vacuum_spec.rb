@@ -14,13 +14,9 @@ RSpec.describe Vacuum::ImportsVacuum do
   describe '#perform' do
     it 'cleans up the expected imports' do
       expect { subject.perform }
-        .to change { ordered_bulk_imports.pluck(:id) }
+        .to change { original_import_ids.select { |id| BulkImport.exists?(id) } }
         .from(original_import_ids)
         .to(remaining_import_ids)
-    end
-
-    def ordered_bulk_imports
-      BulkImport.order(id: :asc)
     end
 
     def original_import_ids

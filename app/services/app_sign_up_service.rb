@@ -10,7 +10,7 @@ class AppSignUpService < BaseService
 
     raise Mastodon::NotPermittedError unless allowed_registration?(remote_ip, invite)
 
-    ApplicationRecord.transaction do
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do
       create_user!
       create_access_token!
     end
@@ -37,7 +37,7 @@ class AppSignUpService < BaseService
   end
 
   def invite
-    Invite.find_by(code: @params[:invite_code]) if @params[:invite_code].present?
+    Invite.lookup_code(@params[:invite_code]) if @params[:invite_code].present?
   end
 
   def user_params

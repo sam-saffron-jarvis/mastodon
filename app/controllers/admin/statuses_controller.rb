@@ -34,7 +34,7 @@ module Admin
     private
 
     def batched_ordered_status_edits
-      @status.edits.includes(:account, status: [:account]).find_each(order: :asc)
+      @status.edits.each { |edit| edit.preload_status(@status) }
     end
     helper_method :batched_ordered_status_edits
 
@@ -58,15 +58,11 @@ module Admin
     end
 
     def set_status
-      @status = @account.statuses.find(params[:id])
+      @status = Status.find_for_account!(@account.id, params[:id])
     end
 
     def set_statuses
-      @statuses = Admin::StatusFilter.new(@account, filter_params).results.preload(*preload_columns, reblog: [:account, *preload_columns]).page(params[:page]).per(PER_PAGE)
-    end
-
-    def preload_columns
-      [:application, :preloadable_poll, :media_attachments, active_mentions: :account]
+      @statuses = Admin::StatusFilter.new(@account, filter_params).page(params[:page], per: PER_PAGE)
     end
 
     def filter_params

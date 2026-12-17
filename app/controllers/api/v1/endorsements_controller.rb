@@ -14,18 +14,15 @@ class Api::V1::EndorsementsController < Api::BaseController
 
   def load_accounts
     if unlimited?
-      endorsed_accounts.all
+      AccountPin.visible_endorsements(current_account.id)
     else
-      endorsed_accounts.paginate_by_max_id(
-        limit_param(DEFAULT_ACCOUNTS_LIMIT),
-        params[:max_id],
-        params[:since_id]
+      AccountPin.visible_endorsement_page(
+        current_account.id,
+        limit: limit_param(DEFAULT_ACCOUNTS_LIMIT),
+        max_id: params[:max_id],
+        since_id: params[:since_id]
       )
     end
-  end
-
-  def endorsed_accounts
-    current_account.endorsed_accounts.includes(:account_stat, :user).without_suspended
   end
 
   def next_path

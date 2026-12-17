@@ -41,13 +41,13 @@ class Auth::RegistrationsController < Devise::RegistrationsController
         fulfil_reauth_request
       end
     end
-  rescue ActiveRecord::MultiparameterAssignmentErrors => e
+  rescue Mastodon::Persistence::MultiparameterAssignmentErrors => e
     handle_multiparameter_assignment_error(e.errors)
   end
 
   def update
     super do |resource|
-      resource.clear_other_sessions(current_session.session_id) if resource.saved_change_to_encrypted_password?
+      BrowserSessions.revoke_others(resource.id, current_session.session_id) if resource.saved_change_to_encrypted_password?
     end
   end
 
@@ -134,7 +134,7 @@ class Auth::RegistrationsController < Devise::RegistrationsController
 
   def set_invite
     @invite = begin
-      invite = Invite.find_by(code: invite_code) if invite_code.present?
+      invite = Invite.lookup_code(invite_code) if invite_code.present?
       invite if invite&.valid_for_use?
     end
   end
@@ -166,11 +166,11 @@ class Auth::RegistrationsController < Devise::RegistrationsController
   end
 
   def set_sessions
-    @sessions = current_user.session_activations.order(updated_at: :desc)
+    @sessions = SessionActivation.recent_for_user(current_user.id)
   end
 
   def set_strikes
-    @strikes = current_account.strikes.recent.latest
+    @strikes = AccountWarning.for_account_review(current_account, recent: true)
   end
 
   def require_not_suspended!
@@ -178,7 +178,7 @@ class Auth::RegistrationsController < Devise::RegistrationsController
   end
 
   def set_rules
-    @rules = Rule.ordered.includes(:translations)
+    @rules = Rule.ordered_with_translations
   end
 
   def require_rules_acceptance!

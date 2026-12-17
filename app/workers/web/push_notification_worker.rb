@@ -11,7 +11,7 @@ class Web::PushNotificationWorker
 
   def perform(subscription_id, notification_id)
     @subscription = Web::PushSubscription.find(subscription_id)
-    @notification = Notification.find(notification_id)
+    @notification = Notifications.find(notification_id)
 
     return if @notification.updated_at < TTL.ago
 
@@ -33,7 +33,7 @@ class Web::PushNotificationWorker
     else
       perform_standard_request
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

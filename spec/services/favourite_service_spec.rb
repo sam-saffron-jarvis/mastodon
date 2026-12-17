@@ -14,7 +14,7 @@ RSpec.describe FavouriteService do
     it 'creates a favourite' do
       subject.call(sender, status)
 
-      expect(status.favourites.first).to_not be_nil
+      expect(FavouriteRepository.find(account_id: sender.id, status_id: status.id)).to_not be_nil
     end
   end
 
@@ -29,7 +29,7 @@ RSpec.describe FavouriteService do
     it 'creates a favourite and sends like activity', :inline_jobs do
       subject.call(sender, status)
 
-      expect(status.favourites.first)
+      expect(FavouriteRepository.find(account_id: sender.id, status_id: status.id))
         .to_not be_nil
 
       expect(a_request(:post, 'http://example.com/inbox'))

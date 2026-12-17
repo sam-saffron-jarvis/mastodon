@@ -2,51 +2,38 @@
 
 class ReblogService < BaseService
   include Authorization
-  include Payloadable
 
-  # Reblog a status and notify its remote author
+  # Reblog a status and notify its local author and remote followers.
   # @param [Account] account Account to reblog from
-  # @param [Status] reblogged_status Status to be reblogged
+  # @param [Status] requested_status Status to be reblogged
   # @param [Hash] options
-  # @option [String]  :visibility
+  # @option [String] :visibility
   # @option [Boolean] :with_rate_limit
   # @return [Status]
-  def call(account, reblogged_status, options = {})
-    reblogged_status = reblogged_status.reblog if reblogged_status.reblog?
+  def call(account, requested_status, options = {})
+    original = requested_status.proper || raise(Mastodon::Persistence::RecordNotFound)
+    authorize_with account, original, :reblog?
 
-    authorize_with account, reblogged_status, :reblog?
-
-    reblog = account.statuses.find_by(reblog: reblogged_status)
-
-    return reblog unless reblog.nil?
-
-    visibility = if reblogged_status.hidden?
-                   reblogged_status.visibility
-                 else
-                   options[:visibility] || account.user&.setting_default_privacy
-                 end
-
-    reblog = account.statuses.create!(reblog: reblogged_status, text: '', visibility: visibility, rate_limit: options[:with_rate_limit])
-
-    Trends.register!(reblog)
-    DistributionWorker.perform_async(reblog.id)
-    ActivityPub::DistributionWorker.perform_async(reblog.id)
-
-    create_notification(reblog)
-    increment_statistics
-
-    reblog
+    rate_limit = ActiveModel::Type::Boolean.new.cast(options[:with_rate_limit])
+    Reblogs::Persistence.find_or_create(account, original, after_commit: method(:distribute), rate_limit:) do
+      visibility = if original.hidden?
+                     original.visibility
+                   else
+                     options[:visibility] || account.user&.setting_default_privacy
+                   end
+      { text: '', visibility: }
+    end
   end
 
   private
 
-  def create_notification(reblog)
-    reblogged_status = reblog.reblog
+  def distribute(boost)
+    Trends.register!(boost)
+    DistributionWorker.perform_async(boost.id)
+    ActivityPub::DistributionWorker.perform_async(boost.id)
 
-    LocalNotificationWorker.perform_async(reblogged_status.account_id, reblog.id, reblog.class.name, 'reblog') if reblogged_status.account.local?
-  end
-
-  def increment_statistics
+    original = boost.reblog
+    LocalNotificationWorker.perform_async(original.account_id, boost.id, 'Status', 'reblog') if original.account.local?
     ActivityTracker.increment('activity:interactions')
   end
 end

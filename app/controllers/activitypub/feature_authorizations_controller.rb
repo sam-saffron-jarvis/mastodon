@@ -20,10 +20,10 @@ class ActivityPub::FeatureAuthorizationsController < ActivityPub::BaseController
   end
 
   def set_collection_item
-    @collection_item = @account.collection_items.accepted.find(params[:id])
+    @collection_item = CollectionItem.find_accepted!(account_id: @account.id, id: params[:id])
 
     authorize @collection_item.collection, :show?
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 end

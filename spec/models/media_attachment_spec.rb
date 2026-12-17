@@ -3,6 +3,124 @@
 require 'rails_helper'
 
 RSpec.describe MediaAttachment, :attachment_processing do
+  describe '.file_bytes_for_account' do
+    it 'sums original file bytes for just that account', :aggregate_failures do
+      owner = Fabricate(:account)
+      first = Fabricate(:media_attachment, account: owner)
+      second = Fabricate(:media_attachment, account: owner)
+      foreign = Fabricate(:media_attachment)
+
+      expect(described_class.file_bytes_for_account(owner.id)).to eq(first.file_file_size + second.file_file_size)
+      expect(described_class.file_bytes_for_account(foreign.account_id)).to eq(foreign.file_file_size)
+      expect(described_class.file_bytes_for_account(Fabricate(:account).id)).to eq(0)
+    end
+  end
+
+  describe 'writing within an existing transaction' do
+    it 'saves and consumes the caller transaction without opening another write transaction' do
+      media = Fabricate(:media_attachment)
+      media.description = 'changed'
+      expect(described_class).to receive(:write).once.and_call_original
+
+      described_class.write { |db, transaction| media.save!(db:, transaction:) }
+
+      expect(media.reload.description).to eq('changed')
+    end
+  end
+
+  describe '.find_owned!' do
+    it 'allows an owner to find their upload but excludes posted media from editing', :aggregate_failures do
+      owner = Fabricate(:account)
+      media = Fabricate(:media_attachment, account: owner)
+      expect(described_class.find_owned!(owner.id, media.id.to_s, not_posted: true)).to eq(media)
+      expect { described_class.find_owned!(Fabricate(:account).id, media.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+
+      Fabricate(:status, account: owner, media_attachments: [media])
+      expect(described_class.find_owned!(owner.id, media.id)).to eq(media)
+      expect { described_class.find_owned!(owner.id, media.id, not_posted: true) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+    end
+  end
+
+  describe 'removing an upload', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'keeps the original until the outer commit and does no cleanup on rollback' do
+      media = Fabricate(:media_attachment)
+      path = media.file.path(:original)
+
+      with_standalone_writer do |source|
+        source.transaction do
+          expect(MediaUploads.remove_unposted!(media.account_id, media.id)).to be true
+          expect(described_class.find_by(id: media.id)).to be_nil
+          expect(File.exist?(path)).to be true
+          raise Mastodon::Persistence::Rollback
+        end
+
+        expect(File.exist?(path)).to be true
+        expect(described_class.find(media.id)).to eq(media)
+        expect(MediaUploads.remove_unposted!(media.account_id, media.id)).to be true
+        expect(File.exist?(path)).to be false
+      end
+    end
+
+    it 'does not remove a claimed or transferred upload' do
+      owner = Fabricate(:account)
+      media = Fabricate(:media_attachment, account: owner)
+      path = media.file.path(:original)
+      post = Fabricate(:status, account: owner)
+      media.update_column(:status_id, post.id)
+      stranger = Fabricate(:account)
+
+      with_standalone_writer do
+        expect(MediaUploads.remove_unposted!(owner.id, media.id)).to be false
+        expect { MediaUploads.remove_unposted!(stranger.id, media.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      end
+
+      expect(media.reload.status_id).to eq(post.id)
+      expect(File.exist?(path)).to be true
+    end
+  end
+
+  describe 'remote download failures' do
+    let(:file_url) { 'https://media.example/video' }
+    let(:thumbnail_url) { 'https://media.example/thumbnail' }
+    let(:media) { Fabricate(:media_attachment, remote_url: file_url, thumbnail_remote_url: thumbnail_url, thumbnail: attachment_fixture('attachment.jpg')) }
+
+    before do
+      stub_request(:get, file_url).to_return(status: 503)
+      stub_request(:get, thumbnail_url).to_return(status: 503)
+    end
+
+    it 'clears file metadata and propagates a failed original download' do
+      expect { media.download_file! }.to raise_error(Mastodon::UnexpectedResponseError)
+
+      expect(media).to have_attributes(file_file_name: nil, file_content_type: nil, remote_url: file_url)
+    end
+
+    it 'suppresses a failed original only if the caller requested it' do
+      media.skip_download = true
+
+      expect(media.download_file!).to be_nil
+      expect(media.file_file_name).to be_nil
+    end
+
+    it 'treats the remote thumbnail as optional and clears only its metadata' do
+      expect(media.download_thumbnail!).to be_nil
+      expect(media).to have_attributes(thumbnail_file_name: nil, thumbnail_remote_url: thumbnail_url, file_file_name: be_present)
+    end
+  end
+
+  describe 'processing format policy' do
+    it 'treats WebM as video and keeps the converted original and thumbnail styles' do
+      formats = MediaProcessing::Formats
+
+      expect(formats.type('video/webm')).to eq(:video)
+      expect(formats.processors('video/webm')).to eq(%i(transcoder blurhash_transcoder type_corrector))
+      expect(formats.styles('video/webm')).to match(original: include(format: 'mp4'), small: include(format: 'png'))
+      expect(formats.styles('video/webm')[:original]).not_to have_key(:passthrough_options)
+    end
+  end
+
   describe '#video_or_gifv?' do
     it 'returns true for video and gifv attachments' do
       expect(described_class.new(type: :video))
@@ -319,6 +437,32 @@ RSpec.describe MediaAttachment, :attachment_processing do
         .and enqueue_sidekiq_job(CacheBusterWorker).with(small_url)
     end
 
+    it 'does not delete files or invalidate paths when the surrounding transaction rolls back' do
+      id = media.id
+      path = media.file.path(:original)
+      ApplicationRecord.transaction(requires_new: true) do
+        media.destroy
+        expect(described_class.find_by(id: id)).to be_nil
+        expect(File.exist?(path)).to be true
+        raise ActiveRecord::Rollback
+      end
+
+      expect(described_class.find(id).file.path(:original)).to eq(path)
+      expect(File.exist?(path)).to be true
+      expect(CacheBusterWorker.jobs).to be_empty
+    end
+
+    it 'still removes the thumbnail and invalidates paths if original cleanup fails' do
+      media.update!(remote_url: 'https://media.example/video', thumbnail: attachment_fixture('attachment.jpg'))
+      thumbnail_path = media.thumbnail.path(:original)
+      thumbnail_url = media.thumbnail.url(:original)
+      allow(media.file).to receive(:destroy).and_raise(Errno::EIO)
+
+      expect { media.destroy }.to enqueue_sidekiq_job(CacheBusterWorker).with(thumbnail_url)
+      expect(File.exist?(thumbnail_path)).to be false
+      expect(described_class.find_by(id: media.id)).to be_nil
+    end
+
     context 'with a missing remote attachment' do
       let(:media) { Fabricate(:media_attachment, remote_url: 'https://example.com/foo.png', file: nil) }
 
@@ -329,10 +473,18 @@ RSpec.describe MediaAttachment, :attachment_processing do
     end
   end
 
-  describe '.combined_media_file_size' do
-    subject { described_class.combined_media_file_size }
+  describe 'storage usage' do
+    it 'counts original and thumbnail files without building attachment records' do
+      local = Fabricate(:media_attachment)
+      remote = Fabricate(:media_attachment, account: Fabricate(:remote_account), remote_url: 'https://media.example/video', thumbnail: attachment_fixture('attachment.jpg'))
+      allow(described_class).to receive(:instantiate).and_call_original
 
-    it { is_expected.to be_an(Arel::Nodes::Grouping) }
+      usage = MediaMaintenance.storage_usage
+
+      expect(usage.local).to eq(local.file_file_size)
+      expect(usage.total).to eq(local.file_file_size + remote.file_file_size + remote.thumbnail_file_size)
+      expect(described_class).not_to have_received(:instantiate)
+    end
   end
 
   private

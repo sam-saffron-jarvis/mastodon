@@ -5,7 +5,7 @@ class Admin::UsernameBlocksController < Admin::BaseController
 
   def index
     authorize :username_block, :index?
-    @username_blocks = UsernameBlock.order(username: :asc).page(params[:page])
+    @username_blocks = UsernameBlock.alphabetical_page(page: params[:page])
     @form = Form::UsernameBlockBatch.new
   end
 

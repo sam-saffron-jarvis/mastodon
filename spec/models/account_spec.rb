@@ -5,10 +5,230 @@ require 'rails_helper'
 RSpec.describe Account do
   it_behaves_like 'Reviewable'
 
-  describe 'Associations' do
-    it { is_expected.to have_many(:account_notes).inverse_of(:account) }
-    it { is_expected.to have_many(:action_logs).class_name('Admin::ActionLog') }
-    it { is_expected.to have_many(:targeted_account_notes).inverse_of(:target_account) }
+  it 'persists profile fields as JSON arrays accessible to SQL on insert and update', :aggregate_failures do
+    account = Fabricate(:account, fields: [{ name: 'Mood', value: 'Happy' }])
+    read = lambda do
+      ApplicationRecord.with_connection do |connection|
+        connection.raw_connection.exec_params("SELECT jsonb_typeof(fields), fields #>> '{0,value}' FROM accounts WHERE id = $1", [account.id]).values.first
+      end
+    end
+
+    expect(read.call).to eq(%w(array Happy))
+    account.update!(fields: [{ name: 'Mood', value: 'Excited' }])
+    expect(read.call).to eq(%w(array Excited))
+    expect(account.reload.fields.first.value).to eq('Excited')
+  end
+
+  it 'keeps in-place profile field edits pending across a partial update', :aggregate_failures do
+    account = Fabricate(:account, fields: [{ name: 'Mood', value: 'Happy' }]).reload
+    account[:fields].first['value'] = 'Excited'
+
+    allow(AccountPersistence::Queries::Update).to receive(:call).and_call_original
+    events = capture_notifications('sql.qsql') do
+      expect(account.will_save_change_to_fields?).to be true
+      expect(account.update_column(:display_name, 'New display name')).to be true
+    end
+    expect(events.map { |event| event.payload[:label] }).to eq(['AccountPersistence::Queries::Update'])
+    expect(AccountPersistence::Queries::Update).to have_received(:call).with(anything, hash_including(changed: ['display_name'], fields: nil, display_name: 'New display name'))
+    expect(account.saved_change_to_fields?).to be false
+    expect(account.will_save_change_to_fields?).to be true
+    expect(described_class.find(account.id).fields.first.value).to eq('Happy')
+
+    described_class.find(account.id).update_column(:note, 'Edited separately')
+    account.save!
+
+    expect(account.saved_change_to_fields?).to be true
+    expect(account.will_save_change_to_fields?).to be false
+    expect(account.reload).to have_attributes(note: 'Edited separately', display_name: 'New display name')
+    expect(account.fields.first.value).to eq('Excited')
+  end
+
+  it 'cannot change an existing account primary key through a profile save' do
+    account = Fabricate(:account)
+    id = account.id
+    account.id = id + 1
+    account.note = 'Do not apply this edit'
+
+    expect { account.save! }.to raise_error(ArgumentError, 'cannot change the ID of a persisted account')
+    expect(described_class.find(id).note).not_to eq('Do not apply this edit')
+  end
+
+  it 'validates direct update columns before assigning any selected fields' do
+    account = Fabricate(:account)
+
+    expect { account.update_columns(note: 'Do not assign', created_at: Time.current) }
+      .to raise_error(ArgumentError, 'unsupported account column')
+    expect(account.will_save_change_to_note?).to be false
+  end
+
+  it 'hydrates stored attributes without importing private keys or search metadata', :aggregate_failures do
+    account = described_class.instantiate(id: 17, 'username' => 'alice', private_key: 'legacy private key', rank: 1)
+
+    expect(account).to be_persisted
+    expect(account).not_to be_changed
+    expect(account.username).to eq('alice')
+    expect(account.has_attribute?(:rank)).to be false
+    expect(account.attributes).not_to include('private_key', 'rank')
+  end
+
+  it 'hydrates existing references once, but keeps find strict about missing rows', :aggregate_failures do
+    account = Fabricate(:account)
+    missing = 9_223_372_036_854_775_807
+
+    expect(described_class.by_ids([account.id.to_s, nil, account.id, missing])).to eq([account])
+    expect(described_class.by_ids([])).to eq([])
+    expect { described_class.find([account.id, missing]) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+  end
+
+  describe 'standalone profile persistence', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'clears a selected nullable field without replacing other profile data', :aggregate_failures do
+      account = Fabricate(:account, discoverable: true, fields: [{ name: 'Mood', value: 'Happy' }])
+
+      with_standalone_writer do
+        expect(account.update_column(:discoverable, nil)).to be true
+      end
+
+      expect(account.reload.discoverable).to be_nil
+      expect(account.fields.first.value).to eq('Happy')
+    end
+  end
+
+  describe 'local actor provisioning' do
+    before { Setting.authorized_fetch = true }
+
+    it 'keeps an assigned signing key and installs the staged reach filter' do
+      account = Fabricate.build(:account)
+      filter = account.build_reach_filter
+      filter.add('old.example')
+      allow(AccountReachFilter).to receive(:provision_for_signed_fetch!).and_call_original
+
+      account.save!
+
+      expect(AccountReachFilter).not_to have_received(:provision_for_signed_fetch!).with(account.id)
+      expect(account.reload.keypairs.size).to eq(1)
+      expect(account.reach_filter.filter_inboxes(%w(https://old.example/inbox https://other.example/inbox)))
+        .to eq(['https://old.example/inbox'])
+    end
+
+    it 'does not provision a local signing key or a reach filter for a remote actor' do
+      account = Fabricate(:remote_account, keypairs: [])
+
+      expect(account.reload.keypairs).to be_empty
+      expect(account.reach_filter).to be_nil
+    end
+  end
+
+  describe 'account relationships' do
+    let(:owner) { Fabricate(:account) }
+    let(:other) { Fabricate(:account) }
+
+    it 'continues with subsequent dependencies after logging a cleanup failure' do
+      FollowRecommendationSuppression.create!(account: owner)
+      survivor = FollowRecommendationSuppression.create!(account: other)
+      allow(AccountDeletionRequest).to receive(:delete_for_account).with(owner.id).and_raise('cleanup interrupted')
+      allow(Rails.logger).to receive(:warn).and_call_original
+      allow(FollowRecommendationSuppression).to receive(:remove_for_accounts).and_call_original
+
+      expect(AccountLifecycle::Remove.call(owner)).to eq(owner)
+
+      expect(Rails.logger).to have_received(:warn).with(/account dependent cleanup AccountDeletionRequest failed: RuntimeError: cleanup interrupted/)
+      expect(FollowRecommendationSuppression).to have_received(:remove_for_accounts).with([owner.id])
+      expect(owner).to be_destroyed
+      expect(described_class.find_by(id: owner.id)).to be_nil
+      expect(other.follow_recommendation_suppression).to eq(survivor)
+    end
+
+    it 'does not delete the account or emit removal effects after required cleanup fails' do
+      allow(Lists::List).to receive(:owned_ids).with(owner.id).and_raise('list cleanup interrupted')
+      allow(AccountLifecycle::Discoverability).to receive(:after_commit).and_call_original
+
+      expect { AccountLifecycle::Remove.call(owner) }.to raise_error('list cleanup interrupted')
+
+      expect(described_class.find(owner.id)).to eq(owner)
+      expect(owner).not_to be_destroyed
+      expect(AccountLifecycle::Discoverability).not_to have_received(:after_commit).with(owner, :destroy)
+    end
+
+    it 'leaves passive links intact until physical deletion, including when the final delete fails' do
+      third = Fabricate(:account)
+      [[owner, other], [other, owner], [other, third]].each do |author, target|
+        Fabricate(:account_note, account: author, target_account: target)
+        Fabricate(:account_pin, account: author, target_account: target)
+        Fabricate(:account_moderation_note, account: author, target_account: target)
+      end
+      Fabricate(:account_domain_block, account: owner, domain: 'blocked.example')
+      Fabricate(:account_statuses_cleanup_policy, account: owner)
+      Fabricate(:status_pin, account: owner, status: Fabricate(:status, account: owner))
+      migration = Fabricate(:account_migration, account: owner)
+      allow(AccountQueries::Delete).to receive(:call).and_raise('account delete failed')
+
+      expect { owner.destroy! }.to raise_error('account delete failed')
+      expect(AccountNote.find_pair(other.id, owner.id)).to be_present
+      # Unlike notes, endorsements must disappear with the earlier unfollow.
+      expect(AccountPin.find_pair(owner.id, other.id)).to be_nil
+      expect(AccountPin.find_pair(other.id, owner.id)).to be_nil
+      expect(AccountModerationNote.about_account(owner.id)).not_to be_empty
+      expect(AccountDomainBlock.blocked_exact?(owner.id, 'blocked.example')).to be(true)
+      expect(AccountStatusesCleanupPolicy.for_account(owner.id)).to be_present
+      expect(StatusPins.count_for_account(owner.id)).to eq(1)
+      expect(AccountMigration.find(migration.id)).to be_present
+
+      allow(AccountQueries::Delete).to receive(:call).and_call_original
+      owner.destroy!
+      expect(AccountDomainBlock.blocked_exact?(owner.id, 'blocked.example')).to be(false)
+      expect(AccountStatusesCleanupPolicy.for_account(owner.id)).to be_nil
+      expect(StatusPins.count_for_account(owner.id)).to eq(0)
+      expect { AccountMigration.find(migration.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      [[owner, other], [other, owner]].each do |author, target|
+        expect(AccountNote.find_pair(author.id, target.id)).to be_nil
+        expect(AccountPin.find_pair(author.id, target.id)).to be_nil
+        expect(AccountModerationNote.about_account(target.id)).to be_empty
+      end
+      expect(AccountNote.find_pair(other.id, third.id)).to be_present
+      expect(AccountPin.find_pair(other.id, third.id)).to be_present
+      expect(AccountModerationNote.about_account(third.id).size).to eq(1)
+    end
+
+    it 'cascades notification policies only for the deleted account', :aggregate_failures do
+      NotificationPolicy.create!(account_id: owner.id)
+      survivor = NotificationPolicy.create!(account_id: other.id)
+
+      owner.destroy!
+
+      expect(NotificationPolicy.find_by(account_id: owner.id)).to be_nil
+      expect(NotificationPolicy.find_by(account_id: other.id).id).to eq(survivor.id)
+    end
+
+    it 'scopes private notes by author and target independently', :aggregate_failures do
+      note = Fabricate(:account_note, account: owner, target_account: other)
+      Fabricate(:account_note, account: other, target_account: owner)
+      found = AccountNote.find_pair(owner.id, other.id)
+      expect(found.id).to eq(note.id)
+      expect(found.account).to eq(owner)
+      expect(found.target_account).to eq(other)
+    end
+
+    it 'deletes only the action logs of the specified actor', :aggregate_failures do
+      log = Fabricate(:action_log, account: owner, target: other)
+      survivor = Fabricate(:action_log, account: other, target: owner)
+      expect(Admin::ActionLog.find(log.id).account).to eq(owner)
+      Admin::ActionLog.delete_for_account(owner.id)
+      expect { Admin::ActionLog.find(log.id) }.to raise_error(Mastodon::Persistence::RecordNotFound)
+      expect(Admin::ActionLog.find(survivor.id).account).to eq(other)
+    end
+
+    it 'finds notes targeting the account regardless of who wrote them', :aggregate_failures do
+      third = Fabricate(:account)
+      Fabricate(:account_note, account: other, target_account: owner)
+      Fabricate(:account_note, account: third, target_account: owner)
+      Fabricate(:account_note, account: owner, target_account: other)
+      notes = []
+      AccountNote.each_targeted_note(owner.id) { |note, _locale| notes << note }
+      expect(notes.map(&:account)).to contain_exactly(other, third)
+      expect(notes.map(&:target_account)).to all(eq(owner))
+    end
   end
 
   context 'with an account record' do
@@ -133,7 +353,7 @@ RSpec.describe Account do
     end
   end
 
-  describe '#save_with_optional_media!' do
+  describe 'AccountProfiles::Media.save_with_optional_media!' do
     before do
       stub_request(:get, 'https://remote.test/valid_avatar').to_return(request_fixture('avatar.txt'))
       stub_request(:get, 'https://remote.test/invalid_avatar').to_return(request_fixture('feed.txt'))
@@ -149,7 +369,7 @@ RSpec.describe Account do
 
     context 'with valid properties' do
       before do
-        account.save_with_optional_media!
+        AccountProfiles::Media.save_with_optional_media!(account)
       end
 
       it 'unchanges avatar, header, avatar_remote_url, and header_remote_url' do
@@ -163,7 +383,7 @@ RSpec.describe Account do
     context 'with invalid properties' do
       before do
         account.avatar_remote_url = 'https://remote.test/invalid_avatar'
-        account.save_with_optional_media!
+        AccountProfiles::Media.save_with_optional_media!(account)
       end
 
       it 'sets default avatar, header, avatar_remote_url, and header_remote_url' do
@@ -175,35 +395,42 @@ RSpec.describe Account do
     end
   end
 
-  describe '#possibly_stale?' do
+  describe 'AccountRefresh.stale?' do
     let(:account) { Fabricate(:account, last_webfingered_at: last_webfingered_at) }
 
     context 'when last_webfingered_at is nil' do
       let(:last_webfingered_at) { nil }
 
       it 'returns true' do
-        expect(account.possibly_stale?).to be true
+        expect(AccountRefresh.stale?(account)).to be true
       end
     end
 
     context 'when last_webfingered_at is before the threshold' do
-      let(:last_webfingered_at) { (described_class::STALE_THRESHOLD + 1.hour).ago }
+      let(:last_webfingered_at) { (AccountRefresh::STALE_THRESHOLD + 1.hour).ago }
 
       it 'returns true' do
-        expect(account.possibly_stale?).to be true
+        expect(AccountRefresh.stale?(account)).to be true
       end
     end
 
     context 'when last_webfingered_at is after the threshold' do
-      let(:last_webfingered_at) { (described_class::STALE_THRESHOLD - 1.hour).ago }
+      let(:last_webfingered_at) { (AccountRefresh::STALE_THRESHOLD - 1.hour).ago }
 
       it 'returns false' do
-        expect(account.possibly_stale?).to be false
+        expect(AccountRefresh.stale?(account)).to be false
       end
+    end
+
+    it 'treats a recently checked invalidated handle as stale' do
+      account = Fabricate(:remote_account, last_webfingered_at: Time.current)
+      account.invalidate_username!
+
+      expect(AccountRefresh.stale?(account)).to be true
     end
   end
 
-  describe '#refresh!' do
+  describe 'AccountRefresh.refresh_profile' do
     let(:account) { Fabricate(:account, domain: domain) }
     let(:acct)    { account.acct }
 
@@ -211,14 +438,14 @@ RSpec.describe Account do
       let(:domain) { nil }
 
       it 'returns nil' do
-        expect(account.refresh!).to be_nil
+        expect(AccountRefresh.refresh_profile(account)).to be_nil
       end
 
       it 'does not call ResolveAccountService#call' do
         service = instance_double(ResolveAccountService, call: nil)
         allow(ResolveAccountService).to receive(:new).and_return(service)
 
-        account.refresh!
+        AccountRefresh.refresh_profile(account)
 
         expect(service).to_not have_received(:call).with(acct)
       end
@@ -231,7 +458,7 @@ RSpec.describe Account do
         service = instance_double(ResolveAccountService, call: nil)
         allow(ResolveAccountService).to receive(:new).and_return(service)
 
-        account.refresh!
+        AccountRefresh.refresh_profile(account)
 
         expect(service).to have_received(:call).with(acct).once
       end
@@ -386,7 +613,7 @@ RSpec.describe Account do
       status = Fabricate(:status, account: subject)
       expect(subject.reload.statuses_count).to eq 1
       clean_status = Status.find(status.id)
-      expect(clean_status.association(:account).loaded?).to be false
+      expect(clean_status.instance_variable_defined?(:@account)).to be(false)
       clean_status.destroy
       expect(subject.reload.statuses_count).to eq 0
     end
@@ -512,19 +739,23 @@ RSpec.describe Account do
     end
   end
 
-  describe '#can_be_attributed_from?' do
+  describe 'AccountProfiles::Attribution.permits?' do
     subject { Fabricate(:account, attribution_domains: %w(example.com)) }
 
     it 'returns true for a matching domain' do
-      expect(subject.can_be_attributed_from?('example.com')).to be true
+      expect(AccountProfiles::Attribution.permits?(subject.attribution_domains, 'example.com')).to be true
     end
 
     it 'returns true for a subdomain of a domain' do
-      expect(subject.can_be_attributed_from?('foo.example.com')).to be true
+      expect(AccountProfiles::Attribution.permits?(subject.attribution_domains, 'foo.example.com')).to be true
+    end
+
+    it 'requires a host label boundary' do
+      expect(AccountProfiles::Attribution.permits?(subject.attribution_domains, 'notexample.com')).to be false
     end
 
     it 'returns false for a non-matching domain' do
-      expect(subject.can_be_attributed_from?('hoge.com')).to be false
+      expect(AccountProfiles::Attribution.permits?(subject.attribution_domains, 'hoge.com')).to be false
     end
   end
 
@@ -623,29 +854,39 @@ RSpec.describe Account do
     end
   end
 
-  describe 'scopes' do
+  describe 'account reads' do
     describe 'matches_uri_prefix' do
+      let(:owner) { Fabricate(:account) }
       let!(:alice) { Fabricate :account, domain: 'host.example', uri: 'https://host.example/user/a' }
       let!(:bob) { Fabricate :account, domain: 'top-level.example', uri: 'https://top-level.example' }
 
+      before do
+        alice.follow!(owner)
+        bob.follow!(owner)
+      end
+
+      def follower_uris(prefix)
+        Account.read { |db| Relationships::Follows::Queries::FollowerUris.call(db, account_id: owner.id, prefix:) }
+      end
+
       it 'returns accounts which start with the value' do
-        results = described_class.matches_uri_prefix('https://host.example')
+        results = follower_uris('https://host.example')
 
         expect(results.size)
           .to eq(1)
         expect(results)
-          .to include(alice)
-          .and not_include(bob)
+          .to include(alice.uri)
+          .and not_include(bob.uri)
       end
 
       it 'returns accounts which equal the value' do
-        results = described_class.matches_uri_prefix('https://top-level.example')
+        results = follower_uris('https://top-level.example')
 
         expect(results.size)
           .to eq(1)
         expect(results)
-          .to include(bob)
-          .and not_include(alice)
+          .to include(bob.uri)
+          .and not_include(alice.uri)
       end
     end
 
@@ -673,7 +914,7 @@ RSpec.describe Account do
         match = Fabricate(:account, display_name: 'pattern and suffix')
         Fabricate(:account, display_name: 'prefix and pattern')
 
-        expect(described_class.matches_display_name('pattern')).to eq [match]
+        expect(AccountFilter.new(display_name: 'pattern').page(1)).to eq [match]
       end
     end
 
@@ -682,24 +923,24 @@ RSpec.describe Account do
         match = Fabricate(:account, username: 'pattern_and_suffix')
         Fabricate(:account, username: 'prefix_and_pattern')
 
-        expect(described_class.matches_username('pattern')).to eq [match]
+        expect(AccountFilter.new(username: 'pattern').page(1)).to eq [match]
       end
     end
 
     describe 'by_domain_and_subdomains' do
       it 'returns exact domain matches' do
         account = Fabricate(:account, domain: 'example.com')
-        expect(described_class.by_domain_and_subdomains('example.com')).to eq [account]
+        expect(AccountMaintenance.domain_batches('example.com').flat_map(&:itself)).to eq [account]
       end
 
       it 'returns subdomains' do
         account = Fabricate(:account, domain: 'foo.example.com')
-        expect(described_class.by_domain_and_subdomains('example.com')).to eq [account]
+        expect(AccountMaintenance.domain_batches('example.com').flat_map(&:itself)).to eq [account]
       end
 
       it 'does not return partially matching domains' do
         account = Fabricate(:account, domain: 'grexample.com')
-        expect(described_class.by_domain_and_subdomains('example.com')).to_not eq [account]
+        expect(AccountMaintenance.domain_batches('example.com').flat_map(&:itself)).to_not eq [account]
       end
     end
 
@@ -707,7 +948,7 @@ RSpec.describe Account do
       it 'returns an array of accounts who have a domain' do
         _account = Fabricate(:account, domain: nil)
         account_with_domain = Fabricate(:account, domain: 'example.com')
-        expect(described_class.remote).to contain_exactly(account_with_domain)
+        expect(AccountMaintenance.remote_batches.flat_map(&:itself)).to contain_exactly(account_with_domain)
       end
     end
 
@@ -715,25 +956,27 @@ RSpec.describe Account do
       it 'returns an array of accounts who do not have a domain' do
         local_account = Fabricate(:account, domain: nil)
         _account_with_domain = Fabricate(:account, domain: 'example.com')
-        expect(described_class.without_internal.local).to contain_exactly(local_account)
+        expect(AccountFilter.new(origin: 'local').page(1)).to contain_exactly(local_account)
       end
     end
 
     describe 'partitioned' do
-      it 'returns a relation of accounts partitioned by domain' do
+      it 'alternates domains in the cull queue before taking a second account from each' do
         matches = %w(a b a b)
         matches.size.times.to_a.shuffle.each do |index|
-          matches[index] = Fabricate(:account, domain: matches[index])
+          matches[index] = Fabricate(:account, domain: matches[index], protocol: :activitypub)
         end
 
-        expect(described_class.without_internal.partitioned).to match_array(matches)
+        ordered = AccountMaintenance.cull_batches(AccountMaintenance.cull_ids([]), []).flat_map(&:itself).force
+        expect(ordered).to match_array(matches)
+        expect(ordered.map(&:domain)).to eq(%w(a b a b))
       end
     end
 
     describe 'recent' do
-      it 'returns a relation of accounts sorted by recent creation' do
+      it 'returns accounts sorted by recent creation' do
         matches = Array.new(2) { Fabricate(:account) }
-        expect(described_class.without_internal.recent).to match_array(matches)
+        expect(AccountFilter.new({}).page(1)).to eq(matches.reverse)
       end
     end
 
@@ -755,12 +998,12 @@ RSpec.describe Account do
       end
 
       it 'returns every usable non-suspended account' do
-        expect(described_class.searchable).to contain_exactly(silenced_local, silenced_remote, local_account, remote_account)
-        expect(described_class.searchable).to_not include(suspended_local, suspended_remote, unconfirmed, unapproved)
+        expect(AccountMaintenance.searchable_batches(limit: 2).flat_map(&:itself)).to contain_exactly(silenced_local, silenced_remote, local_account, remote_account)
+        expect(AccountMaintenance.searchable_batches(limit: 2).flat_map(&:itself)).to_not include(suspended_local, suspended_remote, unconfirmed, unapproved)
       end
 
-      it 'does not mess with previously-applied scopes' do
-        expect(described_class.where.not(id: remote_account.id).searchable).to contain_exactly(silenced_local, silenced_remote, local_account)
+      it 'keeps explicit exclusions in the searchable batch' do
+        expect(AccountMaintenance.searchable_batches(except_id: remote_account.id).flat_map(&:itself)).to contain_exactly(silenced_local, silenced_remote, local_account)
       end
     end
   end
@@ -874,8 +1117,8 @@ RSpec.describe Account do
     end
   end
 
-  describe '#needs_background_refresh?' do
-    subject { account.needs_background_refresh? }
+  describe 'AccountRefresh.background_refresh_due?' do
+    subject { AccountRefresh.background_refresh_due?(account) }
 
     context 'when account is local' do
       let(:account) { Fabricate(:account) }
@@ -913,6 +1156,23 @@ RSpec.describe Account do
           it { is_expected.to be true }
         end
       end
+    end
+  end
+
+  describe 'AccountRefresh.schedule' do
+    it 'queues an invalidated remote account even with a recent WebFinger check' do
+      account = Fabricate(:remote_account, last_webfingered_at: Time.current, feature_approval_policy: 1)
+      account.invalidate_username!
+
+      AccountRefresh.schedule(account)
+
+      expect(AccountRefreshWorker).to have_enqueued_sidekiq_job(account.id)
+    end
+
+    it 'does not queue a local account' do
+      AccountRefresh.schedule(Fabricate(:account, last_webfingered_at: nil))
+
+      expect(AccountRefreshWorker.jobs).to be_empty
     end
   end
 end

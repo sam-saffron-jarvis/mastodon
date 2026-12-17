@@ -115,7 +115,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
           get :options
 
           excluded_credentials_ids = response.parsed_body['excludeCredentials'].pluck('id')
-          expect(excluded_credentials_ids).to match_array(user.webauthn_credentials.pluck(:external_id))
+          expect(excluded_credentials_ids).to match_array(user.registered_security_keys.map(&:external_id))
         end
       end
 
@@ -185,7 +185,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
             expect do
               post :create, params: { credential: new_webauthn_credential.to_json, nickname: nickname }
-            end.to change { user.webauthn_credentials.count }.by(1)
+            end.to change { WebauthnCredential.count_for_user(user.id) }.by(1)
           end
 
           it 'does not change webauthn_id' do
@@ -327,7 +327,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
             expect do
               post :create, params: { credential: 'not json', nickname: nickname }
-            end.to_not(change { user.webauthn_credentials.count })
+            end.to_not(change { WebauthnCredential.count_for_user(user.id) })
 
             expect(response).to have_http_status(422)
             expect(flash[:error]).to be_present
@@ -340,7 +340,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
             expect do
               post :create, params: { nickname: nickname }
-            end.to_not(change { user.webauthn_credentials.count })
+            end.to_not(change { WebauthnCredential.count_for_user(user.id) })
 
             expect(response).to have_http_status(400)
           end
@@ -352,7 +352,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
             expect do
               post :create, params: { credential: '', nickname: nickname }
-            end.to_not(change { user.webauthn_credentials.count })
+            end.to_not(change { WebauthnCredential.count_for_user(user.id) })
 
             expect(response).to have_http_status(400)
           end
@@ -365,7 +365,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
               expect do
                 post :create, params: { credential: new_webauthn_credential.to_json, nickname: nickname }
-              end.to change { user.webauthn_credentials.count }.by(1)
+              end.to change { WebauthnCredential.count_for_user(user.id) }.by(1)
             end
           end
         end
@@ -394,7 +394,7 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
         end
 
         it 'redirects to 2FA methods list and shows flash success' do
-          delete :destroy, params: { id: user.webauthn_credentials.take.id }
+          delete :destroy, params: { id: user.registered_security_keys.first.id }
 
           expect(response).to redirect_to settings_two_factor_authentication_methods_path
           expect(flash[:success]).to be_present
@@ -402,59 +402,54 @@ RSpec.describe Settings::TwoFactorAuthentication::WebauthnCredentialsController 
 
         it 'deletes the credential' do
           expect do
-            delete :destroy, params: { id: user.webauthn_credentials.take.id }
-          end.to change { user.webauthn_credentials.count }.by(-1)
+            delete :destroy, params: { id: user.registered_security_keys.first.id }
+          end.to change { WebauthnCredential.count_for_user(user.id) }.by(-1)
         end
 
         context "when deleted credential was not user's last webauthn credential" do
-          before do
-            Fabricate(:webauthn_credential, user_id: user.id)
+          let!(:other_key) { Fabricate(:webauthn_credential, user_id: user.id) }
+
+          it 'keeps OTP and the other key' do
+            user.update!(otp_required_for_login: true, otp_secret: User.generate_otp_secret(32))
+            user.generate_otp_backup_codes!
+            user.save!
+
+            delete :destroy, params: { id: user.registered_security_keys.first.id }
+
+            expect(user.reload).to have_attributes(otp_enabled?: true, registered_security_keys: [other_key])
+            expect(user.otp_backup_codes).to be_present
           end
 
-          context 'when user has OTP enabled' do
-            before do
-              user.update(otp_required_for_login: true, otp_secret: User.generate_otp_secret(32))
-              user.generate_otp_backup_codes!
-              user.save
-            end
+          it 'keeps recovery codes for the other key even without OTP' do
+            user.generate_otp_backup_codes!
+            user.save!
+            codes = user.otp_backup_codes
 
-            it 'does not disable 2FA' do
-              expect_any_instance_of(User).to_not receive(:disable_two_factor!) # rubocop:disable RSpec/AnyInstance
+            delete :destroy, params: { id: user.registered_security_keys.first.id }
 
-              delete :destroy, params: { id: user.webauthn_credentials.take.id }
-            end
-          end
-
-          context 'when user does not have OTP enabled' do
-            it 'does not disable 2FA' do
-              expect_any_instance_of(User).to_not receive(:disable_two_factor!) # rubocop:disable RSpec/AnyInstance
-
-              delete :destroy, params: { id: user.webauthn_credentials.take.id }
-            end
+            expect(user.reload).to have_attributes(otp_enabled?: false, registered_security_keys: [other_key], otp_backup_codes: codes)
           end
         end
 
         context "when deleted credential was user's last webauthn credential" do
-          context 'when user has OTP enabled' do
-            before do
-              user.update(otp_required_for_login: true, otp_secret: User.generate_otp_secret(32))
-              user.generate_otp_backup_codes!
-              user.save
-            end
+          it 'keeps OTP and its recovery codes' do
+            user.update!(otp_required_for_login: true, otp_secret: User.generate_otp_secret(32))
+            user.generate_otp_backup_codes!
+            user.save!
+            codes = user.otp_backup_codes
 
-            it 'does not disable 2FA' do
-              expect_any_instance_of(User).to_not receive(:disable_two_factor!) # rubocop:disable RSpec/AnyInstance
+            delete :destroy, params: { id: user.registered_security_keys.first.id }
 
-              delete :destroy, params: { id: user.webauthn_credentials.take.id }
-            end
+            expect(user.reload).to have_attributes(otp_enabled?: true, registered_security_keys: [], otp_backup_codes: codes)
           end
 
-          context 'when user does not have OTP enabled' do
-            it 'disables 2FA' do
-              expect_any_instance_of(User).to receive(:disable_two_factor!) # rubocop:disable RSpec/AnyInstance
+          it 'clears recovery codes when no other factor remains' do
+            user.generate_otp_backup_codes!
+            user.save!
 
-              delete :destroy, params: { id: user.webauthn_credentials.take.id }
-            end
+            delete :destroy, params: { id: user.registered_security_keys.first.id }
+
+            expect(user.reload).to have_attributes(otp_enabled?: false, registered_security_keys: [], otp_backup_codes: [])
           end
         end
       end

@@ -15,26 +15,161 @@
 #  updated_at           :datetime         not null
 #  account_id           :bigint(8)        not null
 #
+# Replacement for the retired NotificationPolicy ActiveRecord model. Reads and
+# writes are named statements in NotificationPolicies::Queries.
+class NotificationPolicy
+  include ActiveModel::Model
+  include ActiveModel::Attributes
 
-class NotificationPolicy < ApplicationRecord
-  belongs_to :account
+  ENUM_VALUES = { 'accept' => 0, 'filter' => 1, 'drop' => 2 }.freeze
+  DEFAULT_BEHAVIORS = {
+    for_bots: 'accept',
+    for_limited_accounts: 'filter',
+    for_new_accounts: 'accept',
+    for_not_followers: 'accept',
+    for_not_following: 'accept',
+    for_private_mentions: 'filter',
+  }.freeze
 
-  has_many :notification_requests, primary_key: :account_id, foreign_key: :account_id, dependent: nil, inverse_of: false
+  class EnumType < ActiveModel::Type::Value
+    def initialize(name)
+      @name = name
+      super()
+    end
+
+    def type = :string
+
+    def cast(value)
+      return if value.nil? || value == ''
+
+      key = value.to_s
+      return key if ENUM_VALUES.key?(key)
+
+      if value.is_a?(Integer)
+        found = ENUM_VALUES.key(value.to_i)
+        return found if found
+      end
+
+      raise ArgumentError, "'#{value}' is not a valid #{@name}"
+    end
+
+    def serialize(value)
+      cast(value)
+    end
+
+    def assert_valid_value(value)
+      cast(value)
+    end
+  end
+
+  attribute :id, :integer, limit: 8
+  attribute :account_id, :integer, limit: 8
+  DEFAULT_BEHAVIORS.each { |field, value| attribute field, EnumType.new(field), default: value }
+  attribute :created_at, :datetime
+  attribute :updated_at, :datetime
 
   attr_reader :pending_requests_count, :pending_notifications_count
 
-  MAX_MEANINGFUL_COUNT = 100
+  def initialize(attributes = nil)
+    @new_record = true
+    @destroyed = false
+    super(attributes || {})
+  end
 
-  enum :for_not_following, { accept: 0, filter: 1, drop: 2 }, suffix: :not_following
-  enum :for_not_followers, { accept: 0, filter: 1, drop: 2 }, suffix: :not_followers
-  enum :for_new_accounts, { accept: 0, filter: 1, drop: 2 }, suffix: :new_accounts
-  enum :for_private_mentions, { accept: 0, filter: 1, drop: 2 }, suffix: :private_mentions
-  enum :for_limited_accounts, { accept: 0, filter: 1, drop: 2 }, suffix: :limited_accounts
-  enum :for_bots, { accept: 0, filter: 1, drop: 2 }, suffix: :bots
+  class << self
+    def i18n_scope = :activerecord
+
+    def model_name
+      @model_name ||= ActiveModel::Name.new(self, nil, name)
+    end
+
+    def count
+      read { |db| NotificationPolicies::Queries::Count.call(db) }
+    end
+
+    def find_by(attributes = nil, **keywords)
+      attrs = (attributes || {}).merge(keywords).symbolize_keys
+      account_id = resolve_account_id(attrs)
+      return nil if account_id.nil?
+
+      row = read { |db| NotificationPolicies::Queries::FindByAccount.call(db, account_id: account_id) }
+      from_row(row) if row
+    end
+
+    def find_or_initialize_by(attributes = nil, **keywords)
+      attrs = (attributes || {}).merge(keywords).symbolize_keys
+      record = find_by(attrs)
+      return record if record
+
+      account = attrs[:account]
+      account_id = resolve_account_id(attrs)
+      new(account_id: account_id).tap { |policy| policy.account = account if account && !account.respond_to?(:pluck) }
+    end
+
+    def create(attributes = nil)
+      record = new(attributes)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil)
+      record = new(attributes)
+      record.save!
+      record
+    end
+
+    def resolve_account_id(attrs)
+      if attrs.key?(:account_id)
+        attrs[:account_id]&.to_i
+      elsif attrs[:account].respond_to?(:id)
+        attrs[:account].id
+      elsif attrs[:account].respond_to?(:pluck)
+        attrs[:account].pluck(:id).first
+      end
+    end
+
+    def from_row(row)
+      record = new(
+        id: row.id,
+        account_id: row.account_id,
+        for_bots: row.for_bots,
+        for_limited_accounts: row.for_limited_accounts,
+        for_new_accounts: row.for_new_accounts,
+        for_not_followers: row.for_not_followers,
+        for_not_following: row.for_not_following,
+        for_private_mentions: row.for_private_mentions,
+        created_at: row.created_at,
+        updated_at: row.updated_at
+      )
+      record.send(:mark_persisted)
+      record
+    end
+
+    def read(&block)
+      Mastodon::Persistence.with_pg_errors { Qsql.source.with(connection_owner: ApplicationRecord, &block) }
+    end
+
+    def transaction(&block)
+      Mastodon::Persistence.with_pg_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
+    end
+  end
+
+  def account
+    return @account if defined?(@account) && @account
+    return nil if account_id.nil?
+
+    @account = Account.find_by(id: account_id)
+  end
+
+  def account=(value)
+    @account = value
+    self.account_id = value&.id
+  end
 
   def summarize!
-    @pending_requests_count = pending_notification_requests.first
-    @pending_notifications_count = pending_notification_requests.last
+    counts = read_summary
+    @pending_requests_count = counts&.pending_requests_count.to_i
+    @pending_notifications_count = counts&.pending_notifications_count.to_i
   end
 
   # Compat helpers with V1
@@ -58,9 +193,151 @@ class NotificationPolicy < ApplicationRecord
     self.for_bots = value ? :filter : :accept
   end
 
+  def persisted?
+    !(@new_record || @destroyed)
+  end
+
+  def new_record?
+    @new_record
+  end
+
+  def destroyed?
+    @destroyed
+  end
+
+  def save
+    @account.save! if @account&.new_record?
+    self.account_id ||= @account&.id
+    return false if account_id.nil?
+
+    if persisted?
+      update_record
+    else
+      insert_record
+    end
+    mark_persisted
+    true
+  end
+
+  def save!
+    raise Mastodon::Persistence::RecordInvalid, self unless save
+
+    true
+  end
+
+  def update(attributes = {})
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes = {})
+    assign_attributes(attributes)
+    save!
+    true
+  end
+
+  def destroy
+    if persisted?
+      self.class.transaction { |db| NotificationPolicies::Queries::Delete.call(db, id: id) }
+    end
+    @destroyed = true
+    @new_record = false
+    self
+  end
+
+  def destroy!
+    destroy
+  end
+
+  def reload
+    row = self.class.read { |db| NotificationPolicies::Queries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find NotificationPolicy with 'id'=#{id.inspect}" unless row
+
+    assign_row(row)
+    mark_persisted
+    self
+  end
+
+  def to_param
+    id&.to_s
+  end
+
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
   private
 
-  def pending_notification_requests
-    @pending_notification_requests ||= notification_requests.without_suspended.limit(MAX_MEANINGFUL_COUNT).pick(Arel.sql('count(*), coalesce(sum(notifications_count), 0)::bigint'))
+  def insert_record
+    now = Time.current.floor(6)
+    self.created_at ||= now
+    self.updated_at ||= now
+
+    row = self.class.transaction do |db|
+      NotificationPolicies::Queries::Insert.call(db, account_id:, **enum_binds, created_at: created_at.floor(6), updated_at: updated_at.floor(6))
+    end
+    assign_row(row)
+  end
+
+  def update_record
+    values = enum_binds
+    changed = values.keys.reject { |name| values.fetch(name) == @persisted_values.fetch(name) }
+    return if changed.empty? && updated_at == @persisted_updated_at
+
+    timestamp = updated_at == @persisted_updated_at ? Time.current.floor(6) : updated_at&.floor(6)
+    self.class.transaction do |db|
+      NotificationPolicies::Queries::Update.call(db, id:, account_id:, changed: changed.map(&:to_s), **values, updated_at: timestamp)
+    end
+    self.updated_at = timestamp
+  end
+
+  def enum_value(name)
+    ENUM_VALUES.fetch(name.to_s) unless name.nil?
+  end
+
+  def enum_binds
+    {
+      for_bots: enum_value(for_bots),
+      for_limited_accounts: enum_value(for_limited_accounts),
+      for_new_accounts: enum_value(for_new_accounts),
+      for_not_followers: enum_value(for_not_followers),
+      for_not_following: enum_value(for_not_following),
+      for_private_mentions: enum_value(for_private_mentions),
+    }
+  end
+
+  def read_summary
+    Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+      NotificationPolicies::Queries::Summary.call(db, account_id: account_id)
+    end
+  end
+
+  def assign_row(row)
+    self.id = row.id
+    self.account_id = row.account_id
+    self.for_bots = row.for_bots
+    self.for_limited_accounts = row.for_limited_accounts
+    self.for_new_accounts = row.for_new_accounts
+    self.for_not_followers = row.for_not_followers
+    self.for_not_following = row.for_not_following
+    self.for_private_mentions = row.for_private_mentions
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+  end
+
+  def mark_persisted
+    @new_record = false
+    @destroyed = false
+    @persisted_values = enum_binds
+    @persisted_updated_at = updated_at
+  end
+end
+
+%w(for_not_following for_not_followers for_new_accounts for_private_mentions for_limited_accounts for_bots).each do |attribute|
+  suffix = attribute.delete_prefix('for_')
+  NotificationPolicy.class_eval do
+    define_method("accept_#{suffix}?") { public_send(attribute) == 'accept' }
+    define_method("filter_#{suffix}?") { public_send(attribute) == 'filter' }
+    define_method("drop_#{suffix}?") { public_send(attribute) == 'drop' }
   end
 end

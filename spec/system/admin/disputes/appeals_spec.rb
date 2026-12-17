@@ -6,7 +6,7 @@ RSpec.describe 'Admin Disputes Appeals' do
   before do
     sign_in(user)
 
-    target_account.suspend!
+    AccountLifecycle::Availability.suspend!(target_account)
   end
 
   let(:user) { Fabricate(:admin_user) }

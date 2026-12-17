@@ -34,8 +34,8 @@ RSpec.describe 'Relationships' do
       batch_checkbox_for(account).check
 
       expect { click_on I18n.t('relationships.remove_selected_domains') }
-        .to change { user.account.followers.exists?(account.id) }.from(true).to(false)
-        .and(not_change { user.account.following.exists?(account.id) })
+        .to change { user.account.followed_by?(account) }.from(true).to(false)
+        .and(not_change { user.account.following?(account) })
 
       expect(page)
         .to have_title(I18n.t('settings.relationships'))

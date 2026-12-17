@@ -51,11 +51,19 @@ module Admin
     end
 
     def set_collection
-      @collection = @account.collections.includes(accepted_collection_items: { account: [:account_stat, user: [:ips, :invite_request]] }).find(params[:id])
+      @collection = Collection.find_owned!(account_id: @account.id, id: params[:id])
     end
 
     def set_collections
-      @collections = @account.collections.includes(accepted_collection_items: :account).page(params[:page]).per(PER_PAGE)
+      page = [params[:page].to_i, 1].max
+      offset = (page - 1) * PER_PAGE
+      total, rows = Collection.read do |db|
+        total = Admin::CollectionQueries::Count.call(db, account_id: @account.id)
+        rows = offset < total ? Admin::CollectionQueries::Page.call(db, account_id: @account.id, limit: PER_PAGE, offset:) : []
+        [total, rows]
+      end
+      records = rows.map { |row| Collection.instantiate(row.to_h) }
+      @collections = Kaminari.paginate_array(records, limit: PER_PAGE, offset:, total_count: total)
     end
 
     def action_from_button

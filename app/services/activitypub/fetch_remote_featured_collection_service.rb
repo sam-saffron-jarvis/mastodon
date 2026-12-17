@@ -18,7 +18,7 @@ class ActivityPub::FetchRemoteFeaturedCollectionService < BaseService
     account = Account.find_by(uri: json['attributedTo'])
     return unless account
 
-    existing_collection = account.collections.find_by(uri:)
+    existing_collection = Collection.owned_by_uri(account_id: account.id, uri:)
     return existing_collection if existing_collection.present?
 
     ActivityPub::ProcessFeaturedCollectionService.new.call(account, json, request_id:)

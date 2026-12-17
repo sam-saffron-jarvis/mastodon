@@ -24,7 +24,7 @@ RSpec.describe 'Admin Invites' do
 
       expect { generate_invite }
         .to change(Invite, :count).by(1)
-      expect(user.invites.last)
+      expect(Invite.for_owner(user.id).first)
         .to have_attributes(max_uses: 10)
     end
 
@@ -33,7 +33,7 @@ RSpec.describe 'Admin Invites' do
 
       for_invite(invite) do
         expect { expire_invite }
-          .to change { invite.reload.expired? }.from(false).to(true)
+          .to change { Invite.find(invite.id).expired? }.from(false).to(true)
       end
     end
 
@@ -41,7 +41,7 @@ RSpec.describe 'Admin Invites' do
       visit admin_invites_path
 
       expect { click_on I18n.t('admin.invites.deactivate_all') }
-        .to change { Invite.exists?(expires_at: nil) }.from(true).to(false)
+        .to change { Invite.without_expiration? }.from(true).to(false)
     end
 
     def for_invite(invite, &block)

@@ -15,8 +15,14 @@
 #  created_at        :datetime         not null
 #  updated_at        :datetime         not null
 #
-
-class SiteUpload < ApplicationRecord
+# Plain ActiveModel replacement for the retired SiteUpload AR model. File
+# storage keeps the existing Paperclip attachment semantics.
+class SiteUpload
+  include ActiveModel::Model
+  include ActiveModel::Attributes
+  include ActiveSupport::Callbacks
+  include Paperclip::Callbacks
+  include Paperclip::Validators
   include Attachmentable
 
   FAVICON_SIZES = [16, 32, 48].freeze
@@ -57,31 +63,236 @@ class SiteUpload < ApplicationRecord
     mascot: {}.freeze,
   }.freeze
 
-  has_attached_file :file, styles: ->(file) { STYLES[file.instance.var.to_sym] }, convert_options: { all: '-coalesce +profile "!icc,*" +set date:modify +set date:create +set date:timestamp' }, processors: [:lazy_thumbnail, :blurhash_transcoder, :type_corrector]
+  INSERT_LABEL = 'SiteUploadQueries::Insert'.freeze
+  UPDATE_LABEL = 'SiteUploadQueries::Update'.freeze
+  DELETE_LABEL = 'SiteUploadQueries::Delete'.freeze
 
+  attribute :id, :integer, limit: 8
+  attribute :blurhash, :string
+  attribute :file_content_type, :string
+  attribute :file_file_name, :string
+  attribute :file_file_size, :integer
+  attribute :file_updated_at, ActiveModel::Type::DateTime.new
+  attribute :meta
+  attribute :var, :string, default: ''
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
+
+  validates :var, presence: true
+  validate :validate_var_uniqueness
+  define_paperclip_callbacks :post_process, :file_post_process, :file_validate
+  prepare_attachment_before_validation :file
   validates_attachment_content_type :file, content_type: %r{\Aimage/.*\z}
+  validates_media_type_spoof_detection :file, if: -> { file.dirty? }
   validates :file, presence: true
-  validates :var, presence: true, uniqueness: true
+  validate { file.send(:flush_errors) }
 
-  before_save :set_meta
-  after_commit :clear_cache
+  class << self
+    def i18n_scope = :activerecord
+
+    def model_name
+      @model_name ||= ActiveModel::Name.new(self, nil, name)
+    end
+
+    def instantiate(attributes)
+      attrs = attributes.to_h.symbolize_keys
+      # Older qsql writes stored an encoded object inside a JSON string.
+      meta = attrs[:meta]
+      attrs[:meta] = ActiveSupport::JSON.decode(meta) if meta.is_a?(String) && meta.start_with?('{')
+      record = new(attrs)
+      record.send(:mark_persisted!)
+      record
+    end
+
+    def from_row(row)
+      instantiate(row.to_h)
+    end
+
+    def read
+      Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
+    end
+
+    def write(label)
+      if Mastodon::QsqlRuntime.ar_free?
+        Qsql.source.with(connection_owner: ApplicationRecord, allowed_writes: [label]) { |db| yield db }
+      else
+        Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
+      end
+    end
+
+    def find(id)
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find SiteUpload with 'id'=#{id.inspect}")
+    end
+
+    def lookup(id)
+      row = read { |db| SiteUploadQueries::Find.call(db, id:) }
+      from_row(row) if row
+    end
+
+    def by_ids(ids)
+      return [] if ids.empty?
+
+      read { |db| SiteUploadQueries::ByIds.call(db, ids:) }.map { |row| from_row(row) }
+    end
+
+    def for_slot(name)
+      row = read { |db| SiteUploadQueries::FindByVar.call(db, var: name.to_s) }
+      from_row(row) if row
+    end
+
+    def count
+      read { |db| SiteUploadQueries::Count.call(db) }
+    end
+
+    def storage_bytes
+      read { |db| SiteUploadQueries::SumFileFileSize.call(db) }
+    end
+  end
+
+  def initialize(attributes = nil)
+    @new_record = true
+    @destroyed = false
+    super(attributes || {})
+  end
+
+  def new_record? = @new_record == true
+  def persisted? = !new_record?
+  def destroyed? = @destroyed == true
+
+  def reload(*)
+    fresh = self.class.find(id)
+    assign_attributes(fresh.attributes)
+    @new_record = false
+    @destroyed = false
+    @file_attachment = nil
+    self
+  end
+
+  def [](attribute)
+    @attributes.fetch_value(attribute.to_s)
+  end
+
+  def []=(attribute, value)
+    _write_attribute(attribute.to_s, value)
+  end
+
+  def meta=(value)
+    self[:meta] = value.as_json
+  end
+
+  def file
+    @file_attachment ||= Paperclip::Attachment.new(
+      :file, self,
+      styles: ->(attachment) { STYLES.fetch(attachment.instance.var.to_sym, {}) },
+      convert_options: { all: '-coalesce +profile "!icc,*" +set date:modify +set date:create +set date:timestamp' },
+      processors: [:lazy_thumbnail, :blurhash_transcoder, :type_corrector]
+    )
+  end
+
+  def file=(io)
+    file.assign(io)
+  end
 
   def cache_key
     "site_uploads/#{var}"
   end
 
-  private
-
-  def set_meta
-    tempfile = file.queued_for_write[:original]
-
-    return if tempfile.nil?
-
-    width, height = FastImage.size(tempfile.path)
-    self.meta = { width: width, height: height }
-  end
-
   def clear_cache
     Rails.cache.delete(cache_key)
+  end
+
+  def save
+    return false unless valid?
+
+    save!
+    true
+  rescue Mastodon::Persistence::RecordInvalid
+    false
+  end
+
+  def save!
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+
+    if (original = file.queued_for_write[:original])
+      width, height = FastImage.size(original.path)
+      self.meta = { width:, height: }
+    end
+
+    now = Time.now.utc
+    if new_record?
+      row = self.class.write(INSERT_LABEL) do |db|
+        SiteUploadQueries::Insert.call(
+          db, blurhash:, file_content_type:, file_file_name:, file_file_size:, file_updated_at:,
+              meta: self[:meta], var: var.to_s, created_at: now, updated_at: now
+        )
+      end
+      self.id = row.id
+      self.created_at = row.created_at
+    else
+      row = self.class.write(UPDATE_LABEL) do |db|
+        SiteUploadQueries::Update.call(
+          db, id:, blurhash:, file_content_type:, file_file_name:, file_file_size:, file_updated_at:,
+              meta: self[:meta], var: var.to_s, updated_at: now
+        )
+      end
+    end
+    self.updated_at = row.updated_at
+    @new_record = false
+    file.save if file.dirty?
+    clear_cache
+    self
+  end
+
+  def update(attributes = {})
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes = {})
+    update(attributes) || raise(Mastodon::Persistence::RecordInvalid.new(self))
+  end
+
+  def destroy
+    return if new_record? || @destroyed
+
+    file.destroy
+    self.class.write(DELETE_LABEL) { |db| SiteUploadQueries::Delete.call(db, id:) }
+    @destroyed = true
+    clear_cache
+    self
+  end
+
+  def destroy!
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'SiteUpload was not destroyed')
+  end
+
+  def to_param
+    id&.to_s
+  end
+
+  def ==(other)
+    other.instance_of?(self.class) && !id.nil? && other.id == id
+  end
+  alias eql? ==
+
+  def hash
+    [self.class, id].hash
+  end
+
+  private
+
+  def mark_persisted!
+    @new_record = false
+  end
+
+  def validate_var_uniqueness
+    return if var.blank?
+
+    exists = if new_record?
+               self.class.read { |db| SiteUploadQueries::ExistsByVar.call(db, var: var.to_s) }
+             else
+               self.class.read { |db| SiteUploadQueries::ExistsByVarExcept.call(db, var: var.to_s, except_id: id.to_i) }
+             end
+    errors.add(:var, :taken) if exists
   end
 end

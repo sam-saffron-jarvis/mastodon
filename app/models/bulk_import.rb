@@ -19,36 +19,258 @@
 #  updated_at        :datetime         not null
 #  account_id        :bigint(8)        not null
 #
-class BulkImport < ApplicationRecord
-  self.inheritance_column = false
+class BulkImport
+  include StatusGraph::Record
 
   ARCHIVE_PERIOD = 1.week
   CONFIRM_PERIOD = 10.minutes
 
-  belongs_to :account
-  has_many :rows, class_name: 'BulkImportRow', inverse_of: :bulk_import, dependent: :delete_all
+  TYPES = {
+    0 => 'following',
+    1 => 'blocking',
+    2 => 'muting',
+    3 => 'domain_blocking',
+    4 => 'bookmarks',
+    5 => 'lists',
+    6 => 'custom_filters',
+  }.freeze
+  TYPE_CODES = TYPES.invert.freeze
 
-  enum :type, {
-    following: 0,
-    blocking: 1,
-    muting: 2,
-    domain_blocking: 3,
-    bookmarks: 4,
-    lists: 5,
-    custom_filters: 6,
-  }
+  STATES = {
+    0 => 'unconfirmed',
+    1 => 'scheduled',
+    2 => 'in_progress',
+    3 => 'finished',
+  }.freeze
+  STATE_CODES = STATES.invert.freeze
 
-  enum :state, {
-    unconfirmed: 0,
-    scheduled: 1,
-    in_progress: 2,
-    finished: 3,
-  }, prefix: true
+  I = ActiveModel::Type::Integer.new
+  BI = ActiveModel::Type::Integer.new(limit: 8)
+  S = ActiveModel::Type::String.new
+  B = ActiveModel::Type::Boolean.new
+  T = StatusGraph::Record::TimeType.new
+
+  attribute :id, BI
+  attribute :finished_at, T
+  attribute :imported_items, I, default: 0
+  attribute :likely_mismatched, B, default: false
+  attribute :missing_status, B, default: false
+  attribute :original_filename, S, default: ''
+  attribute :overwrite, B, default: false
+  attribute :processed_items, I, default: 0
+  attribute :state, I
+  attribute :total_items, I, default: 0
+  attribute :type, I
+  attribute :created_at, T
+  attribute :updated_at, T
+  attribute :account_id, BI
 
   validates :type, presence: true
+  validate :validate_account
 
-  scope :archival_completed, -> { where(created_at: ..ARCHIVE_PERIOD.ago) }
-  scope :confirmation_missed, -> { state_unconfirmed.where(created_at: ..CONFIRM_PERIOD.ago) }
+  class << self
+    def type_code(value) = TYPE_CODES[value.to_s]
+    def state_code(value) = STATE_CODES[value.to_s]
+    def state_name(code) = STATES[code]
+
+    def instantiate(attributes = {})
+      record = new(attributes || {})
+      record.send(:mark_persisted)
+      record
+    end
+
+    def from_row(row)
+      instantiate(
+        id: row.id, finished_at: row.finished_at, imported_items: row.imported_items,
+        likely_mismatched: row.likely_mismatched, missing_status: row.missing_status,
+        original_filename: row.original_filename, overwrite: row.overwrite,
+        processed_items: row.processed_items, state: row.state,
+        total_items: row.total_items, type: row.type,
+        created_at: row.created_at, updated_at: row.updated_at, account_id: row.account_id
+      )
+    end
+
+    def recent_for_account(account_id, limit:)
+      return [] unless account_id
+
+      read { |db| BulkImports::Queries::RecentForAccount.call(db, account_id:, limit:) }.map { |row| from_row(row) }
+    end
+
+    def count_for_account(account_id)
+      read { |db| BulkImports::Queries::CountForAccount.call(db, account_id:) }
+    end
+
+    def find_unconfirmed_for_account!(account_id, id)
+      find_owned_in_state!(account_id, id, :unconfirmed)
+    end
+
+    def find_finished_for_account!(account_id, id)
+      find_owned_in_state!(account_id, id, :finished)
+    end
+
+    def delete_for_account(account_id)
+      return unless account_id
+
+      # The database cascades to the input and failed rows of these imports.
+      write { |db| BulkImports::Queries::DeleteWhere.call(db, account_id:) }
+    end
+
+    def lookup(id)
+      cast = cast_id(id)
+      row = read { |db| BulkImports::Queries::Find.call(db, id: cast) } if cast
+      from_row(row) if row
+    end
+
+    def find(id)
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImport with 'id'=#{id.inspect}")
+    end
+
+    def exists?(id)
+      key = cast_id(id)
+      return false unless key
+
+      read { |db| BulkImports::Queries::Exists.call(db, id: key) }
+    end
+
+    def count
+      read { |db| BulkImports::Queries::Count.call(db) }
+    end
+
+    def create(attributes = nil, **kwargs)
+      record = new(attributes, **kwargs)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs)
+      record = new(attributes, **kwargs)
+      record.save!
+      record
+    end
+
+    def create_for_account(account_id, **attributes)
+      create(attributes.except(:account).merge(account_id:))
+    end
+
+    def start_scheduled(id)
+      key = cast_id(id)
+      return unless key
+
+      row = write do |db|
+        BulkImports::Queries::StartScheduled.call(db, id: key, scheduled: state_code(:scheduled),
+                                                  in_progress: state_code(:in_progress), now: Time.now.utc.floor(6))
+      end
+      from_row(row) if row
+    end
+
+    def progress!(bulk_import_id, row_id:, imported: false)
+      query = imported ? BulkImports::Queries::ImportedRow : BulkImports::Queries::FailedRow
+      write do |db|
+        query.call(db, id: bulk_import_id, row_id: row_id, imported: imported ? 1 : 0,
+                       in_progress: state_code(:in_progress), finished: state_code(:finished), now: Time.now.utc.floor(6))
+      end
+    end
+
+    private
+
+    def find_owned_in_state!(account_id, id, state)
+      cast = cast_id(id)
+      if account_id && cast
+        row = read { |db| BulkImports::Queries::FindOwnedInState.call(db, account_id:, id: cast, state: state_code(state)) }
+      end
+      return from_row(row) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImport with 'id'=#{id.inspect}"
+    end
+  end
+
+  attr_writer :account
+
+  def initialize(attributes = nil, **kwargs)
+    attrs = {}
+    (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
+    kwargs.each { |key, value| attrs[key.to_s] = value }
+    account = attrs.delete('account')
+    state = attrs.delete('state')
+    type = attrs.delete('type')
+    super(attrs)
+    self.account = account if account
+    self.state = state unless state.nil?
+    self.type = type unless type.nil?
+  end
+
+  def attributes
+    super.merge!('state' => state, 'type' => type)
+  end
+
+  # Enumerable#pluck goes through [] rather than the named readers.
+  def [](name)
+    case name.to_s
+    when 'state' then state
+    when 'type' then type
+    else super
+    end
+  end
+
+  def type
+    TYPES[@type_code]
+  end
+
+  def type=(value)
+    @type_code = value.is_a?(Integer) ? value : TYPE_CODES[value.to_s]
+  end
+
+  def state
+    STATES[@state_code]
+  end
+
+  def state=(value)
+    @state_code = value.is_a?(Integer) ? value : STATE_CODES[value.to_s]
+  end
+
+  STATES.each_key do |code|
+    define_method(:"state_#{STATES[code]}?") { @state_code == code }
+  end
+
+  TYPES.each_key do |code|
+    define_method(:"#{TYPES[code]}?") { @type_code == code }
+  end
+
+  def account
+    return @account if defined?(@account) && @account&.id == account_id
+    return nil if account_id.nil?
+
+    @account = Account.find_by(id: account_id)
+  end
+
+  def account=(value)
+    @account = value
+    self.account_id = value&.id
+  end
+
+  def stored_rows
+    BulkImportRow.for_import(id)
+  end
+
+  def stored_row_count
+    BulkImportRow.count_for_import(id)
+  end
+
+  def discard_stored_rows!
+    BulkImportRow.delete_for_import(id)
+  end
+
+  def finish_processing!(force: false)
+    row = self.class.write do |db|
+      BulkImports::Queries::FinishProcessing.call(db, id: id, in_progress: self.class.state_code(:in_progress),
+                                                   finished: self.class.state_code(:finished), force: force, now: Time.now.utc.floor(6))
+    end
+    return false unless row
+
+    assign_row(row)
+    mark_persisted
+    true
+  end
 
   def failure_count
     processed_items - imported_items
@@ -58,13 +280,163 @@ class BulkImport < ApplicationRecord
     processed_items == total_items
   end
 
-  def self.progress!(bulk_import_id, imported: false)
-    # Use `increment_counter` so that the incrementation is done atomically in the database
-    BulkImport.increment_counter(:processed_items, bulk_import_id)
-    BulkImport.increment_counter(:imported_items, bulk_import_id) if imported
+  def likely_mismatched?
+    !!likely_mismatched
+  end
 
-    # Since the incrementation has been done atomically, concurrent access to `bulk_import` is now benign
-    bulk_import = BulkImport.find(bulk_import_id)
-    bulk_import.update!(state: :finished, finished_at: Time.now.utc) if bulk_import.processing_complete?
+  def missing_status?
+    !!missing_status
+  end
+
+  def overwrite?
+    !!overwrite
+  end
+
+  def save(validate: true)
+    if defined?(@account) && @account && @account.respond_to?(:new_record?) && @account.new_record?
+      @account.save!
+    end
+    self.account_id ||= @account&.id
+    return false if validate && !valid?
+
+    verify_identity! if persisted?
+    @new_record ? insert_record : update_record
+    true
+  end
+
+  def save!
+    raise Mastodon::Persistence::RecordInvalid, self unless save
+
+    true
+  end
+
+  def update(attributes = {})
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes = {})
+    assign_attributes(attributes)
+    save!
+    self
+  end
+
+  # Recheck owner and state in the write. A concurrent confirm or cancel
+  # must not enqueue a second job or delete an already scheduled import.
+  def schedule_for!(owner)
+    changed = self.class.write do |db|
+      BulkImports::Queries::Schedule.call(db, id:, account_id: owner.id, unconfirmed: STATE_CODES.fetch('unconfirmed'),
+                                          scheduled: STATE_CODES.fetch('scheduled'), now: Time.now.utc)
+    end
+    raise Mastodon::Persistence::RecordNotFound unless changed == 1
+
+    self.state = :scheduled
+  end
+
+  def cancel_for!(owner)
+    changed = self.class.write do |db|
+      BulkImports::Queries::Cancel.call(db, id:, account_id: owner.id, unconfirmed: STATE_CODES.fetch('unconfirmed'))
+    end
+    raise Mastodon::Persistence::RecordNotFound unless changed == 1
+
+    mark_destroyed
+  end
+
+  def destroy
+    if persisted?
+      verify_identity!
+      # bulk_import_rows has an ON DELETE CASCADE FK. Its cleanup shares the
+      # same atomic, owner-scoped delete as the parent.
+      self.class.write do |db, transaction|
+        BulkImports::Queries::Delete.call(db, id:, account_id:)
+        mark_destroyed
+        transaction.after_rollback { @destroyed = false }
+      end
+    else
+      mark_destroyed
+    end
+    self
+  end
+
+  def destroy!
+    destroy
+  end
+
+  def reload
+    row = self.class.read { |db| BulkImports::Queries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find BulkImport with 'id'=#{id.inspect}" unless row
+
+    assign_row(row)
+    @destroyed = false
+    mark_persisted
+    self
+  end
+
+  private
+
+  def validate_account
+    errors.add(:account, :required) unless account
+  end
+
+  def verify_identity!
+    return unless changes.keys.intersect?(%w(id account_id))
+
+    raise Mastodon::Persistence::RecordNotFound
+  end
+
+  def assign_row(row)
+    self.id = row.id
+    self.finished_at = row.finished_at
+    self.imported_items = row.imported_items
+    self.likely_mismatched = row.likely_mismatched
+    self.missing_status = row.missing_status
+    self.original_filename = row.original_filename
+    self.overwrite = row.overwrite
+    self.processed_items = row.processed_items
+    self.state = row.state
+    self.total_items = row.total_items
+    self.type = row.type
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+    self.account_id = row.account_id
+  end
+
+  def insert_record
+    now = Time.current.floor(6)
+    self.created_at ||= now
+    self.updated_at = now
+    row = self.class.write do |db|
+      BulkImports::Queries::Insert.call(
+        db,
+        finished_at: finished_at, imported_items: imported_items || 0,
+        likely_mismatched: !!likely_mismatched, missing_status: !!missing_status,
+        original_filename: original_filename || '', overwrite: !!overwrite,
+        processed_items: processed_items || 0, state: @state_code,
+        total_items: total_items || 0, type: @type_code,
+        created_at: created_at, updated_at: updated_at, account_id: account_id
+      )
+    end
+    assign_row(row)
+    mark_persisted
+    self
+  end
+
+  def update_record
+    self.updated_at = Time.current.floor(6)
+    row = self.class.write do |db|
+      BulkImports::Queries::Update.call(
+        db,
+        id:, account_id:, finished_at: finished_at, imported_items: imported_items || 0,
+        likely_mismatched: !!likely_mismatched, missing_status: !!missing_status,
+        original_filename: original_filename || '', overwrite: !!overwrite,
+        processed_items: processed_items || 0, state: @state_code,
+        total_items: total_items || 0, type: @type_code, updated_at: updated_at
+      )
+    end
+    raise Mastodon::Persistence::RecordNotFound unless row
+
+    assign_row(row)
+    mark_persisted
+    self
   end
 end

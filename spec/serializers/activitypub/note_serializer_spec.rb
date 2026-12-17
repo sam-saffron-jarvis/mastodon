@@ -47,7 +47,7 @@ RSpec.describe ActivityPub::NoteSerializer do
     let(:collection) { Fabricate(:collection) }
 
     before do
-      parent.tagged_objects.create!(object: collection, ap_type: 'FeaturedCollection', uri: ActivityPub::TagManager.instance.uri_for(collection))
+      Posting::TaggedCollections.attach_collections(parent, [collection])
     end
 
     it 'has the expected shape' do
@@ -112,7 +112,7 @@ RSpec.describe ActivityPub::NoteSerializer do
     let(:preview_card) { Fabricate(:preview_card) }
 
     before do
-      PreviewCardsStatus.create(status: parent, preview_card: preview_card)
+      PreviewCardsStatus.attach!(status: parent, preview_card: preview_card)
     end
 
     it 'has the expected shape (using FEP-8967)' do

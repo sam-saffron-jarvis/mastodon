@@ -40,7 +40,7 @@ RSpec.describe ActivityPub::FetchRemoteStatusService do
       let(:object) { note }
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status.text).to eq 'Lorem ipsum'
@@ -72,7 +72,7 @@ RSpec.describe ActivityPub::FetchRemoteStatusService do
       end
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status.url).to eq 'https://foo.bar/watch?v=12345'
@@ -105,7 +105,7 @@ RSpec.describe ActivityPub::FetchRemoteStatusService do
       end
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status.url).to eq 'https://foo.bar/watch?v=12345'
@@ -125,7 +125,7 @@ RSpec.describe ActivityPub::FetchRemoteStatusService do
       end
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status.url).to eq 'https://foo.bar/@foo/1234'
@@ -152,7 +152,7 @@ RSpec.describe ActivityPub::FetchRemoteStatusService do
       end
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status.url).to eq 'https://foo.bar/@foo/1234'
@@ -175,7 +175,7 @@ RSpec.describe ActivityPub::FetchRemoteStatusService do
       end
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status.url).to eq object[:id]
@@ -202,7 +202,7 @@ RSpec.describe ActivityPub::FetchRemoteStatusService do
       end
 
       it 'does not create status' do
-        expect(sender.statuses.first).to be_nil
+        expect(Status.latest_for_account(sender.id)).to be_nil
       end
     end
 
@@ -218,7 +218,7 @@ RSpec.describe ActivityPub::FetchRemoteStatusService do
       end
 
       it 'creates status' do
-        status = sender.statuses.first
+        status = Status.latest_for_account(sender.id)
 
         expect(status).to_not be_nil
         expect(status.uri).to eq note[:id]
@@ -243,7 +243,7 @@ RSpec.describe ActivityPub::FetchRemoteStatusService do
       end
 
       it 'does not create status' do
-        expect(sender.statuses.first).to be_nil
+        expect(Status.latest_for_account(sender.id)).to be_nil
       end
     end
 
@@ -370,8 +370,8 @@ RSpec.describe ActivityPub::FetchRemoteStatusService do
 
       it 'creates statuses but not more than limit allows' do
         expect { subject.call(object[:id], prefetched_body: object.to_json) }
-          .to change { sender.statuses.count }.by_at_least(2)
-          .and change { sender.statuses.count }.by_at_most(3)
+          .to change { Status.kept_count_for_account(sender.id) }.by_at_least(2)
+          .and change { Status.kept_count_for_account(sender.id) }.by_at_most(3)
       end
     end
 
@@ -420,8 +420,8 @@ RSpec.describe ActivityPub::FetchRemoteStatusService do
 
       it 'creates statuses but not more than limit allows' do
         expect { subject.call(object[:id], prefetched_body: object.to_json) }
-          .to change { sender.statuses.count }.by_at_least(2)
-          .and change { sender.statuses.count }.by_at_most(3)
+          .to change { Status.kept_count_for_account(sender.id) }.by_at_least(2)
+          .and change { Status.kept_count_for_account(sender.id) }.by_at_most(3)
       end
     end
   end

@@ -17,6 +17,16 @@ RSpec.describe Vacuum::MediaAttachmentsVacuum do
     let!(:old_unattached_media) { Fabricate(:media_attachment, account_id: nil, created_at: 10.days.ago) }
     let!(:new_unattached_media) { Fabricate(:media_attachment, account_id: nil, created_at: 1.hour.ago) }
 
+    it 'keeps orphan rows when file removal fails and still clears the expired remote cache' do
+      allow(FileUtils).to receive(:remove_file).and_call_original
+      allow(FileUtils).to receive(:remove_file).with(old_unattached_media.file.path(:original), true).and_raise(Errno::EIO)
+
+      subject.perform
+
+      expect(old_unattached_media.reload.file).not_to be_blank
+      expect(old_remote_media.reload.file).to be_blank
+    end
+
     it 'handles attachments based on metadata details' do
       subject.perform
 

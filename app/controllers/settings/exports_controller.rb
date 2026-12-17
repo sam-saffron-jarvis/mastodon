@@ -9,8 +9,8 @@ class Settings::ExportsController < Settings::BaseController
   skip_before_action :require_functional!
 
   def show
-    @export_summary = ExportSummary.new(preloaded_account)
-    @backups = current_user.backups
+    @export_summary = ExportSummary.new(current_account)
+    @backups = Backup.list_for_user(current_user.id)
   end
 
   def create
@@ -18,22 +18,11 @@ class Settings::ExportsController < Settings::BaseController
 
     with_redis_lock("backup:#{current_user.id}") do
       authorize :backup, :create?
-      backup = current_user.backups.create!
+      backup = Backup.create!(user_id: current_user.id)
     end
 
     BackupWorker.perform_async(backup.id)
 
     redirect_to settings_export_path
-  end
-
-  private
-
-  def preloaded_account
-    current_account.tap do |account|
-      ActiveRecord::Associations::Preloader.new(
-        records: [account],
-        associations: :account_stat
-      ).call
-    end
   end
 end

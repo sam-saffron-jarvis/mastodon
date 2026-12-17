@@ -67,17 +67,15 @@ RSpec.describe Settings::TwoFactorAuthentication::ConfirmationsController do
             before do
               user.generate_otp_backup_codes!
               user.save!
-              prepare_user_otp_consumption_response(true)
-              allow(controller).to receive(:current_user).and_return(user)
             end
 
             it 'does not regenerate backup codes and redirects' do
-              allow(user).to receive(:generate_otp_backup_codes!)
+              stored_codes = user.otp_backup_codes
 
               expect { post_create_with_options }
                 .to change { user.reload.otp_secret }.to otp_secret_value
 
-              expect(user).to_not have_received(:generate_otp_backup_codes!)
+              expect(user.otp_backup_codes).to eq(stored_codes)
               expect(flash[:notice])
                 .to eq(I18n.t('two_factor_authentication.enabled_success'))
               expect(response)
@@ -88,14 +86,6 @@ RSpec.describe Settings::TwoFactorAuthentication::ConfirmationsController do
           end
 
           context 'when user has not generated backup codes yet' do
-            let!(:otp_backup_codes) { user.generate_otp_backup_codes! }
-
-            before do
-              prepare_user_otp_generation
-              prepare_user_otp_consumption_response(true)
-              allow(controller).to receive(:current_user).and_return(user)
-            end
-
             it 'renders page with success' do
               expect { post_create_with_options }
                 .to change { user.reload.otp_secret }.to otp_secret_value
@@ -104,8 +94,11 @@ RSpec.describe Settings::TwoFactorAuthentication::ConfirmationsController do
                 .to eq(I18n.t('two_factor_authentication.enabled_success'))
               expect(response)
                 .to have_http_status(200)
-              expect(response.body)
-                .to include(*otp_backup_codes)
+              displayed_codes = response.parsed_body.css('ol.recovery-codes samp').map(&:text)
+              expect(displayed_codes.size).to eq(user.class.otp_number_of_backup_codes)
+              expect(displayed_codes.zip(user.otp_backup_codes)).to all(satisfy do |code, stored_hash|
+                Devise::Encryptor.compare(user.class, stored_hash, code)
+              end)
               expect(response.parsed_body)
                 .to have_title(I18n.t('settings.two_factor_authentication'))
             end
@@ -118,10 +111,7 @@ RSpec.describe Settings::TwoFactorAuthentication::ConfirmationsController do
               .to(not_change { user.reload.otp_secret })
           end
 
-          before do
-            prepare_user_otp_consumption_response(false)
-            allow(controller).to receive(:current_user).and_return(user)
-          end
+          let(:otp_attempt) { 'invalid' }
 
           it 'renders page with error message' do
             subject
@@ -133,26 +123,14 @@ RSpec.describe Settings::TwoFactorAuthentication::ConfirmationsController do
           it_behaves_like 'renders expected page'
         end
 
+        let(:otp_attempt) { ROTP::TOTP.new(otp_secret_value).now }
+
         private
 
         def post_create_with_options
           post :create,
-               params: { form_two_factor_confirmation: { otp_attempt: '123456' } },
+               params: { form_two_factor_confirmation: { otp_attempt: } },
                session: { challenge_passed_at: Time.now.utc, new_otp_secret: otp_secret_value }
-        end
-
-        def prepare_user_otp_generation
-          allow(user)
-            .to receive(:generate_otp_backup_codes!)
-            .and_return(otp_backup_codes)
-        end
-
-        def prepare_user_otp_consumption_response(result)
-          options = { otp_secret: otp_secret_value }
-          allow(user)
-            .to receive(:validate_and_consume_otp!)
-            .with('123456', options)
-            .and_return(result)
         end
       end
     end

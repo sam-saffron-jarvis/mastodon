@@ -5,7 +5,7 @@
 class NotificationMailerPreview < ActionMailer::Preview
   # Preview this email at http://localhost:3000/rails/mailers/notification_mailer/mention
   def mention
-    activity = Mention.last
+    activity = Mention.latest
     mailer_for(activity.account, activity).mention
   end
 
@@ -23,19 +23,19 @@ class NotificationMailerPreview < ActionMailer::Preview
 
   # Preview this email at http://localhost:3000/rails/mailers/notification_mailer/favourite
   def favourite
-    activity = Favourite.last
+    activity = FavouriteRepository.last
     mailer_for(activity.status.account, activity).favourite
   end
 
   # Preview this email at http://localhost:3000/rails/mailers/notification_mailer/reblog
   def reblog
-    activity = Status.where.not(reblog_of_id: nil).first
+    activity = Status.latest_kept_boost
     mailer_for(activity.reblog.account, activity).reblog
   end
 
   # Preview this email at http://localhost:3000/rails/mailers/notification_mailer/quote
   def quote
-    notification = Notification.where(type: 'quote').order(:created_at).last
+    notification = Notifications.latest_quote_notification
     activity = notification.activity
 
     mailer_for(activity.quoted_account, activity).quote
@@ -46,7 +46,7 @@ class NotificationMailerPreview < ActionMailer::Preview
   def mailer_for(account, activity)
     NotificationMailer.with(
       recipient: account,
-      notification: Notification.find_by(activity: activity)
+      notification: Notifications.for_activity(activity)
     )
   end
 end

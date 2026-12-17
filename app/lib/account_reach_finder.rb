@@ -16,38 +16,34 @@ class AccountReachFinder
   private
 
   def followers_inboxes
-    @account.followers.inboxes
+    Relationships::Follows::Audience.inboxes(@account.id)
   end
 
   def reporters_inboxes
-    Account.where(id: @account.targeted_reports.select(:account_id)).inboxes
+    reporters = Account.read { |db| AccountReachQueries::Reporters.call(db, account_id: @account.id) }
+    urls = reporters.filter_map { |row| row.shared_inbox_url.presence || row.inbox_url }.uniq
+    DeliveryFailureTracker.without_unavailable(urls)
   end
 
   def recently_mentioned_inboxes
-    Account
-      .joins(:mentions)
-      .where(mentions: { status: recent_statuses })
-      .inboxes
-      .take(RECENT_LIMIT)
+    recent_inboxes(AccountReachQueries::Mentioned, oldest_id: oldest_status_id, status_limit: STATUS_LIMIT)
   end
 
   def recently_followed_inboxes
-    @account
-      .following
-      .where(follows: { created_at: recent_date_cutoff... })
-      .inboxes
-      .take(RECENT_LIMIT)
+    recent_inboxes(AccountReachQueries::Followed, since: recent_date_cutoff)
   end
 
   def recently_requested_inboxes
-    Account
-      .where(id: @account.follow_requests.where({ created_at: recent_date_cutoff... }).select(:target_account_id))
-      .inboxes
-      .take(RECENT_LIMIT)
+    recent_inboxes(AccountReachQueries::Requested, since: recent_date_cutoff)
+  end
+
+  def recent_inboxes(query, **binds)
+    urls = Account.read { |db| query.call(db, account_id: @account.id, **binds) }
+    DeliveryFailureTracker.without_unavailable(urls.compact).take(RECENT_LIMIT)
   end
 
   def relay_inboxes
-    Relay.enabled.for_account(@account.id).pluck(:inbox_url)
+    Relay.delivery_inboxes(@account.id)
   end
 
   def oldest_status_id
@@ -57,13 +53,5 @@ class AccountReachFinder
 
   def recent_date_cutoff
     @account.suspended? && @account.suspension_origin_local? ? @account.suspended_at - STATUS_SINCE : STATUS_SINCE.ago
-  end
-
-  def recent_statuses
-    @account
-      .statuses
-      .recent
-      .where(id: oldest_status_id...)
-      .limit(STATUS_LIMIT)
   end
 end

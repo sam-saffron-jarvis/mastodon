@@ -4,7 +4,9 @@ require 'devise/strategies/authenticatable'
 
 Warden::Manager.after_set_user except: :fetch do |user, warden|
   session_id = warden.cookies.signed['_session_id'] || warden.raw_session['auth_id']
-  session_id = user.activate_session(warden.request) unless user.session_activations.active?(session_id)
+  unless SessionActivation.owns_cookie?(user.id, session_id)
+    session_id = BrowserSessions.activate(user.id, user_agent: warden.request.user_agent, ip: warden.request.remote_ip)
+  end
 
   warden.cookies.signed['_session_id'] = {
     value: session_id,
@@ -17,8 +19,14 @@ end
 Warden::Manager.after_fetch do |user, warden|
   session_id = warden.cookies.signed['_session_id'] || warden.raw_session['auth_id']
 
-  if session_id && (session = user.session_activations.find_by(session_id: session_id))
-    session.update(ip: warden.request.remote_ip) if session.ip != warden.request.remote_ip
+  if session_id
+    typed = NativeCookieEmojiSession.owned(warden.env, user, session_id) if warden.env.key?(NativeCookieEmojiSession::KEY)
+    session = typed ? typed.first : SessionActivation.owned_for_cookie(user.id, session_id)
+  end
+
+  if session
+    remote_ip = warden.request.remote_ip
+    BrowserSessions.observe_ip(session, remote_ip) if session.ip != remote_ip
 
     warden.cookies.signed['_session_id'] = {
       value: session_id,
@@ -33,7 +41,7 @@ Warden::Manager.after_fetch do |user, warden|
 end
 
 Warden::Manager.before_logout do |_, warden|
-  SessionActivation.deactivate warden.cookies.signed['_session_id']
+  BrowserSessions.revoke_cookie(warden.cookies.signed['_session_id'])
   warden.cookies.delete('_session_id')
 end
 
@@ -72,7 +80,8 @@ module Devise
       end
 
       def authenticate!
-        resource = SessionActivation.find_by(session_id: session_cookie)&.user
+        activation = SessionActivation.for_cookie(session_cookie)
+        resource = User.find_by(id: activation.user_id) if activation
 
         unless resource
           cookies.delete('_session_id')
@@ -120,7 +129,7 @@ Devise.setup do |config|
   # Load and configure the ORM. Supports :active_record (default) and
   # :mongoid (bson_ext recommended) by default. Other ORMs may be
   # available as additional gems.
-  require 'devise/orm/active_record'
+  require 'devise/orm/active_record' unless Mastodon::QsqlRuntime.ar_free?
 
   # ==> Configuration for any authentication mechanism
   # Configure which keys are used when authenticating a user. The default is
@@ -402,5 +411,42 @@ Devise.setup do |config|
     config.ldap_uid_conversion_enabled  = ENV['LDAP_UID_CONVERSION_ENABLED'] == 'true'
     config.ldap_uid_conversion_search   = ENV.fetch('LDAP_UID_CONVERSION_SEARCH', '.,- ')
     config.ldap_uid_conversion_replace  = ENV.fetch('LDAP_UID_CONVERSION_REPLACE', '_')
+  end
+end
+
+# Warden verifies and refreshes the owned activation in its ordinary callbacks.
+# Replace only the stored-user SELECT, not Warden's fetch or logout behavior.
+Warden::SessionSerializer.prepend(Module.new do
+  def fetch(scope)
+    return super unless scope == :user && env[NativeCookieEmojiSession::KEY] == :ready
+
+    # Devise normally registers user_deserialize in configure_warden!.
+    # A replacement callback or model override still owns deserialization.
+    return super unless respond_to?(:user_deserialize) &&
+                        method(:user_deserialize).source_location&.first == Devise.method(:configure_warden!).source_location&.first &&
+                        Devise.mappings[:user]&.to.equal?(User) &&
+                        NativeCookieEmojiSession.stock_user_deserializer?
+
+    data = session[key_for(scope)]
+    return unless data
+
+    typed = NativeCookieEmojiSession.deserialize(env, data)
+    return super unless typed
+
+    user = typed.first
+    delete(scope) unless user
+    user
+  end
+end)
+
+
+# Warden strategies and session serializers are registered when Devise routes
+# are finalized. Ensure that happens after the middleware stack exists so the
+# first request already sees the configured Warden settings.
+Rails.application.config.after_initialize do
+  if Rails.application.respond_to?(:routes_reloader)
+    Rails.application.routes_reloader.execute_unless_loaded
+  elsif Rails.application.respond_to?(:reload_routes_unless_loaded)
+    Rails.application.reload_routes_unless_loaded
   end
 end

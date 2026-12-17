@@ -58,4 +58,21 @@ RSpec.describe AddAccountToCollectionService do
       end
     end
   end
+
+  context 'with production write grants', :clean_committed_records, use_transactional_tests: false do
+    include_context 'with the standalone writer'
+
+    it 'stores an accepted member, counts it, and publishes the side effects' do
+      target = Fabricate(:account)
+      existing = collection
+
+      item = with_standalone_writer { subject.call(existing, target) }
+
+      persisted = CollectionItem.find(item.id)
+      expect(persisted).to have_attributes(collection_id: existing.id, account_id: target.id, state: 'accepted', position: 1)
+      expect(existing.reload.item_count).to eq(1)
+      expect(LocalNotificationWorker).to have_enqueued_sidekiq_job.with(target.id, item.id, 'CollectionItem', 'added_to_collection')
+      expect(ActivityPub::CollectionRawDistributionWorker).to have_enqueued_sidekiq_job.with(anything, existing.id)
+    end
+  end
 end

@@ -4,10 +4,10 @@ class AcceptNotificationRequestService < BaseService
   include Redisable
 
   def call(request)
-    NotificationPermission.create!(account: request.account, from_account: request.from_account)
+    NotificationPermission.grant!(account_id: request.account_id, from_account_id: request.from_account_id)
     increment_worker_count!(request)
     UnfilterNotificationsWorker.perform_async(request.account_id, request.from_account_id)
-    request.destroy!
+    NotificationRequests.accept!(request)
   end
 
   private

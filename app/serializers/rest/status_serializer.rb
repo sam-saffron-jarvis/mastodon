@@ -3,6 +3,36 @@
 class REST::StatusSerializer < ActiveModel::Serializer
   include FormattingHelper
 
+  class ApplicationSerializer < ActiveModel::Serializer
+    attributes :name, :website
+
+    def website
+      object.website.presence
+    end
+  end
+
+  class MentionSerializer < ActiveModel::Serializer
+    attributes :id, :username, :url, :acct
+
+    def id
+      object.account_id.to_s
+    end
+
+    def username
+      object.account.pretty_username
+    end
+
+    def url
+      ActivityPub::TagManager.instance.url_for(object.account)
+    end
+
+    def acct
+      object.account.pretty_acct
+    end
+  end
+
+  class TagSerializer < REST::ShallowTagSerializer; end
+
   # Please update `app/javascript/mastodon/api_types/statuses.ts` when making changes to the attributes
 
   attributes :id, :created_at, :in_reply_to_id, :in_reply_to_account_id,
@@ -21,12 +51,12 @@ class REST::StatusSerializer < ActiveModel::Serializer
   attribute :text, if: :source_requested?
 
   belongs_to :reblog, serializer: REST::StatusSerializer
-  belongs_to :application, if: :show_application?
+  belongs_to :application, serializer: ApplicationSerializer, if: :show_application?
   belongs_to :account, serializer: REST::AccountSerializer
 
   has_many :ordered_media_attachments, key: :media_attachments, serializer: REST::MediaAttachmentSerializer
-  has_many :ordered_mentions, key: :mentions
-  has_many :tags
+  has_many :ordered_mentions, key: :mentions, serializer: MentionSerializer
+  has_many :tags, serializer: TagSerializer
   has_many :emojis, serializer: REST::CustomEmojiSerializer
   has_many :tagged_collections, serializer: REST::CollectionSerializer
 
@@ -36,6 +66,12 @@ class REST::StatusSerializer < ActiveModel::Serializer
   has_one :preview_card, key: :card, serializer: REST::PreviewCardSerializer
   has_one :preloadable_poll, key: :poll, serializer: REST::PollSerializer
   has_one :quote_approval
+
+  def emojis
+    source = instance_options[:emoji_read_source] || instance_options[:home_render_reads]
+    # With no explicit source, standalone poll creation supplies its own.
+    source ? object.emojis(source:) : object.emojis
+  end
 
   def quote
     object.quote if object.quote&.acceptable?
@@ -58,7 +94,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def show_application?
-    object.account.user_shows_application? || (current_user? && current_user.account_id == object.account_id)
+    account = object.account
+    account.user_shows_application? || (current_user? && current_user.account_id == object.account_id)
   end
 
   def visibility
@@ -105,6 +142,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def favourited
+    return false if object.reblog? && object.proper.nil?
+
     if relationships
       relationships.favourites_map[object.id] || false
     else
@@ -129,8 +168,12 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def bookmarked
+    return false if object.reblog? && object.proper.nil?
+
     if relationships
       relationships.bookmarks_map[object.id] || false
+    elsif (flags = instance_options[:bookmark_flags])
+      flags.fetch(object.proper.id) { |id| flags[id] = current_user.account.bookmarked?(object) }
     else
       current_user.account.bookmarked?(object)
     end
@@ -145,6 +188,8 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def filtered
+    return [] if object.reblog? && object.proper.nil?
+
     if relationships
       relationships.filters_map[object.id] || []
     else
@@ -172,10 +217,13 @@ class REST::StatusSerializer < ActiveModel::Serializer
   end
 
   def quote_approval
+    status = object.proper
+    return { automatic: [], manual: [], current_user: :denied } unless status
+
     {
-      automatic: object.proper.quote_policy_as_keys(:automatic),
-      manual: object.proper.quote_policy_as_keys(:manual),
-      current_user: object.proper.quote_policy_for_account(current_user&.account),
+      automatic: status.quote_policy_as_keys(:automatic),
+      manual: status.quote_policy_as_keys(:manual),
+      current_user: status.quote_policy_for_account(current_user&.account, follow_source: instance_options[:follow_read_source] || instance_options[:home_render_reads]),
     }
   end
 
@@ -184,34 +232,4 @@ class REST::StatusSerializer < ActiveModel::Serializer
   def relationships
     instance_options && instance_options[:relationships]
   end
-
-  class ApplicationSerializer < ActiveModel::Serializer
-    attributes :name, :website
-
-    def website
-      object.website.presence
-    end
-  end
-
-  class MentionSerializer < ActiveModel::Serializer
-    attributes :id, :username, :url, :acct
-
-    def id
-      object.account_id.to_s
-    end
-
-    def username
-      object.account.pretty_username
-    end
-
-    def url
-      ActivityPub::TagManager.instance.url_for(object.account)
-    end
-
-    def acct
-      object.account.pretty_acct
-    end
-  end
-
-  class TagSerializer < REST::ShallowTagSerializer; end
 end

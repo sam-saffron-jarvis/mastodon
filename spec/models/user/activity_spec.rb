@@ -3,22 +3,15 @@
 require 'rails_helper'
 
 RSpec.describe User::Activity do
-  before { stub_const 'User::ACTIVE_DURATION', 7.days }
+  before { stub_const 'User::Activity::ACTIVE_DURATION', 7.days }
 
-  describe 'Scopes' do
+  describe 'Sign-in scans' do
     let!(:recent_sign_in_user) { Fabricate(:user, current_sign_in_at: 2.days.ago) }
     let!(:no_recent_sign_in_user) { Fabricate(:user, current_sign_in_at: 10.days.ago) }
 
-    describe '.signed_in_recently' do
-      it 'returns users who have signed in during the recent period' do
-        expect(User.signed_in_recently)
-          .to contain_exactly(recent_sign_in_user)
-      end
-    end
-
-    describe '.not_signed_in_recently' do
+    describe '.each_earlier_sign_in' do
       it 'returns users who have not signed in during the recent period' do
-        expect(User.not_signed_in_recently)
+        expect(User.each_earlier_sign_in.to_a)
           .to contain_exactly(no_recent_sign_in_user)
       end
     end

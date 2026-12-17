@@ -34,7 +34,7 @@ class TagsIndex < Chewy::Index
     },
   }
 
-  index_scope ::Tag.listable
+  index_scope -> { TagDiscovery.index_documents }
 
   crutch :time_period do
     7.days.ago.to_date..0.days.ago.to_date

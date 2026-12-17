@@ -76,7 +76,7 @@ RSpec.describe StatusPin do
         end
 
         it 'calls the invalidator on destroy' do
-          expect { subject.destroy }
+          expect { StatusPins.unpin(account_id: subject.account_id, status_id: subject.status_id) }
             .to change(account.statuses_cleanup_policy, :last_inspected)
         end
       end
@@ -85,7 +85,7 @@ RSpec.describe StatusPin do
         let(:account) { Fabricate :account, domain: nil }
 
         it 'does not call the invalidator on destroy' do
-          expect { subject.destroy }
+          expect { StatusPins.unpin(account_id: subject.account_id, status_id: subject.status_id) }
             .to_not change(account, :updated_at)
         end
       end
@@ -94,7 +94,7 @@ RSpec.describe StatusPin do
         let(:account) { Fabricate :account, domain: 'host.example' }
 
         it 'does not call the invalidator on destroy' do
-          expect { subject.destroy }
+          expect { StatusPins.unpin(account_id: subject.account_id, status_id: subject.status_id) }
             .to_not change(account, :updated_at)
         end
       end

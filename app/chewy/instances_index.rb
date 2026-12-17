@@ -3,7 +3,7 @@
 class InstancesIndex < Chewy::Index
   settings index: index_preset(refresh_interval: '30s')
 
-  index_scope ::Instance.searchable
+  index_scope -> { ::Instance.each_searchable_batch.flat_map(&:itself) }
 
   root date_detection: false do
     field :domain, type: 'text', index_prefixes: { min_chars: 1, max_chars: 5 }

@@ -19,17 +19,17 @@ module Mastodon::CLI
       progress = create_progress_bar(nil)
       records  = 0
 
-      klasses = [
-        Account,
-        CustomEmoji,
-        MediaAttachment,
-        PreviewCard,
-      ]
+      scans = {
+        Account => StorageUpgrade.method(:each_account),
+        CustomEmoji => StorageUpgrade.method(:each_custom_emoji),
+        MediaAttachment => StorageUpgrade.method(:each_media_attachment),
+        PreviewCard => StorageUpgrade.method(:each_preview_card),
+      }
 
-      klasses.each do |klass|
+      scans.each do |klass, scan|
         attachment_names = klass.attachment_definitions.keys
 
-        klass.find_each do |record|
+        scan.call do |record|
           attachment_names.each do |attachment_name|
             attachment = record.public_send(attachment_name)
             upgraded   = false

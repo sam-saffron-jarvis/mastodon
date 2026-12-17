@@ -44,6 +44,8 @@ class Admin::AccountAction < Admin::BaseAction
   private
 
   def process_action!
+    verify_report!
+
     ApplicationRecord.transaction do
       handle_type!
       process_strike!
@@ -53,6 +55,14 @@ class Admin::AccountAction < Admin::BaseAction
 
     process_notification!
     process_queue!
+  end
+
+  def verify_report!
+    return unless with_report?
+
+    # Verify the report before account changes or constructing a warning.
+    authorize(report, :show?)
+    raise Mastodon::Persistence::RecordNotFound unless report.target_account_id == target_account.id
   end
 
   def handle_type!
@@ -86,7 +96,8 @@ class Admin::AccountAction < Admin::BaseAction
   def handle_disable!
     authorize(target_account.user, :disable?)
     log_action(:disable, target_account.user)
-    target_account.user&.disable!
+    user = target_account.user
+    UserSecurity::LoginAccess.disable!(user) if user
   end
 
   def handle_sensitive!
@@ -104,7 +115,7 @@ class Admin::AccountAction < Admin::BaseAction
   def handle_suspend!
     authorize(target_account, :suspend?)
     log_action(:suspend, target_account)
-    target_account.suspend!(origin: :local)
+    AccountLifecycle::Availability.suspend!(target_account, origin: :local)
   end
 
   def create_log!
@@ -114,7 +125,7 @@ class Admin::AccountAction < Admin::BaseAction
   end
 
   def text_for_warning
-    [warning_preset&.text, text].compact.join("\n\n")
+    [warning_preset_text, text].compact.join("\n\n")
   end
 
   def queue_suspension_worker!
@@ -133,11 +144,11 @@ class Admin::AccountAction < Admin::BaseAction
     @reports ||= if type == 'none'
                    with_report? ? [report] : []
                  else
-                   target_account.targeted_reports.unresolved
+                   Report.open_for_target(target_account.id)
                  end
   end
 
-  def warning_preset
-    @warning_preset ||= AccountWarningPreset.find(warning_preset_id) if warning_preset_id.present?
+  def warning_preset_text
+    @warning_preset_text ||= AccountWarningPreset.text_for_moderation!(warning_preset_id) if warning_preset_id.present?
   end
 end

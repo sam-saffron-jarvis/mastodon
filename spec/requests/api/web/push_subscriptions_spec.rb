@@ -135,13 +135,11 @@ RSpec.describe 'API Web Push Subscriptions' do
     end
 
     context 'with a user who has a session with a prior subscription' do
-      before do
-        # Trigger creation of a `SessionActivation` for the user so that the
-        # prior_subscription setup and verification works as expected
-        get about_path
+      let!(:prior_subscription) do
+        post api_web_push_subscriptions_path, params: create_payload
+        expect(response).to have_http_status(:ok)
+        created_push_subscription
       end
-
-      let!(:prior_subscription) { Fabricate(:web_push_subscription, user:, session_activation: user.session_activations.last) }
 
       it 'destroys prior subscription when creating new one' do
         post api_web_push_subscriptions_path, params: create_payload
@@ -150,6 +148,7 @@ RSpec.describe 'API Web Push Subscriptions' do
           .to have_http_status(200)
         expect { prior_subscription.reload }
           .to raise_error(ActiveRecord::RecordNotFound)
+        expect(user.session_activations.first.web_push_subscription).to eq(created_push_subscription)
       end
     end
 
@@ -213,11 +212,27 @@ RSpec.describe 'API Web Push Subscriptions' do
   end
 
   def created_push_subscription
-    Web::PushSubscription
-      .find_by(endpoint: create_payload[:subscription][:endpoint])
+    Web::PushSubscription.for_user(user.id).find { |record| record.endpoint == create_payload[:subscription][:endpoint] }
   end
 
   def alert_types
     Notification::LEGACY_TYPE_CLASS_MAP.values.map(&:to_s)
+  end
+
+  describe 'replacing a push subscription' do
+    let(:user) { Fabricate(:user) }
+
+    it 'retains the prior subscription when replacement parameters are invalid', :aggregate_failures do
+      sign_in(user)
+      post api_web_push_subscriptions_path, params: create_payload
+      expect(response).to have_http_status(:ok)
+      prior = created_push_subscription
+
+      post api_web_push_subscriptions_path, params: { subscription: 'invalid' }
+
+      expect(response).to have_http_status(:bad_request)
+      expect(user.session_activations.first.web_push_subscription).to eq(prior)
+      expect(created_push_subscription).to eq(prior)
+    end
   end
 end

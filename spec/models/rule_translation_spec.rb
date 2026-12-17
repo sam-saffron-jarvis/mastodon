@@ -3,8 +3,13 @@
 require 'rails_helper'
 
 RSpec.describe RuleTranslation do
-  describe 'Associations' do
-    it { is_expected.to belong_to(:rule) }
+  describe 'Rule ownership' do
+    it 'persists and loads the corresponding rule' do
+      rule = Fabricate(:rule)
+      translation = Fabricate(:rule_translation, rule:)
+
+      expect(translation.reload.rule).to eq(rule)
+    end
   end
 
   describe 'Validations' do
@@ -12,43 +17,37 @@ RSpec.describe RuleTranslation do
 
     it { is_expected.to validate_presence_of(:language, :text) }
     it { is_expected.to validate_length_of(:text).is_at_most(Rule::TEXT_SIZE_LIMIT) }
-    it { is_expected.to validate_uniqueness_of(:language).scoped_to(:rule_id) }
+
+    it 'requires the language to be unique for the same rule, not across different rules' do
+      existing = Fabricate(:rule_translation, language: 'en')
+      duplicate = Fabricate.build(:rule_translation, rule: existing.rule, language: 'en')
+      other_rule = Fabricate.build(:rule_translation, rule: Fabricate(:rule), language: 'en')
+
+      expect(existing.reload).to be_valid
+      expect(duplicate).to be_invalid
+      expect(duplicate.errors.added?(:language, :taken)).to be true
+      expect(other_rule).to be_valid
+    end
   end
 
-  describe 'Scopes' do
-    describe '.for_locale' do
-      let!(:matching) { Fabricate :rule_translation, language: 'en' }
-      let!(:missing) { Fabricate :rule_translation, language: 'es' }
+  describe 'translations selected for a rule' do
+    let(:rule) { Fabricate(:rule) }
+    let!(:matching) { Fabricate(:rule_translation, rule:, language: 'en') }
+    let!(:missing) { Fabricate(:rule_translation, rule:, language: 'es') }
 
-      context 'when sent top-level string' do
-        it 'includes expected records' do
-          results = described_class.for_locale('en')
-
-          expect(results)
-            .to include(matching)
-            .and not_include(missing)
-        end
-      end
-
-      context 'when sent sub string' do
-        it 'includes expected records' do
-          results = described_class.for_locale('en-US')
-
-          expect(results)
-            .to include(matching)
-            .and not_include(missing)
-        end
-      end
+    it 'selects the base language' do
+      expect(rule.translation_for('en')).to eq(matching)
     end
 
-    describe '.by_language_length' do
-      let!(:top_level) { Fabricate :rule_translation, language: 'en' }
-      let!(:sub_level) { Fabricate :rule_translation, language: 'en-US' }
+    it 'selects the matching base language for a regional locale' do
+      expect(rule.translation_for('en-US')).to eq(matching)
+    end
 
-      it 'returns results ordered by length' do
-        expect(described_class.by_language_length)
-          .to eq([sub_level, top_level])
-      end
+    it 'presents saved translations in language order without mixing in translations of other rules' do
+      regional = Fabricate(:rule_translation, rule:, language: 'en-US')
+      Fabricate(:rule_translation, language: 'de')
+
+      expect(described_class.for_rule(rule.id)).to eq([matching, regional, missing])
     end
   end
 

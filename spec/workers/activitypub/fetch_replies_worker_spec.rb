@@ -32,6 +32,43 @@ RSpec.describe ActivityPub::FetchRepliesWorker do
       expect(a_request(:get, 'https://other.com/statuses_replies/1')).to_not have_been_made
     end
 
+    it 'returns true for a missing parent without dispatching the service' do
+      allow(ActivityPub::FetchRepliesService).to receive(:new)
+
+      expect(subject.perform(0, 'https://example.com/statuses_replies/1')).to be(true)
+      expect(ActivityPub::FetchRepliesService).to_not have_received(:new)
+    end
+
+    it 'returns true for a discarded parent without dispatching the service' do
+      status.discard!
+
+      allow(ActivityPub::FetchRepliesService).to receive(:new)
+
+      expect(subject.perform(status.id, 'https://example.com/statuses_replies/1')).to be(true)
+      expect(ActivityPub::FetchRepliesService).to_not have_received(:new)
+    end
+
+    it 'forwards the current author URI and JSON job options' do
+      parent_id = status.id.to_s
+      account.update!(uri: 'https://ap.example.com/users/updated')
+      service = instance_double(ActivityPub::FetchRepliesService)
+      allow(ActivityPub::FetchRepliesService).to receive(:new).and_return(service)
+      allow(service).to receive(:call).and_return([[], 1])
+
+      expect(subject.perform(parent_id, 'https://ap.example.com/replies', { 'request_id' => 'old-request' })).to eq([[], 1])
+      expect(service).to have_received(:call).with(account.uri, 'https://ap.example.com/replies', request_id: 'old-request')
+    end
+
+    it 'dispatches for a kept parent whose author URI is nil' do
+      parent = Fabricate(:status)
+      service = instance_double(ActivityPub::FetchRepliesService)
+      allow(ActivityPub::FetchRepliesService).to receive(:new).and_return(service)
+      allow(service).to receive(:call)
+
+      subject.perform(parent.id, 'https://example.com/statuses_replies/1')
+      expect(service).to have_received(:call).with(nil, 'https://example.com/statuses_replies/1')
+    end
+
     it 'raises when request fails' do
       stub_request(:get, 'https://example.com/statuses_replies/1').to_return(status: 500)
       expect { subject.perform(status.id, 'https://example.com/statuses_replies/1') }.to raise_error Mastodon::UnexpectedResponseError

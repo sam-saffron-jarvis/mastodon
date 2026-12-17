@@ -11,52 +11,36 @@ class UnfollowService < BaseService
   # @param [Hash] options
   # @option [Boolean] :skip_unmerge
   def call(follower, followee, options = {})
-    @follower = follower
-    @followee = followee
-    @options  = options
-
     with_redis_lock("relationship:#{[follower.id, followee.id].sort.join(':')}") do
-      unfollow! || undo_follow_request!
+      Relationships::Follows::Remove.call(follower, followee, skip_unmerge: options[:skip_unmerge]) do |follow, list_ids|
+        publish_unfollow(follow, follower, followee, list_ids)
+      end || undo_follow_request!(follower, followee)
     end
   end
 
   private
 
-  def unfollow!
-    follow = Follow.find_by(account: @follower, target_account: @followee)
-    return unless follow
-
-    # List members are removed immediately with the follow relationship removal,
-    # so we need to fetch the list IDs first
-    list_ids = @follower.owned_lists.with_list_account(@followee).pluck(:list_id) unless @options[:skip_unmerge]
-
-    follow.destroy!
-
-    if @followee.local? && @follower.remote? && @follower.activitypub?
+  def publish_unfollow(follow, follower, followee, list_ids)
+    if followee.local? && follower.remote? && follower.activitypub?
       send_reject_follow(follow)
-    elsif @followee.remote? && @followee.activitypub?
+    elsif followee.remote? && followee.activitypub?
       send_undo_follow(follow)
     end
 
-    unless @options[:skip_unmerge]
-      UnmergeWorker.perform_async(@followee.id, @follower.id, 'home')
+    if list_ids
+      UnmergeWorker.perform_async(followee.id, follower.id, 'home')
       UnmergeWorker.push_bulk(list_ids) do |list_id|
-        [@followee.id, list_id, 'list']
+        [followee.id, list_id, 'list']
       end
     end
-
-    follow
   end
 
-  def undo_follow_request!
-    follow_request = FollowRequest.find_by(account: @follower, target_account: @followee)
+  def undo_follow_request!(follower, followee)
+    follow_request = FollowRequests.find_pair(follower.id, followee.id)
     return unless follow_request
-
-    follow_request.destroy!
-
-    send_undo_follow(follow_request) unless @followee.local?
-
-    follow_request
+    FollowRequests.destroy!(follow_request) do |removed|
+      send_undo_follow(removed) unless followee.local?
+    end
   end
 
   def send_undo_follow(follow)

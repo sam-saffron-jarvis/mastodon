@@ -16,8 +16,8 @@ class AnnualReport
     'annual_report_'
   end
 
-  def self.current_campaign
-    return unless Setting.wrapstodon
+  def self.current_campaign(enabled: Setting.wrapstodon)
+    return unless enabled
 
     datetime = Time.now.utc
     datetime.year if datetime.month == 12 && (10..31).cover?(datetime.day)
@@ -35,7 +35,7 @@ class AnnualReport
   end
 
   def state
-    return 'available' if GeneratedAnnualReport.exists?(account_id: @account.id, year: @year)
+    return 'available' if GeneratedAnnualReport.available_for?(@account.id, @year)
 
     async_refresh = AsyncRefresh.new(refresh_key)
 
@@ -54,18 +54,27 @@ class AnnualReport
   end
 
   def generate
-    return if GeneratedAnnualReport.exists?(account: @account, year: @year)
+    return if report_exists?
 
-    GeneratedAnnualReport.create(
-      account: @account,
-      year: @year,
-      schema_version: SCHEMA,
-      data: data,
-      share_key: SecureRandom.hex(8)
-    )
+    persist(data)
   end
 
   private
+
+  def report_exists?
+    GeneratedAnnualReport.available_for?(@account.id, @year)
+  end
+
+  def persist(report_data)
+    Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do
+      GeneratedAnnualReport.create(account_id: @account.id, year: @year, schema_version: SCHEMA,
+                                   data: report_data, share_key: SecureRandom.hex(8))
+    end
+  rescue PG::UniqueViolation, Mastodon::Persistence::RecordNotUnique
+    # Only a confirmed winner for the original owner/year is success. Do not
+    # retry an insert of uncertain outcome or hide a different unique failure.
+    raise unless report_exists?
+  end
 
   def data
     with_read_replica do

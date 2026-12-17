@@ -5,9 +5,30 @@ require 'rails_helper'
 RSpec.describe StatusTrend do
   it_behaves_like 'RankedTrend'
 
-  describe 'Associations' do
-    it { is_expected.to belong_to(:account).required }
-    it { is_expected.to belong_to(:status).required }
+  describe 'persisted associations' do
+    it 'requires a status' do
+      trend = Fabricate.build(:status_trend, status: nil)
+
+      expect(trend).not_to be_valid
+      expect(trend.errors.of_kind?(:status, :blank)).to be(true)
+      expect(trend).to be_new_record
+    end
+
+    it 'requires a account' do
+      trend = Fabricate.build(:status_trend, account: nil)
+
+      expect(trend).not_to be_valid
+      expect(trend.errors.of_kind?(:account, :blank)).to be(true)
+      expect(trend).to be_new_record
+    end
+
+    it 'loads the associated records from storage' do
+      trend = Fabricate(:status_trend)
+      persisted = described_class.find(trend.id)
+
+      expect(persisted.status).to eq(trend.status)
+      expect(persisted.account).to eq(trend.account)
+    end
   end
 
   describe 'Scopes' do

@@ -7,14 +7,14 @@ module Admin
     def create
       authorize AccountModerationNote, :create?
 
-      @account_moderation_note = current_account.account_moderation_notes.new(resource_params)
+      @account_moderation_note = AccountModerationNote.new(resource_params.merge(account: current_account))
 
       if @account_moderation_note.save
         redirect_to admin_account_path(@account_moderation_note.target_account_id), notice: I18n.t('admin.account_moderation_notes.created_msg')
       else
         @account          = @account_moderation_note.target_account
-        @moderation_notes = @account.targeted_moderation_notes.chronological.includes(:account)
-        @warnings         = @account.strikes.custom.latest
+        @moderation_notes = AccountModerationNote.for_account_review(@account.id)
+        @warnings         = AccountWarning.for_account_review(@account, custom: true)
 
         render 'admin/accounts/show'
       end

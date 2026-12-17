@@ -10,8 +10,11 @@ class Api::V1::ConversationsController < Api::BaseController
   after_action :insert_pagination_headers, only: :index
 
   def index
-    @conversations = paginated_conversations
-    render json: @conversations, each_serializer: REST::ConversationSerializer, relationships: StatusRelationshipsPresenter.new(@conversations.map(&:last_status), current_user&.account_id)
+    cursors = params_slice(:max_id, :since_id, :min_id).to_h.symbolize_keys
+    @conversations = AccountConversation.owned_page(current_account, limit: limit_param(LIMIT), **cursors)
+    AccountConversations::Payload.preload(@conversations, current_account)
+    render json: @conversations, each_serializer: REST::ConversationSerializer,
+           relationships: StatusRelationshipsPresenter.new(@conversations.filter_map(&:last_status), current_user.account_id, batch_flags: true)
   end
 
   def read
@@ -32,25 +35,7 @@ class Api::V1::ConversationsController < Api::BaseController
   private
 
   def set_conversation
-    @conversation = AccountConversation.where(account: current_account).find(params[:id])
-  end
-
-  def paginated_conversations
-    AccountConversation.where(account: current_account)
-      .includes(
-        account: [:account_stat, user: :role],
-        last_status: [
-          :media_attachments,
-          :status_stat,
-          :tags,
-          {
-            preview_cards_status: { preview_card: { author_account: [:account_stat, user: :role] } },
-            active_mentions: :account,
-            account: [:account_stat, user: :role],
-          },
-        ]
-      )
-      .to_a_paginated_by_id(limit_param(LIMIT), params_slice(:max_id, :since_id, :min_id))
+    @conversation = AccountConversation.find_owned!(current_account.id, params[:id]).preload_account(current_account)
   end
 
   def next_path
@@ -70,6 +55,6 @@ class Api::V1::ConversationsController < Api::BaseController
   end
 
   def records_continue?
-    @conversations.size == limit_param(LIMIT)
+    @conversations.any? && @conversations.size == limit_param(LIMIT)
   end
 end

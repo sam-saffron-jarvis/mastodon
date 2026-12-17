@@ -34,7 +34,7 @@ RSpec.describe Mastodon::CLI::IpBlocks do
 
     shared_examples 'ip address blocking' do
       def blocked_ip_addresses
-        IpBlock.where(ip: ip_list).pluck(:ip)
+        ip_list.filter_map { |ip| IpBlock.exact_block(ip)&.ip }
       end
 
       def expected_ip_addresses
@@ -42,7 +42,7 @@ RSpec.describe Mastodon::CLI::IpBlocks do
       end
 
       def blocked_ips_severity
-        IpBlock.where(ip: ip_list).pluck(:severity).all?(options[:severity])
+        ip_list.all? { |ip| IpBlock.exact_block(ip)&.severity == options[:severity] }
       end
 
       it 'blocks and sets severity for ip address and displays summary' do
@@ -177,7 +177,7 @@ RSpec.describe Mastodon::CLI::IpBlocks do
       it 'removes exact ip blocks and displays success message with a summary' do
         expect { subject }
           .to output_results("Removed #{ip_list.size}, skipped 0")
-        expect(IpBlock.where(ip: ip_list)).to_not exist
+        expect(ip_list.filter_map { |ip| IpBlock.exact_block(ip) }).to be_empty
       end
     end
 
@@ -192,16 +192,16 @@ RSpec.describe Mastodon::CLI::IpBlocks do
         expect { subject }
           .to output_results('Removed 2')
 
-        expect(covered_ranges).to_not exist
-        expect(other_ranges).to exist
+        expect(covered_ranges).to be_empty
+        expect(other_ranges).to contain_exactly(third_ip_range_block)
       end
 
       def covered_ranges
-        IpBlock.where(id: [first_ip_range_block.id, second_ip_range_block.id])
+        IpBlock.by_ids([first_ip_range_block.id, second_ip_range_block.id])
       end
 
       def other_ranges
-        IpBlock.where(id: third_ip_range_block.id)
+        IpBlock.by_ids([third_ip_range_block.id])
       end
     end
 

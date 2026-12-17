@@ -53,26 +53,16 @@ class StatusCacheHydrator
   end
 
   def fill_status_payload(payload, status, account, nested: false, fresh: true)
-    queries = [
-      Favourite.where(account_id: account.id, status_id: status.id).arel.exists.as('favourited'),
-      Status.where(account_id: account.id, reblog_of_id: status.id).arel.exists.as('reblogged'),
-      ConversationMute.where(account_id: account.id, conversation_id: status.conversation_id).arel.exists.as('muted'),
-      Bookmark.where(account_id: account.id, status_id: status.id).arel.exists.as('bookmarked'),
-    ]
+    reblogged = Reblogs::Persistence.find_owned(account.id, status.id).present?
+    favourited = FavouriteRepository.status_ids(account.id, [status.id]).any?
+    bookmarked = BookmarkRepository.status_ids(account.id, [status.id]).any?
+    muted = status.conversation_id.present? && ConversationMutes.muting?(account.id, status.conversation_id)
 
-    if status.account_id == account.id
-      queries.push(
-        StatusPin.where(account_id: account.id, status_id: status.id).arel.exists.as('pinned')
-      )
-    end
-
-    flags = Status.connection.select_one(Arel::SelectManager.new.project(queries))
-
-    payload[:favourited] = flags['favourited']
-    payload[:reblogged]  = flags['reblogged']
-    payload[:muted]      = flags['muted']
-    payload[:bookmarked] = flags['bookmarked']
-    payload[:pinned]     = flags['pinned'] if status.account_id == account.id
+    payload[:favourited] = favourited
+    payload[:reblogged]  = reblogged
+    payload[:muted]      = muted
+    payload[:bookmarked] = bookmarked
+    payload[:pinned]     = StatusPins.exists?(account:, status:) if status.account_id == account.id
     payload[:filtered]   = mapped_applied_custom_filter(account, status)
     payload[:quote_approval][:current_user] = status.quote_policy_for_account(account) if payload[:quote_approval]
     payload[:quote] = hydrate_quote_payload(payload[:quote], status.quote, account, nested:) if payload[:quote]
@@ -86,7 +76,7 @@ class StatusCacheHydrator
         payload[:poll][:voted] = true
         payload[:poll][:own_votes] = []
       else
-        own_votes = PollVote.where(poll_id: status.poll_id, account_id: account.id).pluck(:choice)
+        own_votes = PollVoteRepository.choices(status.poll_id, account.id)
         payload[:poll][:voted] = !own_votes.empty?
         payload[:poll][:own_votes] = own_votes
       end
@@ -119,7 +109,7 @@ class StatusCacheHydrator
           payload[nested ? :quoted_status_id : :quoted_status] = nil
           payload[:state] = 'deleted'
         else
-          filter_state = StatusFilter.new(quote.quoted_status, account).filter_state_for_quote
+          filter_state = Quotes::Visibility.filter_state(quote.quoted_status, account)
           payload[:state] = filter_state || 'accepted'
           if filter_state == 'unauthorized'
             payload[nested ? :quoted_status_id : :quoted_status] = nil
@@ -145,8 +135,8 @@ class StatusCacheHydrator
   end
 
   def mapped_applied_custom_filter(account, status)
-    CustomFilter
-      .apply_cached_filters(CustomFilter.cached_filters_for(account.id), status)
+    FilterCache
+      .apply(FilterCache.for_account(account.id), status)
       .map { |filter| serialized_filter(filter) }
   end
 

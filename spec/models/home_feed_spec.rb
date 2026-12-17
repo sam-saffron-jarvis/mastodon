@@ -7,7 +7,7 @@ RSpec.describe HomeFeed do
 
   let(:account) { Fabricate(:account) }
 
-  describe '#get' do
+  describe '#kept_rows' do
     before do
       Fabricate(:status, account: account, id: 1)
       Fabricate(:status, account: account, id: 2, reblog: Fabricate(:status))
@@ -27,7 +27,7 @@ RSpec.describe HomeFeed do
       it 'returns statuses older than max_id' do
         limit = 3
         max_id = 3
-        expect(subject.get(limit, max_id).map(&:id)).to eq [2, 1]
+        expect(subject.kept_rows(limit, max_id).map(&:id)).to eq [2, 1]
       end
 
       it 'returns the newest statuses newer than since_id' do
@@ -35,7 +35,7 @@ RSpec.describe HomeFeed do
         max_id = nil
         since_id = 1
 
-        expect(subject.get(limit, max_id, since_id).map(&:id)).to eq [4, 3]
+        expect(subject.kept_rows(limit, max_id, since_id).map(&:id)).to eq [4, 3]
       end
 
       it 'returns the nearest statuses newer than min_id' do
@@ -44,20 +44,20 @@ RSpec.describe HomeFeed do
         since_id = nil
         min_id = 1
 
-        expect(subject.get(limit, max_id, since_id, min_id).map(&:id)).to eq [3, 2]
+        expect(subject.kept_rows(limit, max_id, since_id, min_id).map(&:id)).to eq [3, 2]
       end
 
       it 'gets statuses with ids in the range from redis according to the given parameters' do
-        expect(described_class.new(account).get(3).map(&:id)).to eq [4, 3, 2]
-        expect(described_class.new(account, { exclude_direct: true }).get(3).map(&:id)).to eq [4, 2, 1]
-        expect(described_class.new(account, { exclude_reblogs: true }).get(3).map(&:id)).to eq [4, 3, 1]
-        expect(described_class.new(account, { exclude_direct: true, exclude_reblogs: true }).get(3).map(&:id)).to eq [4, 1]
+        expect(described_class.new(account).kept_rows(3).map(&:id)).to eq [4, 3, 2]
+        expect(described_class.new(account, { exclude_direct: true }).kept_rows(3).map(&:id)).to eq [4, 2, 1]
+        expect(described_class.new(account, { exclude_reblogs: true }).kept_rows(3).map(&:id)).to eq [4, 3, 1]
+        expect(described_class.new(account, { exclude_direct: true, exclude_reblogs: true }).kept_rows(3).map(&:id)).to eq [4, 1]
 
-        expect(described_class.new(account).get(2, nil, nil, 0).map(&:id)).to eq [2, 1]
-        expect(described_class.new(account, { exclude_direct: true }).get(2, nil, nil, 0).map(&:id)).to eq [2, 1]
-        expect(described_class.new(account, { exclude_direct: true }).get(2, nil, nil, 1).map(&:id)).to eq [4, 2]
-        expect(described_class.new(account, { exclude_reblogs: true }).get(2, nil, nil, 0).map(&:id)).to eq [3, 1]
-        expect(described_class.new(account, { exclude_direct: true, exclude_reblogs: true }).get(2, nil, nil, 0).map(&:id)).to eq [4, 1]
+        expect(described_class.new(account).kept_rows(2, nil, nil, 0).map(&:id)).to eq [2, 1]
+        expect(described_class.new(account, { exclude_direct: true }).kept_rows(2, nil, nil, 0).map(&:id)).to eq [2, 1]
+        expect(described_class.new(account, { exclude_direct: true }).kept_rows(2, nil, nil, 1).map(&:id)).to eq [4, 2]
+        expect(described_class.new(account, { exclude_reblogs: true }).kept_rows(2, nil, nil, 0).map(&:id)).to eq [3, 1]
+        expect(described_class.new(account, { exclude_direct: true, exclude_reblogs: true }).kept_rows(2, nil, nil, 0).map(&:id)).to eq [4, 1]
       end
     end
 
@@ -67,7 +67,7 @@ RSpec.describe HomeFeed do
       end
 
       it 'returns nothing' do
-        results = subject.get(3)
+        results = subject.kept_rows(3)
 
         expect(results.map(&:id)).to eq []
       end

@@ -64,7 +64,8 @@ RSpec.describe FeedInsertWorker do
         result = subject.perform(status.id, list.id, :list)
 
         expect(result).to be_nil
-        expect(instance).to have_received(:push_to_list).with(list, status, update: nil)
+        # The worker now loads a native Lists::List row for the same id.
+        expect(instance).to have_received(:push_to_list).with(having_attributes(id: list.id), status, update: nil)
       end
     end
   end

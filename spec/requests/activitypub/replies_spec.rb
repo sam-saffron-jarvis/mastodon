@@ -6,6 +6,7 @@ RSpec.describe 'ActivityPub Replies' do
   let(:status) { Fabricate(:status, visibility: parent_visibility) }
   let(:remote_account) { Fabricate(:account, domain: 'foobar.com') }
   let(:remote_reply_id) { 'https://foobar.com/statuses/1234' }
+  let(:remote_reply_status) { Fabricate(:status, account: remote_account, thread: status, visibility: :public, uri: remote_reply_id) }
   let(:remote_querier) { nil }
 
   shared_examples 'common behavior' do
@@ -52,7 +53,7 @@ RSpec.describe 'ActivityPub Replies' do
       let(:parent_visibility) { :public }
 
       before do
-        status.account.suspend!
+        AccountLifecycle::Availability.suspend!(status.account)
         status.account.deletion_request.destroy
       end
 
@@ -67,7 +68,7 @@ RSpec.describe 'ActivityPub Replies' do
     context 'when account is temporarily suspended' do
       let(:parent_visibility) { :public }
 
-      before { status.account.suspend! }
+      before { AccountLifecycle::Availability.suspend!(status.account) }
 
       it 'returns http forbidden' do
         subject
@@ -81,7 +82,7 @@ RSpec.describe 'ActivityPub Replies' do
       let(:parent_visibility) { :public }
 
       before do
-        status.account.mark_deleted!
+        AccountLifecycle::Availability.request_deletion!(status.account)
         status.account.deletion_request.destroy
       end
 
@@ -97,7 +98,7 @@ RSpec.describe 'ActivityPub Replies' do
       let(:parent_visibility) { :public }
 
       before do
-        status.account.mark_deleted!
+        AccountLifecycle::Availability.request_deletion!(status.account)
       end
 
       it 'returns http forbidden' do
@@ -239,11 +240,56 @@ RSpec.describe 'ActivityPub Replies' do
     Fabricate(:status, account: status.account, thread: status, visibility: :public)
     Fabricate(:status, account: status.account, thread: status, visibility: :private)
 
-    Fabricate(:status, account: remote_account, thread: status, visibility: :public, uri: remote_reply_id)
+    remote_reply_status
   end
 
   describe 'GET #index' do
     let(:only_other_accounts) { nil }
+
+    context 'with a self-reply cursor' do
+      let(:parent_visibility) { :public }
+
+      it 'continues after the cursor and then switches to other authors', :aggregate_failures do
+        cursor = Fabricate(:status, account: status.account, thread: status)
+        Fabricate(:status, thread: status)
+        first = Fabricate(:status, account: status.account, thread: status, visibility: :unlisted)
+        last = Fabricate(:status, account: status.account, thread: status)
+        Fabricate(:status, account: status.account, thread: status, visibility: :direct)
+        path = account_status_replies_path(account_username: status.account.username, status_id: status.id, page: true, min_id: cursor.id)
+
+        get path
+
+        tag_manager = ActivityPub::TagManager.instance
+        expect(response).to have_http_status(200)
+        expect(response.parsed_body[:items].pluck(:id)).to eq([first, last].map { |reply| tag_manager.uri_for(reply) })
+        expect(response.parsed_body[:next]).to eq(tag_manager.replies_uri_for(status, page: true, only_other_accounts: true))
+      end
+    end
+
+    context 'with a parent belonging to another account' do
+      let(:parent_visibility) { :public }
+
+      it 'does not expose the parent or its replies' do
+        get account_status_replies_path(account_username: Fabricate(:account).username, status_id: status.id)
+
+        expect(response).to have_http_status(404)
+      end
+    end
+
+    context 'when listing replies by other accounts' do
+      let(:parent_visibility) { :public }
+
+      it 'excludes replies from suspended accounts and accounts pending deletion', :aggregate_failures do
+        suspended = Fabricate(:status, thread: status)
+        deleted = Fabricate(:status, thread: status)
+        AccountLifecycle::Availability.suspend!(suspended.account)
+        AccountLifecycle::Availability.request_deletion!(deleted.account)
+        get account_status_replies_path(account_username: status.account.username, status_id: status.id, only_other_accounts: true, min_id: remote_reply_status.id - 1)
+
+        expect(response).to have_http_status(200)
+        expect(response.parsed_body.dig(:first, :items)).to eq([remote_reply_id])
+      end
+    end
 
     context 'with no signature' do
       subject { get account_status_replies_path(account_username: status.account.username, status_id: status.id, only_other_accounts: only_other_accounts) }

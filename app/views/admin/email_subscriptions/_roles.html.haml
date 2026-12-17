@@ -31,6 +31,6 @@
             %td
               = role.name
             %td
-              = role.users.count
+              = @assigned_user_counts.fetch(role.id, 0)
             %td.align-end
               = link_to material_symbol('edit'), edit_admin_role_path(role), title: t('.edit_role'), class: 'table-icon-link' if can?(:update, role)

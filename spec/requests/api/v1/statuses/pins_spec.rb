@@ -8,6 +8,25 @@ RSpec.describe 'Pins' do
   let(:token)   { Fabricate(:accessible_access_token, resource_owner_id: user.id, scopes: scopes) }
   let(:headers) { { 'Authorization' => "Bearer #{token.token}" } }
 
+  it 'pins and unpins normally with the retired write flags enabled', :aggregate_failures do
+    status = Fabricate(:status, account: user.account)
+    legacy_headers = headers.merge('X-Qsql-Write' => '1')
+
+    ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+      expect { post "/api/v1/statuses/#{status.id}/pin", headers: legacy_headers }
+        .to enqueue_sidekiq_job(ActivityPub::RawDistributionWorker).with(match_json_values(type: 'Add'), user.account.id).once
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(id: status.id.to_s, pinned: true)
+      expect(user.account.pinned?(status)).to be true
+
+      expect { post "/api/v1/statuses/#{status.id}/unpin", headers: legacy_headers }
+        .to enqueue_sidekiq_job(ActivityPub::RawDistributionWorker).with(match_json_values(type: 'Remove'), user.account.id).once
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body).to include(id: status.id.to_s, pinned: false)
+      expect(user.account.pinned?(status)).to be false
+    end
+  end
+
   describe 'POST /api/v1/statuses/:status_id/pin' do
     subject do
       post "/api/v1/statuses/#{status.id}/pin", headers: headers
@@ -56,6 +75,20 @@ RSpec.describe 'Pins' do
         expect(response).to have_http_status(422)
         expect(response.content_type)
           .to start_with('application/json')
+      end
+    end
+
+    context 'when the status is already pinned', use_transactional_tests: false, clean_committed_records: true do
+      before { Fabricate(:status_pin, status: status, account: user.account) }
+
+      it 'rejects the duplicate without distributing a second Add even with the retired write flags' do
+        ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+          expect { post "/api/v1/statuses/#{status.id}/pin", headers: headers.merge('X-Qsql-Write' => '1') }
+            .to_not enqueue_sidekiq_job(ActivityPub::RawDistributionWorker)
+        end
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body).to eq('error' => 'Duplicate record')
       end
     end
 
@@ -123,6 +156,23 @@ RSpec.describe 'Pins' do
         expect(ActivityPub::RawDistributionWorker)
           .to have_enqueued_sidekiq_job(match_json_values(type: 'Remove'), user.account.id)
       end
+    end
+
+    it 'rewinds the cleanup cursor before distributing the Remove activity', use_transactional_tests: false, clean_committed_records: true do
+      Fabricate(:status_pin, status: status, account: user.account)
+      policy = Fabricate(:account_statuses_cleanup_policy, account: user.account)
+      policy.record_last_inspected(status.id + 1)
+      allow(ActivityPub::RawDistributionWorker).to receive(:perform_async) do |*|
+        expect(policy.last_inspected).to eq(status.id)
+        expect(StatusPins.exists?(account: user.account, status: status)).to be false
+      end
+
+      ClimateControl.modify(QSQL_WRITE_EXPERIMENT: '1') do
+        post "/api/v1/statuses/#{status.id}/unpin", headers: headers.merge('X-Qsql-Write' => '1')
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(ActivityPub::RawDistributionWorker).to have_received(:perform_async).once
     end
 
     context 'when the status is not pinned' do

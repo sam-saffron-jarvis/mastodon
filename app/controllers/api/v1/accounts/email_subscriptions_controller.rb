@@ -6,16 +6,16 @@ class Api::V1::Accounts::EmailSubscriptionsController < Api::BaseController
   before_action :require_account_permissions!
 
   def create
-    @account.email_subscriptions.create!(email: params[:email], locale: I18n.locale)
+    EmailSubscription.create!(account_id: @account.id, email: params[:email], locale: I18n.locale)
     render_empty
-  rescue ActiveRecord::RecordInvalid => e
+  rescue Mastodon::Persistence::RecordInvalid => e
     render json: ValidationErrorFormatter.new(e).as_json, status: 422
   end
 
   private
 
   def set_account
-    @account = Account.local.find(params[:account_id])
+    @account = Account.find_local_by_id!(params[:account_id])
   end
 
   def require_feature_enabled!

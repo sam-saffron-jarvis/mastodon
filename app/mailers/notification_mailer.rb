@@ -19,7 +19,7 @@ class NotificationMailer < ApplicationMailer
 
   default to: -> { email_address_with_name(@user.email, @me.username) }
 
-  rescue_from(ActiveRecord::RecordNotFound) { false }
+  rescue_from(Mastodon::Persistence::RecordNotFound) { false }
 
   layout 'mailer'
 
@@ -50,15 +50,24 @@ class NotificationMailer < ApplicationMailer
   private
 
   def process_params
-    @notification = params[:notification]
-    @me = params[:recipient]
+    @notification = params[:notification] || Notifications.find(params[:notification_id])
+    @me = params[:recipient] || Account.find(params[:recipient_id])
     @user = @me.user
+    if @user.nil? && @me.respond_to?(:id) && @me.id
+      @user = User.find_by(account_id: @me.id)
+      @me.user = @user if @user
+    end
     @type = action_name
-    @unsubscribe_url = unsubscribe_url(token: @user.to_sgid(for: 'unsubscribe').to_s, type: @type)
+    token = if @user.respond_to?(:to_sgid)
+              @user.to_sgid(for: 'unsubscribe').to_s
+            else
+              SignedGlobalID.create(@user, for: 'unsubscribe').to_s
+            end
+    @unsubscribe_url = unsubscribe_url(token: token, type: @type)
   end
 
   def set_status
-    @status = @notification.target_status || raise(ActiveRecord::RecordNotFound)
+    @status = @notification.target_status || raise(Mastodon::Persistence::RecordNotFound)
   end
 
   def set_account

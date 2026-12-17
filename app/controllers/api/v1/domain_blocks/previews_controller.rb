@@ -18,10 +18,8 @@ class Api::V1::DomainBlocks::PreviewsController < Api::BaseController
 
   def set_domain_block_preview
     @domain_block_preview = with_read_replica do
-      DomainBlockPreviewPresenter.new(
-        following_count: current_account.following.where(domain: @domain).count,
-        followers_count: current_account.followers.where(domain: @domain).count
-      )
+      counts = AccountDomainBlock.preview_counts(current_account.id, @domain)
+      DomainBlockPreviewPresenter.new(following_count: counts.following_count, followers_count: counts.followers_count)
     end
   end
 end

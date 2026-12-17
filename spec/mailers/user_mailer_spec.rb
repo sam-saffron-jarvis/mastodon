@@ -141,6 +141,36 @@ RSpec.describe UserMailer do
         .to match(I18n.t('user_mailer.warning.title.suspend', acct: receiver.account.acct))
         .and match(strike.text)
     end
+
+    context 'with a report citing a retired rule' do
+      let(:rule) { Fabricate(:rule, text: 'A specific retired rule', deleted_at: 1.day.ago) }
+      let(:report) { Fabricate(:report, target_account: receiver.account, category: :violation, rule_ids: [rule.id]) }
+      let(:strike) { Fabricate(:account_warning, target_account: receiver.account, report:, include_rule_violations:) }
+      let(:include_rule_violations) { true }
+
+      it 'loads the reason once and shares it between both MIME parts' do
+        strike
+        reads = capture_notifications('sql.qsql') { mail.message }.map { |event| event.payload[:label] }
+
+        expect(reads.count('ReportQueries::Find')).to eq(1)
+        expect(reads.count('RuleQueries::WithDiscardedByIds')).to eq(1)
+        expect(mail.html_part.body.decoded).to include(rule.text)
+        expect(mail.text_part.body.decoded).to include(rule.text)
+      end
+
+      context 'when the moderator did not include rule violations' do
+        let(:include_rule_violations) { false }
+
+        it 'does not load the report or render the cited rule' do
+          strike
+          reads = capture_notifications('sql.qsql') { mail.message }.map { |event| event.payload[:label] }
+
+          expect(reads).not_to include('ReportQueries::Find', 'RuleQueries::WithDiscardedByIds')
+          expect(mail.html_part.body.decoded).not_to include(rule.text)
+          expect(mail.text_part.body.decoded).not_to include(rule.text)
+        end
+      end
+    end
   end
 
   describe '#webauthn_credential_deleted' do
@@ -317,10 +347,17 @@ RSpec.describe UserMailer do
   describe '#welcome' do
     let(:mail) { described_class.welcome(receiver) }
 
-    before do
-      # This is a bit hacky and low-level but this allows stubbing trending tags
-      tag_ids = Fabricate.times(5, :tag).pluck(:id)
-      allow(Trends.tags).to receive(:query).and_return(instance_double(Trends::Query, allowed: Tag.where(id: tag_ids)))
+    let!(:ranked_tags) do
+      Array.new(6) do |rank|
+        Fabricate(:tag, display_name: "welcomeTag#{rank}").tap do |tag|
+          Fabricate(:tag_trend, tag:, score: 10 - rank, allowed: true)
+        end
+      end
+    end
+    let!(:unreviewed_tag) do
+      Fabricate(:tag, display_name: 'withoutApproval').tap do |tag|
+        Fabricate(:tag_trend, tag:, score: 11, allowed: false)
+      end
     end
 
     it 'renders welcome mail' do
@@ -328,6 +365,23 @@ RSpec.describe UserMailer do
         .to send_email(subject: I18n.t('user_mailer.welcome.subject'))
       expect(mail.text_part.body)
         .to match(I18n.t('user_mailer.welcome.explanation'))
+        .and include(*ranked_tags.first(5).map { |tag| "##{tag.display_name} " })
+        .and not_include("##{ranked_tags.last.display_name} ", "##{unreviewed_tag.display_name} ")
+    end
+
+    it 'only renders avatars of the three most recent eligible public authors for a tag' do
+      tag = ranked_tags.first
+      excluded = %i(silenced suspended requested_deletion).map { |flag| Fabricate(:account, flag => true, avatar: attachment_fixture('avatar-high.gif')) }
+      permitted = Array.new(4) { Fabricate(:account, avatar: attachment_fixture('avatar-high.gif')) }
+      permitted.each { |account| Fabricate(:status, account:).add_tag(tag) }
+      excluded.each { |account| Fabricate(:status, account:).add_tag(tag) }
+      private_author = Fabricate(:account, avatar: attachment_fixture('avatar-high.gif'))
+      Fabricate(:status, account: private_author, visibility: :private).add_tag(tag)
+
+      html = Nokogiri::HTML(mail.html_part.body.decoded)
+      hashtag = html.css('.email-mini-hashtag-td').find { |node| node.at_css('h3').text == "##{tag.display_name}" }
+      avatars = hashtag.css('.email-mini-hashtag-img-td img').map { |img| img['src'] }
+      expect(avatars.map { |url| URI.parse(url).path }).to eq(permitted.last(3).reverse.map { |account| URI.parse(account.avatar.url).path })
     end
 
     it_behaves_like 'delivery to memorialized user'
@@ -389,5 +443,17 @@ RSpec.describe UserMailer do
     end
 
     it_behaves_like 'localized subject', 'user_mailer.sign_in_token.subject'
+  end
+
+  describe 'security key removal mail delivery' do
+    it 'delivers the captured nickname after the credential has been removed', :inline_jobs do
+      credential = Fabricate(:webauthn_credential, user_id: receiver.id, nickname: 'Backup USB key')
+      removed = WebauthnCredential.remove_owned(receiver.id, credential.id)
+
+      expect do
+        described_class.webauthn_credential_deleted(receiver, nickname: removed.nickname).deliver_later!
+      end.to send_email(subject: I18n.t('devise.mailer.webauthn_credential.deleted.subject'))
+      expect(ActionMailer::Base.deliveries.last.html_part.body.decoded).to include('Backup USB key')
+    end
   end
 end

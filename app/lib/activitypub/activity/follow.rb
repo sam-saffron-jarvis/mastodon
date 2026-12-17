@@ -9,9 +9,9 @@ class ActivityPub::Activity::Follow < ActivityPub::Activity
     return if target_account.nil? || !target_account.local? || delete_arrived_first?(@json['id'])
 
     # Update id of already-existing follow requests
-    existing_follow_request = ::FollowRequest.find_by(account: @account, target_account: target_account)
+    existing_follow_request = FollowRequests.find_pair(@account.id, target_account.id)
     unless existing_follow_request.nil?
-      existing_follow_request.update!(uri: @json['id'])
+      FollowRequests.update!(existing_follow_request, uri: @json['id'], save_unchanged: true)
       return
     end
 
@@ -21,25 +21,26 @@ class ActivityPub::Activity::Follow < ActivityPub::Activity
     end
 
     # Fast-forward repeat follow requests
-    existing_follow = ::Follow.find_by(account: @account, target_account: target_account)
+    existing_follow = ::Follow.find_pair(@account, target_account)
     unless existing_follow.nil?
       existing_follow.update!(uri: @json['id'])
-      AuthorizeFollowService.new.call(@account, target_account, skip_follow_request: true, follow_request_uri: @json['id'])
+      AuthorizeFollowService.new.reply_to_existing_follow(@account, target_account, uri: @json['id'])
       return
     end
 
-    follow_request = FollowRequest.create!(account: @account, target_account: target_account, uri: @json['id'])
+    follow_request = FollowRequests.create!(account: @account, target_account: target_account, uri: @json['id'])
 
     if target_account.locked? || @account.silenced?
-      LocalNotificationWorker.perform_async(target_account.id, follow_request.id, 'FollowRequest', 'follow_request')
+      ApplicationRecord.current_transaction.after_commit do
+        LocalNotificationWorker.perform_async(target_account.id, follow_request.id, FollowRequests::ACTIVITY_TYPE, 'follow_request')
+      end
     else
-      AuthorizeFollowService.new.call(@account, target_account)
-      LocalNotificationWorker.perform_async(target_account.id, ::Follow.find_by(account: @account, target_account: target_account).id, 'Follow', 'follow')
+      AuthorizeFollowService.new.approve(follow_request, notify_recipient: true)
     end
   end
 
   def reject_follow_request!(target_account)
-    json = serialize_payload(FollowRequest.new(account: @account, target_account: target_account, uri: @json['id']), ActivityPub::RejectFollowSerializer).to_json
+    json = serialize_payload(FollowRequests.build(account: @account, target_account: target_account, uri: @json['id']), ActivityPub::RejectFollowSerializer).to_json
     ActivityPub::DeliveryWorker.perform_async(json, target_account.id, @account.inbox_url)
   end
 end

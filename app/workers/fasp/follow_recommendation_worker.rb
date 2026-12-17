@@ -20,12 +20,12 @@ class Fasp::FollowRecommendationWorker < Fasp::BaseWorker
     follow_recommendation_providers.each do |provider|
       with_provider(provider) do
         Fasp::Request.new(provider).get("/follow_recommendation/v0/accounts?#{params}").each do |uri|
-          next if Account.where(uri:).any?
+          next if Account.known_uri?(uri)
 
           new_account = fetch_service.call(uri)
 
           if new_account.present?
-            Fasp::FollowRecommendation.find_or_create_by(requesting_account: account, recommended_account: new_account)
+            Fasp::FollowRecommendation.record(requesting_account: account, recommended_account: new_account)
             async_refresh.increment_result_count(by: 1)
           end
         end
@@ -36,7 +36,7 @@ class Fasp::FollowRecommendationWorker < Fasp::BaseWorker
     # take up to 15 minutes for the new recommendations to
     # show up
     Rails.cache.delete("follow_recommendations/#{account.id}")
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     # Nothing to be done
   ensure
     async_refresh.finish!

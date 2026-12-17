@@ -13,7 +13,7 @@ class ActivityPub::DistributionWorker < ActivityPub::RawDistributionWorker
     @account = @status.account
 
     distribute!
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 

@@ -19,16 +19,6 @@ module Account::Header
     private :header_styles
   end
 
-  included do
-    # Header upload
-    has_attached_file :header, styles: ->(f) { header_styles(f) }, convert_options: { all: '+profile "!icc,*" +set date:modify +set date:create +set date:timestamp' }, processors: [:lazy_thumbnail]
-    validates_attachment_content_type :header, content_type: HEADER_IMAGE_MIME_TYPES
-    validates_attachment_size :header, less_than: HEADER_LIMIT
-    remotable_attachment :header, HEADER_LIMIT, suppress_errors: false
-
-    validates :header_description, length: { maximum: MAX_DESCRIPTION_LENGTH }, if: -> { local? && will_save_change_to_header_description? }
-  end
-
   def header_original_url
     header.url(:original)
   end

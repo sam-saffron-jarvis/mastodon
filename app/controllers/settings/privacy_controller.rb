@@ -7,8 +7,10 @@ class Settings::PrivacyController < Settings::BaseController
   def show; end
 
   def update
-    if UpdateAccountService.new.call(@account, account_params.except(:settings))
-      current_user.update!(settings_attributes: account_params[:settings])
+    attributes = account_params
+    settings = attributes.delete(:settings)
+    if UpdateAccountService.new.call(@account, attributes)
+      current_user.update_preferences(settings_attributes: settings, raise_error: true) if settings.present?
       ActivityPub::UpdateDistributionWorker.perform_in(ActivityPub::UpdateDistributionWorker::DEBOUNCE_DELAY, @account.id)
       redirect_to settings_privacy_path, notice: I18n.t('generic.changes_saved_msg')
     else
@@ -27,6 +29,6 @@ class Settings::PrivacyController < Settings::BaseController
   end
 
   def set_email_subscriptions_count
-    @email_subscriptions_count = with_read_replica { @account.email_subscriptions.confirmed.count }
+    @email_subscriptions_count = with_read_replica { EmailSubscription.confirmed_count_for(@account.id) }
   end
 end

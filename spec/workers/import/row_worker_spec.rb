@@ -7,6 +7,28 @@ RSpec.describe Import::RowWorker do
 
   let(:row) { Fabricate(:bulk_import_row, bulk_import: import) }
 
+  describe 'when retries are exhausted' do
+    let(:import) { Fabricate(:bulk_import, total_items: 1, state: :in_progress) }
+
+    it 'counts the failure without consuming the row used in the failure download' do
+      expect do
+        described_class.sidekiq_retries_exhausted_block.call({ 'args' => [row.id] }, RuntimeError.new('import failed'))
+      end.to change { import.reload.state }.from('in_progress').to('finished')
+        .and change { import.reload.processed_items }.from(0).to(1)
+        .and not_change { import.reload.imported_items }
+
+      expect(BulkImportRow.exists?(row.id)).to be true
+    end
+
+    it 'does nothing when the failed row already disappeared' do
+      row.destroy!
+
+      expect do
+        described_class.sidekiq_retries_exhausted_block.call({ 'args' => [row.id] }, RuntimeError.new('import failed'))
+      end.not_to change { import.reload.processed_items }
+    end
+  end
+
   describe '#perform' do
     before { allow(BulkImportRowService).to receive(:new).and_return(service_double) }
 
@@ -103,7 +125,6 @@ RSpec.describe Import::RowWorker do
       end
 
       context 'with an unclean failure' do
-        # NOTE: sidekiq retry logic may be a bit too difficult to test, so leaving this blind spot for now
         include_context 'when service errors'
         it_behaves_like 'unclean failure'
       end

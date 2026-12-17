@@ -28,8 +28,10 @@ module FormattingHelper
 
   def status_content_format(status)
     quoted_status = status.quote&.quoted_status if status.local?
+    accounts = [status.account]
+    accounts.concat(status.active_mentions.map(&:account)) if status.respond_to?(:active_mentions)
 
-    html_aware_format(status.text, status.local?, preloaded_accounts: [status.account] + (status.respond_to?(:active_mentions) ? status.active_mentions.map(&:account) : []), quoted_status: quoted_status)
+    html_aware_format(status.text, status.local?, preloaded_accounts: accounts, quoted_status: quoted_status)
   end
 
   def rss_status_content_format(status)

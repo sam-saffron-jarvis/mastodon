@@ -67,10 +67,10 @@ RSpec.describe 'Filters' do
             )
           )
 
-        filter = user.account.custom_filters.first
+        filter = FilterRepository.new(user.account).categories.first
 
         expect(filter).to be_present
-        expect(filter.keywords.pluck(:keyword)).to eq ['magic']
+        expect(filter.keywords.map(&:keyword)).to eq ['magic']
         expect(filter.context).to eq %w(home)
         expect(filter.irreversible?).to be true
         expect(filter.expires_at).to be_nil
@@ -183,13 +183,13 @@ RSpec.describe 'Filters' do
         it 'updates the filter successfully', :aggregate_failures do
           subject
 
-          filter.reload
+          updated = FilterRepository.new(user.account).find(filter.id)
 
           expect(response).to have_http_status(200)
           expect(response.content_type)
             .to start_with('application/json')
-          expect(filter.title).to eq 'updated'
-          expect(filter.reload.context).to eq %w(home public)
+          expect(updated.title).to eq 'updated'
+          expect(updated.context).to eq %w(home public)
         end
       end
 
@@ -220,7 +220,7 @@ RSpec.describe 'Filters' do
         expect(response.content_type)
           .to start_with('application/json')
 
-        expect(keyword.reload.keyword).to eq 'updated'
+        expect(FilterRepository.new(user.account).keyword(keyword.id).keyword).to eq 'updated'
 
         expect(redis).to have_received(:publish).with("timeline:#{user.account.id}", { event: :filters_changed }.to_json).once
       end
@@ -256,7 +256,7 @@ RSpec.describe 'Filters' do
       expect(response.content_type)
         .to start_with('application/json')
 
-      expect { filter.reload }.to raise_error ActiveRecord::RecordNotFound
+      expect { FilterRepository.new(user.account).find(filter.id) }.to raise_error ActiveRecord::RecordNotFound
     end
 
     context 'when the filter belongs to someone else' do

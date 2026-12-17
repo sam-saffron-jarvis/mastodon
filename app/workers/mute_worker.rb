@@ -14,7 +14,7 @@ class MuteWorker
       FeedManager.instance.clear_from_home(@account, @target_account)
       FeedManager.instance.clear_from_lists(@account, @target_account)
     end
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

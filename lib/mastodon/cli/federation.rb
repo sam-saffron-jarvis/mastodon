@@ -30,7 +30,7 @@ module Mastodon::CLI
         if SelfDestructHelper.self_destruct?
           say('Self-destruct mode is already enabled for this Mastodon server', :green)
 
-          pending_accounts = Account.local.without_suspended.count + Account.local.suspended.joins(:deletion_request).count
+          pending_accounts = Account.read { |db| SelfDestruct::Queries::PendingLocalAccounts.call(db) }
           sidekiq_stats = Sidekiq::Stats.new
 
           if pending_accounts.positive?

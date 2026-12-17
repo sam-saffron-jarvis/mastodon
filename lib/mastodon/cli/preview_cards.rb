@@ -26,11 +26,10 @@ module Mastodon::CLI
     def remove
       time_ago = options[:days].days.ago
       link     = options[:link] ? 'link-type ' : ''
-      scope    = PreviewCard.cached
-      scope    = scope.where(type: :link) if options[:link]
-      scope    = scope.where(updated_at: ...time_ago)
+      count    = -> { PreviewCard.cached_image_count(before: time_ago, link_only: options[:link]) }
+      batches  = PreviewCard.cached_image_batches(before: time_ago, link_only: options[:link])
 
-      processed, aggregate = parallelize_with_progress(scope) do |preview_card|
+      processed, aggregate = parallelize_batches_with_progress(count:, batches:) do |preview_card|
         next if preview_card.image.blank?
 
         size = preview_card.image_file_size

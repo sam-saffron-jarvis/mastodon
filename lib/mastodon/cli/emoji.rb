@@ -31,7 +31,7 @@ module Mastodon::CLI
       imported = 0
       skipped  = 0
       failed   = 0
-      category = options[:category] ? CustomEmojiCategory.find_or_create_by(name: options[:category]) : nil
+      category = options[:category] ? CustomEmojiCategory.find_or_create_named(options[:category]) : nil
 
       Gem::Package::TarReader.new(Zlib::GzipReader.open(path)) do |tar|
         tar.each do |entry|
@@ -43,7 +43,7 @@ module Mastodon::CLI
           next if filename.start_with?('._')
 
           shortcode    = [options[:prefix], filename, options[:suffix]].compact.join
-          custom_emoji = CustomEmoji.local.find_by('LOWER(shortcode) = ?', shortcode.downcase)
+          custom_emoji = CustomEmoji.import_match(shortcode)
 
           if custom_emoji && !options[:overwrite]
             skipped += 1
@@ -85,7 +85,7 @@ module Mastodon::CLI
     LONG_DESC
     def export(path)
       exported         = 0
-      category         = CustomEmojiCategory.find_by(name: options[:category])
+      category         = CustomEmojiCategory.named(options[:category]) if options[:category]
       export_file_name = File.join(path, 'export.tar.gz')
 
       fail_with_message "Archive already exists! Use '--overwrite' to overwrite it!" if File.file?(export_file_name) && !options[:overwrite]
@@ -94,8 +94,7 @@ module Mastodon::CLI
       File.open(export_file_name, 'wb') do |file|
         Zlib::GzipWriter.wrap(file) do |gzip|
           Gem::Package::TarWriter.new(gzip) do |tar|
-            scope = !options[:category] || category.nil? ? CustomEmoji.local : category.emojis
-            scope.find_each do |emoji|
+            CustomEmoji.each_for_export(category_id: category&.id) do |emoji|
               say("Adding '#{emoji.shortcode}'...")
               tar.add_file_simple(emoji.shortcode + File.extname(emoji.image_file_name), 0o644, emoji.image_file_size) do |io|
                 io.write Paperclip.io_adapters.for(emoji.image).read
@@ -120,14 +119,13 @@ module Mastodon::CLI
     LONG_DESC
     def purge
       if options[:suspended_only]
-        DomainBlock.where(severity: :suspend).find_each do |domain_block|
-          CustomEmoji.by_domain_and_subdomains(domain_block.domain).find_in_batches do |custom_emojis|
+        DomainBlock.suspended_domains.each do |domain|
+          EmojiPurgeTargets.including_subdomains(domain).each_batch do |custom_emojis|
             AttachmentBatch.new(CustomEmoji, custom_emojis).delete
           end
         end
       else
-        scope = options[:remote_only] ? CustomEmoji.remote : CustomEmoji
-        scope.in_batches.destroy_all
+        EmojiPurgeTargets.all(remote_only: options[:remote_only]).each(&:destroy!)
       end
 
       say('OK', :green)

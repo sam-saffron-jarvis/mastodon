@@ -36,19 +36,19 @@ RSpec.describe AccountReachFinder do
     account.request_follow!(ap_requested_example_org)
 
     Fabricate(:status, account: account).tap do |status|
-      status.mentions << Mention.new(account: ap_follower_example_com)
-      status.mentions << Mention.new(account: ap_mentioned_with_shared)
+      status.build_mention(account: ap_follower_example_com).save!
+      status.build_mention(account: ap_mentioned_with_shared).save!
     end
 
     Fabricate(:status, account: account)
 
     Fabricate(:status, account: account).tap do |status|
-      status.mentions << Mention.new(account: ap_mentioned_example_com)
-      status.mentions << Mention.new(account: ap_mentioned_example_org)
+      status.build_mention(account: ap_mentioned_example_com).save!
+      status.build_mention(account: ap_mentioned_example_org).save!
     end
 
     Fabricate(:status).tap do |status|
-      status.mentions << Mention.new(account: unrelated_account)
+      status.build_mention(account: unrelated_account).save!
     end
   end
 
@@ -84,5 +84,17 @@ RSpec.describe AccountReachFinder do
       [ap_requested_example_com, ap_requested_example_org]
         .map(&:preferred_inbox_url)
     end
+  end
+
+  it 'includes a the preferred reporter inbox once, even for resolved reports' do
+    reporter = Fabricate(:account, protocol: :activitypub, inbox_url: 'https://reporter.example/user/inbox',
+                                    domain: 'reporter.example', shared_inbox_url: 'https://reporter.example/inbox')
+    Fabricate.times(2, :report, account: reporter, target_account: account, action_taken_at: 1.day.ago)
+    Fabricate(:report, account: unrelated_account)
+
+    inboxes = described_class.new(account).inboxes
+
+    expect(inboxes.count(reporter.shared_inbox_url)).to eq 1
+    expect(inboxes).not_to include(reporter.inbox_url, unrelated_account.inbox_url)
   end
 end

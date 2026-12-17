@@ -92,7 +92,7 @@ RSpec.describe 'Follow requests' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect(FollowRequest.where(target_account: user.account, account: follower)).to_not exist
+      expect(follower).to_not be_requested(user.account)
       expect(response.parsed_body[:followed_by]).to be false
     end
   end

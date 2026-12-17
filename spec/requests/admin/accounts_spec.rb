@@ -104,7 +104,7 @@ RSpec.describe 'Admin Accounts' do
 
       it 'fails to remove avatar' do
         expect { post remove_avatar_admin_account_path(id: account.id) }
-          .to_not change(Admin::ActionLog.where(action: 'remove_avatar'), :count)
+          .to_not change { Admin::ActionLog.count_for_action('remove_avatar') }
 
         expect(response)
           .to have_http_status(403)
@@ -120,7 +120,7 @@ RSpec.describe 'Admin Accounts' do
 
       it 'fails to remove header' do
         expect { post remove_header_admin_account_path(id: account.id) }
-          .to_not change(Admin::ActionLog.where(action: 'remove_header'), :count)
+          .to_not change { Admin::ActionLog.count_for_action('remove_header') }
 
         expect(response)
           .to have_http_status(403)
@@ -138,7 +138,7 @@ RSpec.describe 'Admin Accounts' do
 
       it 'fails to unblock email' do
         expect { post unblock_email_admin_account_path(id: account.id) }
-          .to_not change(CanonicalEmailBlock.where(reference_account: account), :count)
+          .to_not change { CanonicalEmailBlock.count_for_account(account.id) }
 
         expect(response)
           .to have_http_status(403)
@@ -183,7 +183,7 @@ RSpec.describe 'Admin Accounts' do
   describe 'POST /admin/accounts/:id/unsuspend' do
     let(:account) { Fabricate(:account) }
 
-    before { account.suspend! }
+    before { AccountLifecycle::Availability.suspend!(account) }
 
     context 'when user is not admin' do
       let(:current_user) { Fabricate(:user, role: UserRole.everyone) }
@@ -202,7 +202,7 @@ RSpec.describe 'Admin Accounts' do
   describe 'DELETE /admin/accounts/:id' do
     let(:account) { Fabricate(:account) }
 
-    before { account.suspend! }
+    before { AccountLifecycle::Availability.suspend!(account) }
 
     context 'when user is not admin' do
       let(:current_user) { Fabricate(:user, role: UserRole.everyone) }

@@ -17,99 +17,117 @@ class AccountStatusesFilter
     @params          = params
   end
 
-  def results
-    scope = initial_scope
+  # The ActivityPub outbox needs full statuses. REST can render the selected
+  # rows directly, retaining the same visibility and keyset decisions.
+  def page(...)
+    page_rows(...).map { |row| Status.instantiate(row.to_h).preload_account(account) }
+  end
 
-    scope.merge!(pinned_scope)     if pinned?
-    scope.merge!(only_media_scope) if only_media?
-    scope.merge!(no_replies_scope) if exclude_replies?
-    scope.merge!(no_reblogs_scope) if exclude_reblogs?
-    scope.merge!(hashtag_scope)    if tagged?
+  def page_rows(limit, max_id: nil, min_id: nil, since_id: nil)
+    max = max_id.to_i if max_id.present?
+    after = (min_id.presence || since_id.presence)&.to_i
+    id_range = StatusGraph::Record::ID_RANGE
+    return [] if limit.zero? || (max && max < id_range.begin) || (after && after > id_range.end)
 
-    scope
+    parts, binds = status_filters(include_discarded: false)
+    return [] unless parts
+
+    ascending = min_id.present?
+    parts += [ascending ? :ascending : :descending, :limit]
+    parts << :pin_order if !ascending && pinned? && !(tagged? || only_media? || exclude_replies? || exclude_reblogs?)
+    binds[:limit] = limit
+    if max && id_range.cover?(max)
+      parts << :before
+      binds[:before_id] = max
+    end
+    if after && id_range.cover?(after)
+      parts << :after
+      binds[:after_id] = after
+    end
+
+    query = AccountProfiles::Queries::AccountStatuses.variant(*parts)
+    statuses = Status.read { |db| query.call(db, **binds) }
+    ascending ? statuses.reverse! : statuses
+  end
+
+  # Use the same visibility and blocking rules as the account timeline, but
+  # read only the submitted evidence IDs and make discarded posts eligible.
+  def reportable_status_ids(ids, require_all: false)
+    return [] if ids.empty?
+
+    cast_ids = ids.map { |id| Status.cast_id(id) }
+    parts, binds = status_filters(include_discarded: true)
+    found = if parts && cast_ids.any?
+              Status.read do |db|
+                AccountProfiles::Queries::ReportableAccountStatusIds.variant(*parts).call(db, **binds, ids: cast_ids.compact.uniq)
+              end
+            else
+              []
+            end
+    return found unless require_all
+
+    permitted = found.to_set
+    cast_ids.zip(ids).map do |id, submitted|
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Status with 'id'=#{submitted.inspect}" unless permitted.include?(id)
+
+      id
+    end
   end
 
   private
 
-  def initial_scope
-    return Status.none if account.unavailable?
+  def status_filters(include_discarded:)
+    return if account.unavailable?
+    return if !anonymous? && !author? && blocked?
+
+    parts = []
+    binds = { account_id: account.id }
+    parts << :kept unless include_discarded
 
     if anonymous?
-      account.statuses.distributable_visibility
+      parts << :visibilities
+      binds[:visibilities] = [0, 1]
     elsif author?
-      exclude_direct? ? account.statuses.where(visibility: %i(public unlisted private)) : account.statuses.all # NOTE: #merge! does not work without the #all
-    elsif blocked?
-      Status.none
+      if exclude_direct?
+        parts << :visibilities
+        binds[:visibilities] = [0, 1, 2]
+      end
     else
-      filtered_scope
+      if exclude_direct? && follower?
+        parts << :visibilities
+        binds[:visibilities] = [0, 1, 2]
+      elsif exclude_direct?
+        parts << :visibility_public_or_private_mentioned
+        binds[:viewer_id] = current_account.id
+      elsif follower?
+        parts << :visibility_list_or_mentioned
+        binds[:viewer_id] = current_account.id
+      else
+        parts << :visibility_distributable_or_mentioned
+        binds[:viewer_id] = current_account.id
+      end
+
+      if reblogs_may_occur?
+        parts << :reblog_filter
+        binds[:excluded_domains] = current_account.excluded_from_timeline_domains
+        binds[:excluded_account_ids] = current_account.excluded_from_timeline_account_ids
+      end
     end
-  end
 
-  def filtered_scope
-    scope = account.statuses
+    parts << :pinned if pinned?
+    parts << :media if only_media?
+    parts << :no_replies if exclude_replies?
+    parts << :no_reblogs if exclude_reblogs?
 
-    if exclude_direct? && follower?
-      scope = scope.list_eligible_visibility
-    elsif exclude_direct?
-      scope = account.statuses.left_outer_joins(:mentions)
-      scope.merge!(scope.distributable_visibility.or(scope.where(visibility: :private).where(mentions: { account_id: current_account.id })).group(Status.arel_table[:id]))
-    else
-      scope = account.statuses.left_outer_joins(:mentions)
-      scope.merge!(visibility_scope(scope).or(scope.where(mentions: { account_id: current_account.id })).group(Status.arel_table[:id]))
+    if tagged?
+      tag = Tag.find_normalized(params[:tagged])
+      return unless tag
+
+      parts << :tagged
+      binds[:tag_id] = tag.id
     end
 
-    scope.merge!(filtered_reblogs_scope) if reblogs_may_occur?
-
-    scope
-  end
-
-  def visibility_scope(scope)
-    if follower?
-      scope.list_eligible_visibility
-    else
-      scope.distributable_visibility
-    end
-  end
-
-  def filtered_reblogs_scope
-    scope = Status.left_outer_joins(reblog: :account)
-    scope
-      .where(reblog_of_id: nil)
-      .or(
-        scope
-          # This is basically `Status.not_domain_blocked_by_account(current_account)`
-          # and `Status.not_excluded_by_account(current_account)` but on the
-          # `reblog` association. Unfortunately, there seem to be no clean way
-          # to re-use those scopes in our case.
-          .where(reblog: { accounts: { domain: nil } }).or(scope.where.not(reblog: { accounts: { domain: current_account.excluded_from_timeline_domains } }))
-          .where.not(reblog: { account_id: current_account.excluded_from_timeline_account_ids })
-      )
-  end
-
-  def only_media_scope
-    Status.without_empty_attachments.joins(:media_attachments).merge(account.media_attachments).group(Status.arel_table[:id])
-  end
-
-  def no_replies_scope
-    Status.without_replies
-  end
-
-  def no_reblogs_scope
-    Status.without_reblogs
-  end
-
-  def pinned_scope
-    account.pinned_statuses.group(Status.arel_table[:id], StatusPin.arel_table[:created_at])
-  end
-
-  def hashtag_scope
-    tag = Tag.find_normalized(params[:tagged])
-
-    if tag
-      Status.tagged_with(tag.id)
-    else
-      Status.none
-    end
+    [parts, binds]
   end
 
   def anonymous?

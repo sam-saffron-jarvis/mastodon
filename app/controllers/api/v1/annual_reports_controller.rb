@@ -3,6 +3,8 @@
 class Api::V1::AnnualReportsController < Api::BaseController
   include AsyncRefreshesConcern
 
+  YEAR_TYPE = ActiveModel::Type::Integer.new(limit: 4)
+
   before_action -> { doorkeeper_authorize! :read, :'read:accounts' }, except: [:read, :generate]
   before_action -> { doorkeeper_authorize! :write, :'write:accounts' }, only: [:read, :generate]
   before_action :require_user!
@@ -10,7 +12,7 @@ class Api::V1::AnnualReportsController < Api::BaseController
 
   def index
     with_read_replica do
-      @presenter = AnnualReportsPresenter.new(GeneratedAnnualReport.where(account_id: current_account.id).pending)
+      @presenter = AnnualReportsPresenter.new(GeneratedAnnualReport.pending_for_account(current_account.id))
       @relationships = StatusRelationshipsPresenter.new(@presenter.statuses, current_account.id)
     end
 
@@ -36,7 +38,7 @@ class Api::V1::AnnualReportsController < Api::BaseController
 
   def generate
     return render_empty unless year == AnnualReport.current_campaign
-    return render_empty if GeneratedAnnualReport.exists?(account_id: current_account.id, year: year)
+    return render_empty if GeneratedAnnualReport.available_for?(current_account.id, year)
 
     async_refresh = AsyncRefresh.new(refresh_key)
 
@@ -70,10 +72,12 @@ class Api::V1::AnnualReportsController < Api::BaseController
   end
 
   def year
-    params[:id]&.to_i
+    YEAR_TYPE.serialize(params[:id])
+  rescue ActiveModel::RangeError
+    nil
   end
 
   def set_annual_report
-    @annual_report = GeneratedAnnualReport.find_by!(account_id: current_account.id, year: year)
+    @annual_report = GeneratedAnnualReport.find_owned!(current_account.id, year)
   end
 end

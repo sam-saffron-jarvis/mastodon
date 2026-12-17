@@ -18,7 +18,7 @@ class RelationshipsController < ApplicationController
     @form.save
   rescue ActionController::ParameterMissing
     # Do nothing
-  rescue Mastodon::NotPermittedError, ActiveRecord::RecordNotFound
+  rescue Mastodon::NotPermittedError, Mastodon::Persistence::RecordNotFound
     flash[:alert] = I18n.t('relationships.follow_failure') if action_from_button == 'follow'
   ensure
     redirect_to relationships_path(filter_params)
@@ -27,7 +27,7 @@ class RelationshipsController < ApplicationController
   private
 
   def set_accounts
-    @accounts = RelationshipFilter.new(current_account, filter_params).results.page(params[:page]).per(40)
+    @accounts = RelationshipFilter.new(current_account, filter_params).page(params[:page], limit: 40)
   end
 
   def set_relationships

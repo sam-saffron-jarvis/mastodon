@@ -71,16 +71,16 @@ class AccountsIndex < Chewy::Index
     },
   }
 
-  index_scope ::Account.searchable.includes(:account_stat)
+  index_scope(-> { ::AccountMaintenance.searchable_batches.flat_map { |batch| ::AccountStat.preload_for_accounts(batch) } })
 
   root date_detection: false do
     field(:id, type: 'long')
     field(:following_count, type: 'long')
     field(:followers_count, type: 'long')
-    field(:properties, type: 'keyword', value: ->(account) { account.searchable_properties })
+    field(:properties, type: 'keyword', value: ->(account) { AccountSearch::Document.properties(account) })
     field(:last_status_at, type: 'date', value: ->(account) { clamp_date(account.last_status_at || account.created_at) })
     field(:display_name, type: 'text', analyzer: 'verbatim') { field :edge_ngram, type: 'text', analyzer: 'edge_ngram', search_analyzer: 'verbatim' }
     field(:username, type: 'text', analyzer: 'verbatim', value: ->(account) { [account.username, account.domain].compact.join('@') }) { field :edge_ngram, type: 'text', analyzer: 'edge_ngram', search_analyzer: 'verbatim' }
-    field(:text, type: 'text', analyzer: 'verbatim', value: ->(account) { account.searchable_text }) { field :stemmed, type: 'text', analyzer: 'natural' }
+    field(:text, type: 'text', analyzer: 'verbatim', value: ->(account) { AccountSearch::Document.text(account) }) { field :stemmed, type: 'text', analyzer: 'natural' }
   end
 end

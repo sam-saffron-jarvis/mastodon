@@ -1,0 +1,660 @@
+# frozen_string_literal: true
+
+module NativeApiAuth
+  TOKEN_METHODS = %i(from_bearer_authorization from_access_token_param from_bearer_param).freeze
+  REQUEST_SNAPSHOT = 'mastodon.native_api_auth.snapshot'
+  private_constant :REQUEST_SNAPSHOT
+  TOKEN_BODY = %r{[A-Za-z0-9._~+/-]+=*}
+  TOKEN_PATTERN = /\A#{TOKEN_BODY}\z/
+  HOME_TIMELINE_PATH = '/api/v1/timelines/home'
+  GROUPED_NOTIFICATIONS_PATH = '/api/v2/notifications'
+  # Web client encodeURIComponent output: local shortcode, or UTF-8 bytes
+  # with an optional ASCII keycap base. Never admit encoded path delimiters.
+  CONTEXT_PATH = %r{\A/api/v1/statuses/[0-9]{1,19}/context\z}
+  ACCOUNT_LOOKUP_PATH = '/api/v1/accounts/lookup'
+  ACCOUNT_LOOKUP_QUERY = /\Aacct=((?:@|%40)?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:(?:@|%40)[A-Za-z0-9][A-Za-z0-9.-]*)?)\z/
+  private_constant :ACCOUNT_LOOKUP_PATH, :ACCOUNT_LOOKUP_QUERY
+  ACCOUNT_SAFETY_INDEX_PATHS = { '/api/v1/mutes' => 'api/v1/mutes', '/api/v1/blocks' => 'api/v1/blocks' }.freeze
+  ACCOUNT_SAFETY_INDEX_QUERY = /\A(?:limit=[1-9][0-9]?(?:&(?:max_id|since_id)=[1-9][0-9]{0,18})?|(?:max_id|since_id)=[1-9][0-9]{0,18})\z/
+  FAVOURITES_INDEX_QUERY = /\A(?:limit=[1-9][0-9]?(?:&(?:max_id|min_id|since_id)=[1-9][0-9]{0,18})?|(?:max_id|min_id|since_id)=[1-9][0-9]{0,18})\z/
+  TRENDS_QUERY = /\A(?:limit=[1-9][0-9]?(?:&offset=[1-9][0-9]{0,8})?|offset=[1-9][0-9]{0,8})\z/
+  private_constant :ACCOUNT_SAFETY_INDEX_PATHS, :ACCOUNT_SAFETY_INDEX_QUERY, :FAVOURITES_INDEX_QUERY, :TRENDS_QUERY
+  SEARCH_PATH = '/api/v2/search'
+  SEARCH_TERM = /[A-Za-z0-9_][A-Za-z0-9_.-]{0,255}/
+  SEARCH_TYPE = /(?:accounts|statuses|hashtags)/
+  # Exact web shapes: submit, expand, hashtag picker/settings, and compose.
+  SEARCH_QUERY = /\A(?:
+    q=#{SEARCH_TERM}(?:&type=#{SEARCH_TYPE})?&resolve=(?:true|false)&limit=11 |
+    q=#{SEARCH_TERM}&type=#{SEARCH_TYPE}&limit=10(?:&offset=[0-9]{1,9})? |
+    q=#{SEARCH_TERM}&type=hashtags(?:&limit=[1-9][0-9]?)? |
+    type=hashtags&q=#{SEARCH_TERM}&resolve=false&limit=4&exclude_unreviewed=true
+  )\z/x
+  private_constant :SEARCH_PATH, :SEARCH_TERM, :SEARCH_TYPE, :SEARCH_QUERY
+  ACCOUNT_RELATIONSHIPS_PATH = '/api/v1/accounts/relationships'
+
+  BEARER_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
+  RELATIONSHIP_ID_PARAM = /id(?:\[\]|%5[Bb]%5[Dd])=[1-9][0-9]{0,18}/
+  RELATIONSHIPS_QUERY = /\A(?:#{RELATIONSHIP_ID_PARAM}&)*with_suspended=true(?:&#{RELATIONSHIP_ID_PARAM})*\z/
+  LONG_RELATIONSHIP_ID = /=([1-9][0-9]{18})(?:&|\z)/
+  MAX_RELATIONSHIP_ID = '9223372036854775807'
+
+  FOLLOW_REQUESTS_PATH = '/api/v1/follow_requests'
+  FOLLOW_REQUEST_WRITE_PATH = %r{\A/api/v1/follow_requests/([1-9][0-9]{0,18})/(authorize|reject)\z}
+  private_constant :FOLLOW_REQUEST_WRITE_PATH
+  FOLLOW_REQUESTS_AUTHORIZATION = /\ABearer #{TOKEN_BODY}\z/
+  PUBLIC_TIMELINE_PATH = '/api/v1/timelines/public'
+  STATUS_CREATION_PATH = '/api/v1/statuses'
+  STATUS_DETAIL_PATH = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/(source|history)\z}
+  private_constant :STATUS_DETAIL_PATH
+  TAG_TIMELINE_PATH = %r{\A/api/v1/timelines/tag/[^/.]+\z}
+
+  # Keep model hydration out of middleware: a rejected request only needs
+  # bucket IDs. A miss is a snapshot too. Do not expose row data in inspect.
+  class Snapshot
+    attr_reader :cache
+
+    def initialize(credential, row, cache, path)
+      @credential = credential.dup.freeze
+      @row = row
+      @cache = cache
+      @path = path&.dup&.freeze
+    end
+
+    def id = @row&.token_attributes&.fetch('id')
+    def resource_owner_id = @row&.token_attributes&.fetch('resource_owner_id')
+    def missing? = @row.nil?
+    def matches?(credential) = @credential == credential
+    def matches_path?(path) = @path == path
+    def inspect = '#<NativeApiAuth::Snapshot>'
+    alias to_s inspect
+
+    # The Rack env may be serialized by request/error-reporting tools. Do not
+    # include model attributes, cached data or the credential in that output.
+    def as_json(*) = inspect
+
+    def lookup(status_create: false, lazy_everyone: status_create)
+      Lookup.new(@row, load_application: false, direct: true, status_create: lazy_everyone, fresh_owner: true)
+    end
+  end
+  private_constant :Snapshot
+
+  class Lookup
+    attr_reader :token
+
+    def initialize(row, load_application:, direct:, status_create: false, fresh_owner: false)
+      @row = row
+      @direct = direct
+      @status_create = status_create
+      @fresh_owner = fresh_owner
+      return unless row
+
+      @token = NativeApiAuth.instantiate(Doorkeeper::AccessToken, row.token_attributes)
+      if load_application
+        @token.preload_application(NativeApiAuth.instantiate(Doorkeeper::Application, row.application_attributes))
+      end
+    end
+
+    def owner
+      # Stock caches the token SELECT, not the later owner read. An
+      # interposed account suspension is visible before authorization.
+      return fresh_owner if @fresh_owner
+
+      # Preserve the owner-not-found outcome (including app-only tokens).
+      unless @row.user_attributes
+        raise Mastodon::Persistence::RecordNotFound if @direct
+
+        return User.find(@token.resource_owner_id)
+      end
+
+      RequestOwner.from_row(@row, direct: @direct, lazy_everyone: @status_create)
+    end
+
+    private
+
+    def fresh_owner
+      # A lookup belongs to a single controller token. It may be consulted
+      # more than once across callbacks; retain the first controller read.
+      @owner ||= RequestOwner.fetch(@token.resource_owner_id, lazy_everyone: @status_create)
+    end
+  end
+
+  module_function
+
+  def instantiate(model, attributes)
+    model.instantiate(attributes.except(*model.ignored_columns)) if attributes
+  end
+
+  def status_create_owner_connection?
+    return false if Mastodon::QsqlRuntime.ar_free?
+
+    !DatabaseHelper.replica_enabled? && supported_configuration?
+  end
+
+  def status_create_everyone_role
+    return UserRole.everyone unless status_create_owner_connection?
+
+    pool = ActiveRecord::Base.connection_pool
+    return UserRole.everyone if pool.active_connection&.transaction_open? || ActiveRecord::Base.current_role != :writing || ActiveRecord::Base.current_preventing_writes
+
+    id = UserRole::EVERYONE_ROLE_ID
+    if status_create_direct_writer?
+      row = HomeTimelineDatabase.with { |db| NativeApiAuthQueries::FindEveryone.call(db, id:) }
+      unless row
+        ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
+        row = HomeTimelineDatabase.insert_everyone(id:, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.now.utc.floor(6))
+      end
+      return instantiate(UserRole, row.to_h.stringify_keys)
+    end
+
+    row = pool.with_connection(prevent_permanent_checkout: true) do |connection|
+      begin
+        Qsql.source.with do |db|
+          NativeApiAuthQueries::FindEveryone.call(db, id:) || NativeApiAuthQueries::InsertEveryone.call(
+            db, id:, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.now.utc.floor(6)
+          )
+        end
+      rescue PG::Error => e
+        raise connection.send(:translate_exception_class, e, nil, [])
+      end
+    end
+    instantiate(UserRole, row.to_h.stringify_keys)
+  end
+
+  def status_create_direct_writer?
+    HomeTimelineDatabase.direct_available? && ActiveRecord::Base.current_role == :writing && !ActiveRecord::Base.current_preventing_writes && !ActiveRecord::Base.connection_pool.active_connection?
+  end
+  private_class_method :status_create_direct_writer?
+
+  def supported_configuration?
+    config = Doorkeeper.configuration
+    config.access_token_model == Doorkeeper::AccessToken &&
+      config.application_model == Doorkeeper::Application &&
+      config.access_token_methods == TOKEN_METHODS &&
+      config.token_secret_strategy == Doorkeeper::SecretStoring::Plain &&
+      !config.token_secret_fallback_strategy && !config.refresh_token_enabled? && !config.polymorphic_resource_owner?
+  end
+
+  # The token cache and the request owner lookup share the Rails primary
+  # lease. A role switch may put ApplicationRecord on a different pool.
+  def supported_connection?
+    !Mastodon::QsqlRuntime.ar_free? && ActiveRecord::Base.connection_pool.equal?(ApplicationRecord.connection_pool)
+  end
+
+  def supported_token?(token)
+    token.is_a?(String) && token.ascii_only? && token.bytesize <= 1024 && TOKEN_PATTERN.match?(token)
+  end
+
+  def home_request?(request)
+    request.get? && request.path_info == HOME_TIMELINE_PATH
+  end
+
+  def grouped_notifications_request?(request)
+    request.get? && request.path_info == GROUPED_NOTIFICATIONS_PATH
+  end
+
+  def context_request?(request)
+    request.get? && CONTEXT_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
+  end
+
+  def joined_read?(request)
+    path = request.path_info
+    case path
+    when %r{\A/api/v1/accounts/[1-9]\d{0,18}\z}
+      return false unless canonical_empty_get?(request, path, route_keys: [:id])
+    when '/api/v1/announcements', '/api/v1/lists', '/api/v1/followed_tags', '/api/v1/bookmarks', '/api/v2/notifications/policy'
+      return false unless canonical_empty_get?(request, path)
+    else
+      return false
+    end
+
+    account_relationships_connection?
+  end
+
+  def account_relationships_connection?
+    return false if DatabaseHelper.replica_enabled? || !supported_connection?
+
+    primary_writer? && !ActiveRecord::Base.connection_pool.active_connection&.transaction_open?
+  end
+
+  def primary_writer?
+    ActiveRecord::Base.current_role == :writing && ActiveRecord::Base.current_shard == :default && !ActiveRecord::Base.current_preventing_writes
+  end
+  private_class_method :primary_writer?
+
+  def account_relationships_request?(request)
+    path = request.path_info
+    return false unless path == ACCOUNT_RELATIONSHIPS_PATH && request.get?
+
+    query = request.get_header('QUERY_STRING')
+    # Match only the browser batch, without reparsing arbitrary Rack params or
+    # paying for connection/configuration checks on the ordinary fallback.
+    return false unless query && query.bytesize.between?(68, 1_150) && query.ascii_only? && query.count('&').between?(7, 39) && RELATIONSHIPS_QUERY.match?(query)
+    authorization = request.get_header('HTTP_AUTHORIZATION')
+    return false unless authorization && authorization.bytesize <= 1_031 && authorization.ascii_only? && BEARER_AUTHORIZATION.match?(authorization)
+    return false unless request.get_header('HTTP_COOKIE').to_s.empty?
+    return false if request.get_header('rack.methodoverride.original_method')
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false if original && (original.getbyte(path.bytesize) != '?'.ord || !original.start_with?(path))
+
+    length = request.get_header('CONTENT_LENGTH')
+    return false unless length.nil? || length.empty? || length == '0'
+    return false unless request.get_header('HTTP_TRANSFER_ENCODING').to_s.empty?
+    return false if request.respond_to?(:request_parameters) && request.request_parameters.any?
+
+    query.scan(LONG_RELATIONSHIP_ID) { return false if Regexp.last_match(1) > MAX_RELATIONSHIP_ID } if LONG_RELATIONSHIP_ID.match?(query)
+    true
+  end
+
+  def follow_request_write_request?(request)
+    path = request.get_header('PATH_INFO')
+    return false unless path&.start_with?('/api/v1/follow_requests/') && request.post? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return false unless request.get_header('QUERY_STRING').to_s.empty?
+    return false unless request.get_header('SCRIPT_NAME').to_s.empty? && request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
+
+    match = FOLLOW_REQUEST_WRITE_PATH.match(path)
+    return false unless match
+
+    id = match[1]
+    return false if id.length == 19 && id > '9223372036854775807'
+
+    uri = request.get_header('REQUEST_URI')
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (uri || original) == path && (original.nil? || original == path)
+    return false unless canonical_bodyless_bearer?(request)
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters == { controller: 'api/v1/follow_requests', action: match[2], id: } &&
+      request.request_parameters.empty? && request.query_parameters.empty?
+  end
+
+  def follow_requests_request?(request)
+    return false unless request.path_info == FOLLOW_REQUESTS_PATH && request.get?
+    # Throttle/routing can normalize the path. Admit only the original URL.
+    return false unless request.get_header('ORIGINAL_FULLPATH') == FOLLOW_REQUESTS_PATH && request.script_name.empty?
+    return false if request.get_header('rack.methodoverride.original_method')
+    return false unless request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_COOKIE').to_s.empty?
+
+    length = request.get_header('CONTENT_LENGTH')
+    return false unless (length.nil? || length.empty? || length == '0') && request.get_header('HTTP_TRANSFER_ENCODING').to_s.empty?
+    return false if request.get_header('X-HTTP_AUTHORIZATION') || request.get_header('X_HTTP_AUTHORIZATION') || request.get_header('REDIRECT_X_HTTP_AUTHORIZATION')
+
+    authorization = request.get_header('HTTP_AUTHORIZATION')
+    return false unless authorization && authorization.bytesize <= 1_031 && authorization.ascii_only? && FOLLOW_REQUESTS_AUTHORIZATION.match?(authorization)
+    return false if request.respond_to?(:request_parameters) && (request.request_parameters.any? || request.query_parameters.any?)
+
+    true
+  end
+
+  def buffered_json_body?(request)
+    length = request.get_header('CONTENT_LENGTH')
+    return bodyless_request?(request) if length.nil? || length == '' || length == '0'
+
+    # The browser sends small JSON options. Puma uses a file for decoded
+    # chunked bodies, even after replacing their transfer encoding with a length.
+    # Inspect only the buffered size; Action Dispatch still owns decoding.
+    return false unless length.match?(/\A[1-9][0-9]{0,3}\z/) && length.to_i <= 4096
+    input = request.get_header('rack.input')
+    input.instance_of?(StringIO) && input.size == length.to_i &&
+      request.get_header('CONTENT_TYPE').to_s.match?(/\Aapplication\/json(?:;\s*charset=utf-8)?\z/i)
+  end
+  private_class_method :buffered_json_body?
+
+  def public_timeline_request?(request)
+    request.get? && request.path_info == PUBLIC_TIMELINE_PATH && !DatabaseHelper.replica_enabled?
+  end
+
+  def tag_timeline_request?(request)
+    request.get? && TAG_TIMELINE_PATH.match?(request.path_info) && !DatabaseHelper.replica_enabled?
+  end
+
+  def status_creation_request?(request)
+    request.post? && request.path_info == STATUS_CREATION_PATH && request.get_header('HTTP_AUTHORIZATION').present? &&
+      request.get_header('HTTP_COOKIE').blank? && status_create_owner_connection?
+  end
+
+  def bodyless_request?(request)
+    length = request.get_header('CONTENT_LENGTH')
+    return false unless (length.nil? || length == '' || length == '0') && request.get_header('HTTP_TRANSFER_ENCODING').to_s.empty?
+    return false unless request.get_header('RAW_POST_DATA').to_s.empty?
+
+    # Don't read or rewind arbitrary input to prove it is empty. Puma strips
+    # Transfer-Encoding after decoding, so Content-Length: 0 alone doesn't
+    # distinguish its empty body (NullIO) from a decoded chunked Tempfile.
+    input = request.get_header('rack.input')
+    input.nil? || (input.instance_of?(StringIO) && input.size.zero?) || (defined?(Puma::NullIO) && input.instance_of?(Puma::NullIO))
+  end
+  private_class_method :bodyless_request?
+
+  def account_lookup_request?(request)
+    return false unless request.get_header('PATH_INFO') == ACCOUNT_LOOKUP_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
+    return false unless request.get_header('SCRIPT_NAME').to_s.empty?
+    return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
+
+    query = request.get_header('QUERY_STRING')
+    return false unless query && query.bytesize <= 512 && query.ascii_only? && ACCOUNT_LOOKUP_QUERY.match?(query)
+
+    target = "#{ACCOUNT_LOOKUP_PATH}?#{query}"
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (request.get_header('REQUEST_URI') || original) == target && (original.nil? || original == target)
+    return false unless canonical_bodyless_bearer?(request)
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters == { controller: 'api/v1/accounts/lookup', action: 'show' } &&
+      request.request_parameters.empty? && request.query_parameters == { 'acct' => query.delete_prefix('acct=').gsub('%40', '@') }
+  end
+
+  def account_safety_index_request?(request)
+    controller = ACCOUNT_SAFETY_INDEX_PATHS[request.get_header('PATH_INFO')]
+    return false unless controller
+
+    index_request?(request, controller, ACCOUNT_SAFETY_INDEX_QUERY, 38)
+  end
+
+  def favourites_index_request?(request)
+    index_request?(request, 'api/v1/favourites', FAVOURITES_INDEX_QUERY, 38)
+  end
+
+  def trending_tags_request?(request)
+    index_request?(request, 'api/v1/trends/tags', TRENDS_QUERY, 25)
+  end
+
+  def trending_links_request?(request)
+    index_request?(request, 'api/v1/trends/links', TRENDS_QUERY, 25)
+  end
+
+  # Both throttle and controller must agree on the original request. Only
+  # these four index predicates accept unsigned, unencoded numeric options.
+  def index_request?(request, controller, pattern, max_bytes)
+    path = request.get_header('PATH_INFO')
+    return false unless path == "/#{controller}" && request.get_header('HTTP_AUTHORIZATION') && request.get?
+    return false unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
+
+    query = request.get_header('QUERY_STRING').to_s
+    return false unless query.empty? || (query.bytesize <= max_bytes && query.ascii_only? && pattern.match?(query))
+
+    target = query.empty? ? path : "#{path}?#{query}"
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (request.get_header('REQUEST_URI') || original) == target && (original.nil? || original == target)
+    return false unless canonical_bodyless_bearer?(request)
+
+    options = query.split('&').to_h { |pair| pair.split('=', 2) }
+    return false if options.values.any? { |value| value.to_i >= 2**63 }
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters == { controller:, action: 'index' } &&
+      request.request_parameters.empty? && request.query_parameters == options
+  end
+  private_class_method :index_request?
+
+  def search_request?(request)
+    return false unless request.get_header('PATH_INFO') == SEARCH_PATH && request.get_header('HTTP_AUTHORIZATION') && request.get?
+    return false unless %w(SCRIPT_NAME HTTP_CONTENT_ENCODING CONTENT_ENCODING HTTP_MASTODON_ASYNC_REFRESH_ID).all? { |key| request.get_header(key).to_s.empty? }
+
+    query = request.get_header('QUERY_STRING')
+    return false unless query && query.bytesize <= 384 && query.ascii_only? && SEARCH_QUERY.match?(query)
+
+    target = "#{SEARCH_PATH}?#{query}"
+    original = request.get_header('ORIGINAL_FULLPATH')
+    return false unless (request.get_header('REQUEST_URI') || original) == target && (original.nil? || original == target)
+    return false unless canonical_bodyless_bearer?(request) && !Mastodon::Feature.fasp_enabled?
+    return true unless request.respond_to?(:path_parameters)
+
+    request.path_parameters == { controller: 'api/v2/search', action: 'index' } &&
+      request.request_parameters.empty? && request.query_parameters == query.split('&').to_h { |pair| pair.split('=', 2) }
+  end
+
+  def status_detail_request?(request)
+    path = request.get_header('PATH_INFO')
+    return false unless path&.start_with?('/api/v1/statuses/') && path.end_with?('/source', '/history') && request.get? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return false unless request.get_header('QUERY_STRING').to_s.empty?
+    return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
+
+    match = STATUS_DETAIL_PATH.match(path)
+    return false unless match
+
+    id = match[1]
+    return false if id.size == MAX_RELATIONSHIP_ID.size && id > MAX_RELATIONSHIP_ID
+    return false unless canonical_empty_get?(request, path, route_keys: [:status_id])
+
+    return true unless request.respond_to?(:path_parameters)
+
+    controller = match[2] == 'source' ? 'api/v1/statuses/sources' : 'api/v1/statuses/histories'
+    request.path_parameters == { controller:, action: 'show', status_id: id }
+  end
+
+  def poll_show_request?(request)
+    path = request.get_header('PATH_INFO')
+    return false unless path&.start_with?('/api/v1/polls/') && request.get? && request.get_header('HTTP_AUTHORIZATION') && path.ascii_only?
+    return false unless request.get_header('QUERY_STRING').to_s.empty?
+    return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
+
+    id = path[%r{\A/api/v1/polls/([1-9][0-9]{0,18})\z}, 1]
+    return false unless id && id.to_i < 2**63 && canonical_empty_get?(request, path, route_keys: [:id])
+
+    !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v1/polls', action: 'show', id: }
+  end
+
+  def profile_read_request?(request)
+    path = '/api/v1/profile'
+    return false unless request.get_header('PATH_INFO') == path && request.get_header('HTTP_AUTHORIZATION')
+    return false unless request.get_header('HTTP_CONTENT_ENCODING').to_s.empty? && request.get_header('CONTENT_ENCODING').to_s.empty?
+    return false unless canonical_empty_get?(request, path)
+
+    !request.respond_to?(:path_parameters) || request.path_parameters == { controller: 'api/v1/profiles', action: 'show' }
+  end
+
+  def tag_show_request?(request)
+    path = request.path_info
+    return false unless request.get? && path.start_with?('/api/v1/tags/')
+    return false unless request.get_header('HTTP_AUTHORIZATION')
+
+    name = path[%r{\A/api/v1/tags/([A-Za-z0-9_]{1,100})\z}, 1]
+    return false unless name && Tag::HASHTAG_NAME_RE.match?(name)
+    return false unless canonical_empty_get?(request, path, route_keys: [:id])
+
+    !request.respond_to?(:path_parameters) || request.path_parameters[:id] == name
+  end
+
+  def translation_languages_request?(request)
+    request.get_header('QUERY_STRING').to_s.empty? && request.get_header('HTTP_AUTHORIZATION') &&
+      canonical_empty_get?(request, '/api/v1/instance/translation_languages')
+  end
+
+  def status_pin_request?(request)
+    return false unless request.get_header('HTTP_AUTHORIZATION') && request.post?
+    return false if request.get_header('HTTP_X_QSQL_WRITE') == '1'
+
+    path = request.get_header('PATH_INFO')
+    return false unless path&.ascii_only?
+
+    match = %r{\A/api/v1/statuses/([1-9][0-9]{0,18})/(un)?pin\z}.match(path)
+    return false unless match && match[1].to_i < 2**63
+    return false unless %w(SCRIPT_NAME QUERY_STRING HTTP_CONTENT_ENCODING CONTENT_ENCODING).all? { |key| request.get_header(key).to_s.empty? }
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    uri = request.get_header('REQUEST_URI')
+    return false unless (uri || original) == path && (original.nil? || original == path)
+    return false unless canonical_bodyless_bearer?(request)
+    return true unless request.respond_to?(:path_parameters)
+
+    id = match[1]
+    action = match[2] ? 'destroy' : 'create'
+    request.path_parameters.values_at(:status_id, :action) == [id, action] &&
+      request.request_parameters.empty? && request.query_parameters.empty? && request.parameters['status_id'] == id
+  end
+
+  def canonical_empty_get?(request, path, route_keys: [])
+    return false unless request.path_info == path && request.get? && request.script_name.empty? && request.query_string.empty?
+
+    original = request.get_header('ORIGINAL_FULLPATH')
+    uri = request.get_header('REQUEST_URI')
+    return false unless (uri || original) == path && (original.nil? || original == path)
+    return false unless canonical_bodyless_bearer?(request)
+    return true unless request.respond_to?(:request_parameters)
+
+    request.request_parameters.empty? && request.query_parameters.empty? && (request.path_parameters.keys - (%i(controller action) + route_keys)).empty?
+  end
+
+  def canonical_bodyless_bearer?(request)
+    request.get_header('HTTP_COOKIE').to_s.empty? && bodyless_request?(request) && canonical_bearer_headers?(request)
+  end
+
+  def canonical_json_bearer?(request)
+    return false if request.get_header('CONTENT_LENGTH').to_i.zero? || request.get_header('HTTP_TRANSFER_ENCODING').present?
+    # Action Dispatch caches the raw body when wrapping decoded parameters.
+    return false if !request.respond_to?(:path_parameters) && request.get_header('RAW_POST_DATA').present?
+
+    request.get_header('HTTP_COOKIE').to_s.empty? && buffered_json_body?(request) && canonical_bearer_headers?(request)
+  end
+
+  def canonical_bearer_headers?(request)
+    return false if request.get_header('rack.methodoverride.original_method') || request.get_header('HTTP_X_HTTP_METHOD_OVERRIDE')
+    return false if request.get_header('X-HTTP_AUTHORIZATION') || request.get_header('X_HTTP_AUTHORIZATION') || request.get_header('REDIRECT_X_HTTP_AUTHORIZATION')
+    return false if request.get_header('HTTP_X_QSQL_NATIVE') == '1' || request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
+
+    authorization = request.get_header('HTTP_AUTHORIZATION')
+    authorization.is_a?(String) && authorization.bytesize <= 1_031 && authorization.ascii_only? && BEARER_AUTHORIZATION.match?(authorization)
+  end
+  private_class_method :canonical_bearer_headers?
+
+  def capture_request_token(request, credential, path: nil)
+    return unless snapshot_available?(request)
+
+    cache = ActiveRecord::Base.connection_pool.query_cache
+    return unless cache.enabled?
+
+    # Keep an unsupported source on the existing path. In particular, a
+    # Rails-owned transaction or populated cache can carry a different snapshot.
+    result = HomeTimelineDatabase.read_status_creation do |db|
+      [NativeApiAuthQueries::RequestToken.call(db, token: credential)]
+    end
+    return unless result
+
+    snapshot = Snapshot.new(credential, result.first, cache, path)
+    # A private marker in the original store follows the same cache clear,
+    # disable and eviction rules as the stock lookup. It holds no SQL result.
+    cache.compute_if_absent(snapshot) { snapshot }
+    request.set_header(REQUEST_SNAPSHOT, snapshot)
+    snapshot
+  end
+
+  # A cheap admission check, not a claim on the underlying cache entry.
+  def request_snapshot_present?(request)
+    request.get_header(REQUEST_SNAPSHOT).instance_of?(Snapshot)
+  end
+
+  def request_snapshot(request, path: nil, preserve_cached_rows: false)
+    snapshot = request.get_header(REQUEST_SNAPSHOT)
+    return unless snapshot.instance_of?(Snapshot) && snapshot.matches_path?(path) && snapshot_available?(request, allow_idle_lease: preserve_cached_rows)
+
+    cache = ActiveRecord::Base.connection_pool.query_cache
+    return unless cache.equal?(snapshot.cache) && cache[snapshot].equal?(snapshot)
+
+    # Rack and ActionDispatch don't parse all bodies the same way. Match the
+    # controller's own Doorkeeper extraction (including mixed-source rejection)
+    # before authorizing from the snapshot; the middleware never authenticates.
+    credential = Doorkeeper::OAuth::Token.from_request(request, *TOKEN_METHODS)
+    return unless snapshot.matches?(credential)
+
+    # With no other entries we can discard the marker so later independent
+    # reads may use the direct pool. If there are other cached SELECTs, leave
+    # them intact: suggestions must keep stock's cache view for both lookups.
+    if cache.size == 1
+      cache.clear
+    elsif !preserve_cached_rows
+      return
+    end
+    snapshot
+  end
+
+  def snapshot_available?(request, allow_idle_lease: false)
+    return false if request.get_header('HTTP_COOKIE').present? || DatabaseHelper.replica_enabled?
+    return false unless supported_configuration? && supported_connection? && primary_writer?
+
+    pool = ActiveRecord::Base.connection_pool
+    allow_idle_lease ? !pool.active_connection&.transaction_open? : !pool.active_connection?
+  end
+  private_class_method :snapshot_available?
+
+  def discriminator(token)
+    with_direct_connection { |db| NativeApiAuthQueries::Discriminator.call(db, token:) }
+  end
+
+  def with_direct_connection(&block)
+    if ActiveRecord::Base.connection_pool.active_connection&.transaction_open?
+      Qsql.source.with(&block)
+    else
+      HomeTimelineDatabase.with(&block)
+    end
+  end
+
+  def track_last_use(token, request)
+    # A separately checked-out production handle cannot join a Rails-owned
+    # transaction. Tests and any caller already inside one keep stock effects.
+    if ActiveRecord::Base.connection_pool.active_connection&.transaction_open?
+      return token.update_last_used(request)
+    end
+
+    apply_last_use(token, request) { |**binds| HomeTimelineDatabase.track_last_use(**binds) }
+  end
+
+  def track_guarded_last_use(token, request)
+    return token.update_last_used(request) if DatabaseHelper.replica_enabled? || !supported_configuration? || !supported_connection?
+
+    pool = ActiveRecord::Base.connection_pool
+    return token.update_last_used(request) if pool.active_connection&.transaction_open?
+    return token.update_last_used(request) unless token.persisted? && !token.readonly? && !token.has_changes_to_save? && !token.use_refresh_token?
+
+    # Invalidate the Rails query cache as the stock write would before later
+    # request reads, even when the update uses the direct writer.
+    apply_last_use(token, request, fallback_on_noop: true) do |**binds|
+      binds[:last_used_at] = binds.fetch(:last_used_at).getutc.floor(6)
+      if status_create_direct_writer?
+        ActiveRecord::Base.clear_query_caches_for_current_thread if pool.dirties_query_cache
+        HomeTimelineDatabase.track_last_use(**binds)
+      else
+        pool.with_connection(prevent_permanent_checkout: true) do
+          Qsql.source.with { |db| NativeApiAuthQueries::TrackLastUse.call(db, **binds) }
+        end
+      end
+    end
+  end
+
+  def apply_last_use(token, request, fallback_on_noop: false)
+    token.assign_attributes(last_used_at: Time.now.utc, last_used_ip: request.remote_ip)
+    time_changed = token.will_save_change_to_last_used_at?
+    ip_changed = token.will_save_change_to_last_used_ip?
+    return token.save if fallback_on_noop && !time_changed && !ip_changed
+    return unless time_changed || ip_changed
+
+    ip = token.last_used_ip
+    row = yield(id: token.id, token: token.token, last_used_at: token.last_used_at,
+                last_used_ip: ip && "#{ip}/#{ip.prefix}", time_changed:, ip_changed:)
+    return unless row
+
+    token.changes_applied
+    token.push_to_streaming_api
+  end
+  private_class_method :apply_last_use
+
+  def everyone_role
+    return UserRole.everyone if !Mastodon::QsqlRuntime.ar_free? && ActiveRecord::Base.connection_pool.active_connection&.transaction_open?
+
+    id = UserRole::EVERYONE_ROLE_ID
+    row = HomeTimelineDatabase.with { |db| NativeApiAuthQueries::FindEveryone.call(db, id:) }
+    row ||= HomeTimelineDatabase.insert_everyone(id:, permissions: UserRole::Flags::DEFAULT, position: UserRole::NOBODY_POSITION, now: Time.now.utc)
+    UserRole.instantiate(row.to_h.stringify_keys)
+  end
+
+  def lookup(token, load_application:, direct: false, status_create: false)
+    row = if direct
+            with_direct_connection { |db| NativeApiAuthQueries::Lookup.call(db, token:, load_application:) }
+          else
+            Qsql.source.with(connection_owner: ApplicationRecord) do |db|
+              NativeApiAuthQueries::Lookup.call(db, token:, load_application:)
+            end
+          end
+    Lookup.new(row, load_application:, direct:, status_create:)
+  end
+end

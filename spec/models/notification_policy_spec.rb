@@ -16,7 +16,7 @@ RSpec.describe NotificationPolicy do
       Fabricate(:notification, account: subject.account, activity: Fabricate(:status, account: suspended_sender), filtered: true, type: :mention)
       Fabricate(:notification_request, account: subject.account, from_account: suspended_sender)
 
-      suspended_sender.suspend!
+      AccountLifecycle::Availability.suspend!(suspended_sender)
 
       subject.summarize!
     end
@@ -26,6 +26,47 @@ RSpec.describe NotificationPolicy do
         pending_requests_count: 1,
         pending_notifications_count: 2
       )
+    end
+  end
+
+  describe 'persisting policy changes' do
+    let(:owner) { Fabricate(:account) }
+
+    it 'does not overwrite unrelated fields from another writer or touch a no-op save', :aggregate_failures do
+      policy = NotificationPolicy.create!(account: owner, updated_at: 1.day.ago)
+      stale = NotificationPolicy.find_by(account: owner)
+      original_updated_at = stale.updated_at
+
+      travel_to(1.hour.ago) { policy.update!(for_not_following: :drop) }
+      stale.update!(for_bots: :filter)
+      stale.reload
+
+      expect(stale).to have_attributes(for_not_following: 'drop', for_bots: 'filter')
+      expect(stale.updated_at).to be > original_updated_at
+      expect { stale.update!(for_bots: :filter) }.not_to change { stale.reload.updated_at }
+    end
+
+    it 'leaves the winning policy intact when another creation collides' do
+      losing_policy = NotificationPolicy.new(account: owner, for_bots: :drop)
+      winning_policy = NotificationPolicy.create!(account: owner, for_bots: :filter)
+
+      expect do
+        ApplicationRecord.transaction(requires_new: true) { losing_policy.save! }
+      end.to raise_error(Mastodon::Persistence::RecordNotUnique)
+
+      expect(NotificationPolicy.find_by(account: owner)).to have_attributes(id: winning_policy.id, for_bots: 'filter')
+    end
+
+    it 'rolls back updates with the caller transaction' do
+      policy = NotificationPolicy.create!(account: owner)
+
+      ApplicationRecord.transaction(requires_new: true) do
+        policy.update!(for_bots: :drop)
+        expect(NotificationPolicy.find_by(account: owner).for_bots).to eq('drop')
+        raise ActiveRecord::Rollback
+      end
+
+      expect(policy.reload.for_bots).to eq('accept')
     end
   end
 

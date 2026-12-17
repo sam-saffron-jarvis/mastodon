@@ -52,7 +52,7 @@ RSpec.describe 'Admin Export Domain Blocks' do
 
         expect { confirm_import }
           .to change(DomainBlock, :count).by(3)
-        expect(DomainBlock.pluck(:domain, :severity))
+        expect(DomainBlock.admin_page(100, {}).map { |block| [block.domain, block.severity] })
           .to contain_exactly(['bad.domain', 'silence'], ['worse.domain', 'suspend'], ['reject.media', 'noop'])
         expect(page)
           .to have_text(I18n.t('admin.domain_blocks.created_msg'))
@@ -76,7 +76,7 @@ RSpec.describe 'Admin Export Domain Blocks' do
 
         expect { confirm_import }
           .to change(DomainBlock, :count).by(3)
-        expect(DomainBlock.pluck(:domain, :severity))
+        expect(DomainBlock.admin_page(100, {}).map { |block| [block.domain, block.severity] })
           .to contain_exactly(['bad.domain', 'suspend'], ['worse.domain', 'suspend'], ['reject.media', 'suspend'])
         expect(page)
           .to have_text(I18n.t('admin.domain_blocks.created_msg'))

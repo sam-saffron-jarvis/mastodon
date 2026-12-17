@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class Admin::Metrics::Measure::InstanceStatusesMeasure < Admin::Metrics::Measure::BaseMeasure
-  include Admin::Metrics::Measure::QueryHelper
+  include Admin::Metrics::Measure::InstanceQueryHelper
 
   def self.with_params?
     true
@@ -18,39 +18,12 @@ class Admin::Metrics::Measure::InstanceStatusesMeasure < Admin::Metrics::Measure
   protected
 
   def perform_total_query
-    domain = params[:domain]
-    domain = Instance.by_domain_and_subdomains(params[:domain]).select(:domain) if params[:include_subdomains]
-    Status.joins(:account).merge(Account.where(domain: domain)).count
+    instance_total(AdminMetricQueries::StatusesTotal)
   end
 
-  def perform_previous_total_query
-    nil
-  end
+  def perform_data_query
+    return [] unless @start_at && @end_at
 
-  def sql_array
-    [sql_query_string, { start_at: @start_at, end_at: @end_at, domain: params[:domain], earliest_status_id:, latest_status_id: }]
-  end
-
-  def sql_query_string
-    <<~SQL.squish
-      SELECT axis.*, (
-        WITH new_statuses AS (
-          SELECT statuses.id
-          FROM statuses
-          INNER JOIN accounts ON accounts.id = statuses.account_id
-          WHERE statuses.id BETWEEN :earliest_status_id AND :latest_status_id
-            AND #{account_domain_sql(params[:include_subdomains])}
-            AND date_trunc('day', statuses.created_at)::date = axis.period
-        )
-        SELECT count(*) FROM new_statuses
-      ) AS value
-      FROM (
-        #{generated_series_days}
-      ) AS axis
-    SQL
-  end
-
-  def params
-    @params.permit(:domain, :include_subdomains)
+    instance_days(AdminMetricQueries::StatusesDaily, earliest_status_id:, latest_status_id:)
   end
 end

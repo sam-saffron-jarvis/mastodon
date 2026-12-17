@@ -34,10 +34,7 @@ module Mastodon::CLI
       When the --purge-domain-blocks option is given, also purge matching domain blocks.
     LONG_DESC
     def purge(*domains)
-      domains            = domains.map { |domain| TagManager.instance.normalize_domain(domain) }
-      account_scope      = Account.none
-      domain_block_scope = DomainBlock.none
-      emoji_scope        = CustomEmoji.none
+      domains = domains.map { |domain| TagManager.instance.normalize_domain(domain) }
 
       # Sanity check on command arguments
       if options[:limited_federation_mode] && !domains.empty?
@@ -46,49 +43,41 @@ module Mastodon::CLI
         fail_with_message 'No domain(s) given'
       end
 
-      # Build scopes from command arguments
+      # Choose targets from the command arguments
       if options[:limited_federation_mode]
-        account_scope = Account.remote.where.not(domain: DomainAllow.select(:domain))
-        emoji_scope   = CustomEmoji.remote.where.not(domain: DomainAllow.select(:domain))
+        accounts = AccountDomainPurgeTargets.new(:outside_allowlist)
+        emojis   = EmojiPurgeTargets.outside_allowlist
       else
         # Handle wildcard subdomains
-        subdomain_patterns = domains.filter_map { |domain| "%.#{Account.sanitize_sql_like(domain[2..])}" if domain.start_with?('*.') }
+        subdomain_patterns = domains.filter_map { |domain| "%.#{escape_like(domain[2..])}" if domain.start_with?('*.') }
         domains = domains.filter { |domain| !domain.start_with?('*.') }
         # Handle --include-subdomains
-        subdomain_patterns += domains.map { |domain| "%.#{Account.sanitize_sql_like(domain)}" } if options[:include_subdomains]
-        uri_patterns = (domains.map { |domain| Account.sanitize_sql_like(domain) } + subdomain_patterns).map { |pattern| "https://#{pattern}/%" }
-
-        if options[:purge_domain_blocks]
-          domain_block_scope = DomainBlock.where(domain: domains)
-          domain_block_scope = domain_block_scope.or(DomainBlock.where(DomainBlock.arel_table[:domain].matches_any(subdomain_patterns))) unless subdomain_patterns.empty?
-        end
+        subdomain_patterns += domains.map { |domain| "%.#{escape_like(domain)}" } if options[:include_subdomains]
+        uri_patterns = (domains.map { |domain| escape_like(domain) } + subdomain_patterns).map { |pattern| "https://#{pattern}/%" }
 
         if options[:by_uri]
-          account_scope = Account.remote.where(Account.arel_table[:uri].matches_any(uri_patterns, false, true))
-          emoji_scope   = CustomEmoji.remote.where(CustomEmoji.arel_table[:uri].matches_any(uri_patterns, false, true))
+          accounts = AccountDomainPurgeTargets.new(:uris, uri_patterns: uri_patterns)
+          emojis   = EmojiPurgeTargets.uris(uri_patterns)
         else
-          account_scope = Account.remote.where(domain: domains)
-          account_scope = account_scope.or(Account.remote.where(Account.arel_table[:domain].matches_any(subdomain_patterns))) unless subdomain_patterns.empty?
-          emoji_scope   = CustomEmoji.where(domain: domains)
-          emoji_scope   = emoji_scope.or(CustomEmoji.remote.where(CustomEmoji.arel_table[:uri].matches_any(subdomain_patterns))) unless subdomain_patterns.empty?
+          accounts = AccountDomainPurgeTargets.new(:domains, domains: domains, subdomain_patterns: subdomain_patterns)
+          emojis   = EmojiPurgeTargets.domains(domains, subdomain_patterns)
         end
       end
 
       # Actually perform the deletions
-      processed, = parallelize_with_progress(account_scope) do |account|
+      processed, = parallelize_batches_with_progress(count: accounts.method(:count), batches: accounts.each_batch) do |account|
         DeleteAccountService.new.call(account, reserve_username: false, skip_side_effects: true) unless dry_run?
       end
 
       say("Removed #{processed} accounts#{dry_run_mode_suffix}", :green)
 
-      if options[:purge_domain_blocks]
-        domain_block_count = domain_block_scope.count
-        domain_block_scope.in_batches.destroy_all unless dry_run?
+      if options[:purge_domain_blocks] && !options[:limited_federation_mode]
+        domain_block_count = DomainBlock.purge_matching(domains, subdomain_patterns, dry_run: dry_run?)
         say("Removed #{domain_block_count} domain blocks#{dry_run_mode_suffix}", :green)
       end
 
-      custom_emojis_count = emoji_scope.count
-      emoji_scope.in_batches.destroy_all unless dry_run?
+      custom_emojis_count = emojis.count
+      emojis.each(&:destroy!) unless dry_run?
 
       Instance.refresh unless dry_run?
 
@@ -124,7 +113,7 @@ module Mastodon::CLI
       processed       = Concurrent::AtomicFixnum.new(0)
       failed          = Concurrent::AtomicFixnum.new(0)
       start_at        = Time.now.to_f
-      seed            = start ? [start] : Instance.pluck(:domain)
+      seed            = start ? [start] : Instance.domains
       blocked_domains = /\.?(#{Regexp.union(domain_block_suspended_domains).source})$/
       progress        = create_progress_bar
 
@@ -189,8 +178,12 @@ module Mastodon::CLI
 
     private
 
+    def escape_like(value)
+      value.gsub(/[\\%_]/) { |character| "\\#{character}" }
+    end
+
     def domain_block_suspended_domains
-      DomainBlock.suspend.pluck(:domain)
+      DomainBlock.suspended_domains
     end
 
     def stats_to_summary(stats, processed, failed, start_at)

@@ -6,13 +6,13 @@ class Admin::DomainAllowsController < Admin::BaseController
   def new
     authorize :domain_allow, :create?
 
-    @domain_allow = DomainAllow.new(domain: params[:_domain])
+    @domain_allow = NativeDomainAllow::Candidate.new(domain: params[:_domain])
   end
 
   def create
     authorize :domain_allow, :create?
 
-    @domain_allow = DomainAllow.new(resource_params)
+    @domain_allow = NativeDomainAllow::Candidate.new(resource_params)
 
     if @domain_allow.save
       log_action :create, @domain_allow
@@ -33,7 +33,7 @@ class Admin::DomainAllowsController < Admin::BaseController
   private
 
   def set_domain_allow
-    @domain_allow = DomainAllow.find(params[:id])
+    @domain_allow = NativeDomainAllow.find(params[:id])
   end
 
   def resource_params

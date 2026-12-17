@@ -31,20 +31,31 @@ class AttachmentBatch
   end
 
   def delete
+    raise ArgumentError, "Cannot delete attachments for #{klass}" unless [MediaAttachment, CustomEmoji].include?(klass)
+
     remove_files
-    batch.delete_all
+    if klass == MediaAttachment
+      MediaMaintenance.delete_ids(records.map(&:id))
+    else
+      records.each(&:destroy)
+    end
   end
 
   def clear
+    raise ArgumentError, "Cannot clear attachments for #{klass}" unless [Account, MediaAttachment, PreviewCard].include?(klass)
+
     remove_files
-    batch.update_all(nullified_attributes)
+    if klass == Account
+      attributes = nullified_attributes
+      Account.by_ids(records.map(&:id)).each { |account| account.update(attributes) }
+    elsif klass == MediaAttachment
+      MediaMaintenance.clear_cached_files_for_ids(records.map(&:id))
+    else
+      PreviewCard.clear_cached_images_for_ids(records.map(&:id))
+    end
   end
 
   private
-
-  def batch
-    klass.where(id: records.map(&:id))
-  end
 
   def remove_files
     keys = []

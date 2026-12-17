@@ -32,7 +32,7 @@ class SuspendAccountService < BaseService
     # counterpart to this operation, i.e. you can't then force a remote
     # account to re-follow you, so this part is not reversible.
 
-    Follow.where(account: @account).find_in_batches do |follows|
+    Follow.outgoing_batches(@account.id).each do |follows|
       ActivityPub::DeliveryWorker.push_bulk(follows) do |follow|
         [serialize_payload(follow, ActivityPub::RejectFollowSerializer).to_json, follow.target_account_id, @account.inbox_url]
       end
@@ -52,23 +52,23 @@ class SuspendAccountService < BaseService
   end
 
   def unmerge_from_home_timelines!
-    @account.followers_for_local_distribution.reorder(nil).find_each do |follower|
+    @account.each_local_follower do |follower|
       FeedManager.instance.unmerge_from_home(@account, follower)
     end
   end
 
   def unmerge_from_list_timelines!
-    @account.lists_for_local_distribution.reorder(nil).find_each do |list|
+    @account.lists_for_local_distribution.each do |list|
       FeedManager.instance.unmerge_from_list(@account, list)
     end
   end
 
   def privatize_media_attachments!
-    UpdateMediaAttachmentsPermissionsService.new.call(@account.media_attachments, :private)
+    UpdateMediaAttachmentsPermissionsService.new.call(MediaAttachment.each_for_account(@account.id), :private)
   end
 
   def remove_from_trends!
-    StatusTrend.where(account: @account).delete_all
+    AccountLifecycle.remove_status_trends(@account.id)
   end
 
   def signed_activity_json

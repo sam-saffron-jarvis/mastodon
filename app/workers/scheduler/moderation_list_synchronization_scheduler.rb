@@ -17,20 +17,19 @@ class Scheduler::ModerationListSynchronizationScheduler
   private
 
   def update_lists!
-    ModerationSubscription.all.map do |subscription|
+    ModerationSubscription.for_synchronization.map do |subscription|
       ModerationSubscriptionSyncService.new.call(subscription)
     end.any?
   end
 
   def mail_suggestions!
-    return unless ModerationSuggestion.exists?(state: :new)
+    ids = ModerationSuggestion.new_suggestion_ids
+    return if ids.empty?
 
-    User.those_who_can(:manage_federation).includes(:account).find_each do |user|
-      next unless user.settings['notification_emails.moderation_suggestions']
-
-      AdminMailer.with(recipient: user.account).new_moderation_suggestions.deliver_later
+    StaffNotifications.each_subscriber_id(:manage_federation, 'notification_emails.moderation_suggestions') do |account_id|
+      AdminMailer.with(recipient_id: account_id).new_moderation_suggestions.deliver_later
     end
 
-    ModerationSuggestion.where(state: :new).in_batches.update_all(state: :mailed)
+    ModerationSuggestion.mark_mailed!(ids)
   end
 end

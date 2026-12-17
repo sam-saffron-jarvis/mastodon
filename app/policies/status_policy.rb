@@ -14,7 +14,7 @@ class StatusPolicy < ApplicationPolicy
   end
 
   def quote?
-    show? && !blocking_author? && record.quote_policy_for_account(current_account) != :denied
+    Quotes::Policy.new(current_account, record).quote?
   end
 
   def reblog?
@@ -52,11 +52,7 @@ class StatusPolicy < ApplicationPolicy
   def mention_exists?
     return false if current_account.nil?
 
-    if record.mentions.loaded?
-      record.mentions.any? { |mention| mention.account_id == current_account.id }
-    else
-      record.mentions.exists?(account: current_account)
-    end
+    record.mentions.any? { |mention| mention.account_id == current_account.id }
   end
 
   def author_blocking_domain?
@@ -66,15 +62,11 @@ class StatusPolicy < ApplicationPolicy
   end
 
   def blocking_author?
-    return false if current_account.nil?
-
-    current_account.blocking?(author)
+    current_account&.blocking?(author)
   end
 
   def author_blocking?
-    return false if current_account.nil?
-
-    current_account.blocked_by?(author)
+    current_account&.blocked_by?(author)
   end
 
   def following_author?

@@ -10,7 +10,7 @@ class PushConversationWorker
     timeline_id  = "timeline:direct:#{conversation.account_id}"
 
     redis.publish(timeline_id, { event: :conversation, payload: message }.to_json)
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     true
   end
 end

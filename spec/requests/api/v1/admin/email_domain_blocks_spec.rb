@@ -67,6 +67,18 @@ RSpec.describe 'Email Domain Blocks' do
         end
       end
 
+      context 'with min_id, max_id, since_id, and a limit' do
+        let(:params) do
+          { limit: 2, min_id: email_domain_blocks.first.id, max_id: email_domain_blocks.last.id, since_id: email_domain_blocks.last.id }
+        end
+
+        it 'takes the nearest newer records, returns them newest first, and ignores since_id' do
+          subject
+
+          expect(response.parsed_body.pluck(:id)).to eq(email_domain_blocks.values_at(2, 1).map { |block| block.id.to_s })
+        end
+      end
+
       context 'with max_id param' do
         let(:params) { { max_id: email_domain_blocks[3].id } }
 
@@ -194,7 +206,7 @@ RSpec.describe 'Email Domain Blocks' do
       expect(response.content_type)
         .to start_with('application/json')
       expect(response.parsed_body).to be_empty
-      expect(EmailDomainBlock.find_by(id: email_domain_block.id)).to be_nil
+      expect(EmailDomainBlock.lookup(email_domain_block.id)).to be_nil
     end
 
     context 'when email domain block does not exist' do

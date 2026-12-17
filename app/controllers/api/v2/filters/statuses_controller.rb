@@ -6,7 +6,7 @@ class Api::V2::Filters::StatusesController < Api::BaseController
   before_action :require_user!
 
   before_action :set_status_filters, only: :index
-  before_action :set_status_filter, only: [:show, :destroy]
+  before_action :set_status_filter, only: :show
 
   def index
     render json: @status_filters, each_serializer: REST::FilterStatusSerializer
@@ -17,25 +17,28 @@ class Api::V2::Filters::StatusesController < Api::BaseController
   end
 
   def create
-    @status_filter = current_account.custom_filters.find(params[:filter_id]).statuses.create!(resource_params)
+    @status_filter = filter_repository.create_status_rule!(params[:filter_id], resource_params)
 
     render json: @status_filter, serializer: REST::FilterStatusSerializer
   end
 
   def destroy
-    @status_filter.destroy!
+    filter_repository.destroy_status_rule!(params[:id])
     render_empty
   end
 
   private
 
   def set_status_filters
-    filter = current_account.custom_filters.includes(:statuses).find(params[:filter_id])
-    @status_filters = filter.statuses
+    @status_filters = filter_repository.status_rules(params[:filter_id])
   end
 
   def set_status_filter
-    @status_filter = CustomFilterStatus.includes(:custom_filter).where(custom_filter: { account: current_account }).find(params[:id])
+    @status_filter = filter_repository.status_rule(params[:id])
+  end
+
+  def filter_repository
+    @filter_repository ||= FilterRepository.new(current_account)
   end
 
   def resource_params

@@ -25,7 +25,7 @@ RSpec.describe FetchRemoteStatusService do
       expect { subject }
         .to change(Status, :count).by(1)
 
-      expect(account.statuses.first)
+      expect(Status.latest_for_account(account.id))
         .to be_present
         .and have_attributes(text: 'Lorem ipsum')
     end

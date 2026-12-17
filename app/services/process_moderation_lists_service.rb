@@ -9,49 +9,32 @@ class ProcessModerationListsService < BaseService
 
     @retractions = {}
 
-    ModerationSubscription.order(priority: :desc).each do |subscription|
-      advisories = subscription.advisories.where(action: applicable_actions).to_a
-
-      # TODO: optimize this
-      advisories.delete_if { |advisory| ModerationSubscriptionAdvisory.superseding_advisories(advisory).exists? }
+    ModerationSubscription.for_application.each do |subscription|
+      advisories, conflicting_ids = ModerationSubscriptionAdvisory.for_application(subscription.id, applicable_actions)
 
       # 1. apply automatic suggestions, if possible/needed
       if subscription.apply_automatically
         if subscription.preserve_relationships
-          domains_with_follows = Instance.with_domain_follows(advisories.filter_map { |advisory| advisory.target_key if advisory.target_type == 'domain' && advisory.action == 'reject' }).pluck(:domain)
+          domains_with_follows = Instance.domains_with_follows(advisories.filter_map { |advisory| advisory.target_key if advisory.target_type == 'domain' && advisory.action == 'reject' })
         end
 
         advisories.delete_if do |advisory|
           next false if subscription.preserve_relationships && advisory.target_type == 'domain' && domains_with_follows.include?(advisory.target_key)
-          next false if ModerationSubscriptionAdvisory.conflicting_advisories(advisory).exists?
+          next false if conflicting_ids.include?(advisory.id)
 
           apply_automatic_advisory!(advisory)
         end
       end
 
       # 2. upsert remaining suggestions
-      ModerationSuggestion.upsert_all(
-        advisories.map do |advisory|
-          {
-            target_type: advisory.target_type,
-            target_key: advisory.target_key,
-            action: advisory.action,
-            moderation_subscription_id: subscription.id,
-          }
-        end,
-        unique_by: [:target_type, :target_key, :action]
-      )
+      ModerationSuggestion.refresh_from_advisories!(subscription.id, advisories)
 
       # 3. orphan suggestions
       grouped_target_keys = advisories.group_by { |advisory| [advisory.target_type, advisory.action] }.transform_values { |advisories| advisories.map(&:target_key) }
       ModerationSubscriptionAdvisory::TARGET_TYPES.each do |target_type|
         ModerationSubscriptionAdvisory::ACTIONS.each do |action|
-          subscription
-            .suggestions
-            .where(target_type: target_type)
-            .where(action: action)
-            .where.not(target_key: grouped_target_keys.fetch([target_type, action], []))
-            .update_all(moderation_subscription_id: nil)
+          retained_keys = grouped_target_keys.fetch([target_type, action], [])
+          ModerationSuggestion.orphan_obsolete!(subscription.id, target_type:, action:, retained_keys:)
         end
       end
 
@@ -60,7 +43,7 @@ class ProcessModerationListsService < BaseService
     end
 
     # Cleanup: is it really it?
-    ModerationSuggestion.where(moderation_subscription_id: nil).delete_all
+    ModerationSuggestion.delete_orphans!
 
     # Handle retractions
     handle_retractions!
@@ -69,7 +52,8 @@ class ProcessModerationListsService < BaseService
   private
 
   def collect_retractions!(subscription)
-    DomainAllow.where(moderation_subscription_id: subscription.id).where.not(domain: subscription.advisories.domain_target_type.accept_action.pluck(:target_key)).find_each do |domain_allow|
+    retained_allows, retained_blocks = ModerationSubscriptionAdvisory.retained_domain_keys(subscription.id)
+    NativeDomainAllow.each_managed(subscription.id, retained_allows) do |domain_allow|
       @retractions[domain_allow.domain] = Retraction.new(
         action: 'accept',
         target_type: 'domain',
@@ -78,7 +62,7 @@ class ProcessModerationListsService < BaseService
       )
     end
 
-    DomainBlock.where(moderation_subscription_id: subscription.id).where.not(domain: subscription.advisories.domain_target_type.where(action: ['limit', 'reject']).pluck(:target_key)).find_each do |domain_block|
+    DomainBlock.each_obsolete_rule(subscription.id, retained_blocks) do |domain_block|
       next if domain_block.noop?
 
       action = ModerationSubscription::DOMAIN_BLOCK_SEVERITY_TO_ACTION[domain_block.severity]
@@ -96,27 +80,20 @@ class ProcessModerationListsService < BaseService
     representative = Account.representative
 
     @retractions.each do |domain, attributes|
-      suggestion = ModerationSuggestion.find_by(target_type: attributes[:target_type], target_key: domain, action: attributes[:action])
+      suggestion = ModerationSuggestion.for_target_action(target_type: attributes[:target_type], target_key: domain, action: attributes[:action])
       if suggestion
         # TODO: log
-        domain_block = DomainBlock.find_by(domain: domain)
+        domain_block = DomainBlock.exact_rule(domain)
         domain_block&.update(moderation_subscription_id: suggestion.moderation_subscription_id)
         suggestion.destroy
       elsif attributes[:retract_automatically]
-        domain_block = DomainBlock.find_by(domain: domain)
-        representative.action_logs.create!(action: 'destroy', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
+        domain_block = DomainBlock.exact_rule(domain)
+        Admin::ActionLog.create!(account_id: representative.id, action: 'destroy', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
         UnblockDomainService.new.call(domain_block)
       else
         # TODO: what about if there is another kind of suggestion for the same target?
-        ModerationSuggestion.upsert(
-          {
-            target_type: attributes[:target_type],
-            target_key: domain,
-            action: 'retract',
-            moderation_subscription_id: attributes[:moderation_subscription_id],
-          },
-          unique_by: [:target_type, :target_key, :action]
-        )
+        ModerationSuggestion.suggest_retraction!(target_type: attributes[:target_type], target_key: domain,
+                                                  moderation_subscription_id: attributes[:moderation_subscription_id])
       end
     end
   end
@@ -127,8 +104,8 @@ class ProcessModerationListsService < BaseService
     case [advisory.target_type, advisory.action]
     when ['domain', 'accept']
       # TODO: error handling
-      domain_allow = DomainAllow.create!(domain: advisory.target_key, moderation_subscription_id: advisory.moderation_subscription_id)
-      representative.action_logs.create!(action: 'create', target: domain_allow, moderation_subscription_id: domain_allow.moderation_subscription_id)
+      domain_allow = NativeDomainAllow.create!(domain: advisory.target_key, moderation_subscription_id: advisory.moderation_subscription_id)
+      Admin::ActionLog.create!(account_id: representative.id, action: 'create', target: domain_allow, moderation_subscription_id: domain_allow.moderation_subscription_id)
       true
     when ['domain', 'reject'], ['domain', 'limit']
       existing_domain_block = DomainBlock.rule_for(advisory.target_key)
@@ -160,7 +137,7 @@ class ProcessModerationListsService < BaseService
 
       # TODO: error handling
       domain_block.save!
-      representative.action_logs.create!(action: update ? 'update' : 'create', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
+      Admin::ActionLog.create!(account_id: representative.id, action: update ? 'update' : 'create', target: domain_block, moderation_subscription_id: domain_block.moderation_subscription_id)
       DomainBlockWorker.perform_async(domain_block.id)
       true
     else

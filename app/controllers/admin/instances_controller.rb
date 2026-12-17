@@ -9,18 +9,19 @@ module Admin
 
     def index
       authorize :instance, :index?
+      NativeDomainAllow.preload_for(@instances)
       preload_delivery_failures!
     end
 
     def show
       authorize :instance, :show?
 
-      @instance_moderation_note = @instance.moderation_notes.new
-      @instance_moderation_notes = @instance.moderation_notes.includes(:account).chronological
-      @advisories = ModerationSubscriptionAdvisory.domain_target_type.where(target_key: @instance.domain).by_subscription_priority.to_a
-      @suggestions = ModerationSuggestion.domain_target_type.pending_review.where(target_key: @instance.domain).includes(:moderation_subscription)
+      @instance_moderation_note = InstanceModerationNote.new(domain: @instance.domain)
+      @instance_moderation_notes = InstanceModerationNote.for_domain(@instance.domain)
+      @advisories = ModerationSubscriptionAdvisory.for_review_targets([['domain', @instance.domain]])
+      @suggestions = ModerationSuggestion.pending_for_domain(@instance.domain)
       @time_period = (6.days.ago.to_date..Time.now.utc.to_date)
-      @action_logs = Admin::ActionLogFilter.new(target_domain: @instance.domain).results.limit(LOGS_LIMIT)
+      @action_logs = Admin::ActionLogFilter.new(target_domain: @instance.domain).recent(limit: LOGS_LIMIT)
     end
 
     def destroy
@@ -57,7 +58,7 @@ module Admin
     private
 
     def set_instance
-      @instance = Instance.find_or_initialize_by(domain: normalized_domain)
+      @instance = Instance.for_moderation(normalized_domain)
     end
 
     def normalized_domain
@@ -77,7 +78,7 @@ module Admin
     end
 
     def filtered_instances
-      InstanceFilter.new(limited_federation_mode? ? { allowed: true } : filter_params).results
+      InstanceFilter.new(limited_federation_mode? ? { allowed: true } : filter_params)
     end
 
     def filter_params

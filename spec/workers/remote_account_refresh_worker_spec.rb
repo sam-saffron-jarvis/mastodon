@@ -13,10 +13,23 @@ RSpec.describe RemoteAccountRefreshWorker do
     context 'with a working service' do
       let(:service) { instance_double(ActivityPub::FetchRemoteAccountService, call: true) }
 
-      it 'sends the status to the service' do
-        worker.perform(account.id)
+      it 'passes only the URI to remote fetching without hydrating the account' do
+        id = account.id
+        allow(Account).to receive(:instantiate).and_call_original
+
+        events = capture_notifications('sql.qsql') { worker.perform(id) }
 
         expect(service).to have_received(:call).with(account.uri)
+        expect(events.map { |event| event.payload[:label] }).to eq(['AccountFederation::Queries::RefreshTarget'])
+        expect(Account).not_to have_received(:instantiate)
+      end
+
+      it 'distinguishes an existing remote account with no URI from a missing account' do
+        account.update_column(:uri, nil)
+
+        worker.perform(account.id)
+
+        expect(service).to have_received(:call).with(nil)
       end
 
       it 'returns nil for non-existent record' do

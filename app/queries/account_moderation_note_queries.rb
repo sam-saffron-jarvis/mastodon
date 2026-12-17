@@ -1,0 +1,36 @@
+# frozen_string_literal: true
+
+module AccountModerationNoteQueries
+  extend Qsql::Queries
+
+  COLUMNS = 'id, account_id, target_account_id, content, created_at, updated_at'
+
+  Find = one "SELECT #{COLUMNS} FROM account_moderation_notes WHERE id = :id LIMIT 1"
+
+  ByTargetAccountId = many "SELECT #{COLUMNS} FROM account_moderation_notes WHERE target_account_id = :target_account_id ORDER BY id ASC"
+
+  ForReview = many <<~SQL
+    SELECT to_jsonb(n) AS note, to_jsonb(a) - 'private_key' AS author
+    FROM account_moderation_notes n JOIN accounts a ON a.id = n.account_id
+    WHERE n.target_account_id = :target_account_id ORDER BY n.id ASC
+  SQL
+
+  CountsForTargets = many(<<~SQL).index_by(:target_account_id).skip_if_empty(:target_account_ids)
+    SELECT target_account_id, COUNT(*) AS note_count FROM account_moderation_notes
+    WHERE target_account_id = ANY(:target_account_ids::bigint[]) GROUP BY target_account_id
+  SQL
+
+  Count = value 'SELECT COUNT(*) FROM account_moderation_notes'
+
+  Insert = one <<~SQL
+    INSERT INTO account_moderation_notes (account_id, target_account_id, content, created_at, updated_at)
+    VALUES (:account_id, :target_account_id, :content, :created_at, :updated_at)
+    RETURNING #{COLUMNS}
+  SQL
+
+  Delete = exec 'DELETE FROM account_moderation_notes WHERE id = :id'
+
+  DeleteForTargetAccounts = exec <<~SQL
+    DELETE FROM account_moderation_notes WHERE target_account_id = ANY(:target_account_ids::bigint[])
+  SQL
+end

@@ -22,7 +22,7 @@ RSpec.describe 'invites' do
     end
 
     context 'when invite is expired' do
-      before { invite.update(expires_at: 3.days.ago) }
+      before { invite.expire! }
 
       it 'returns a JSON document with error details' do
         subject

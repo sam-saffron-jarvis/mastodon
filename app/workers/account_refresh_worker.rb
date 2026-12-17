@@ -7,7 +7,7 @@ class AccountRefreshWorker
 
   def perform(account_id, options = {})
     account = Account.find_by(id: account_id)
-    return unless account&.needs_background_refresh?
+    return unless account && AccountRefresh.background_refresh_due?(account)
 
     ResolveAccountService.new.call(account, { request_id: options['request_id'] })
   end

@@ -26,10 +26,79 @@ RSpec.describe '/api/v1/statuses' do
         )
       end
 
+      it 'returns unique kept posts newest first and never reloads the selected bodies' do
+        first = status
+        last = other_status
+        removed = Fabricate(:status)
+        removed.discard!
+        headers
+        expect(Status).not_to receive(:instantiate)
+
+        get '/api/v1/statuses', headers:, params: { id: [first.id, 0, last.id, first.id, removed.id, 2**64, "0#{last.id}"] }
+
+        expect(response.parsed_body.pluck(:id)).to eq([last.id.to_s, first.id.to_s])
+      end
+
+      it 'includes owned and silently granted posts, but not hidden, muted or blocked authors' do
+        own = Fabricate(:status, account: user.account, visibility: :direct)
+        granted = Fabricate(:status, visibility: :direct)
+        Fabricate(:mention, account: user.account, status: granted, silent: true)
+        denied = Fabricate(:status, visibility: :private)
+        silenced = Fabricate(:status, account: Fabricate(:account, silenced: true))
+        muted = Fabricate(:status)
+        user.account.mute!(muted.account)
+        blocked = Fabricate(:status)
+        blocked.account.block!(user.account)
+        ids = [status, own, granted, denied, silenced, muted, blocked].map(&:id)
+
+        get '/api/v1/statuses', headers:, params: { id: ids }
+        expect(response.parsed_body.pluck(:id)).to match_array([status, own, granted].map { |post| post.id.to_s })
+        expect(response.parsed_body.find { |item| item[:id] == granted.id.to_s }[:mentions]).to be_empty
+
+        get '/api/v1/statuses', params: { id: ids }
+        expect(response.parsed_body.pluck(:id)).to match_array([status, muted, blocked].map { |post| post.id.to_s })
+      end
+
+      it 'uses original flags on a boost but does not count a discarded viewer boost' do
+        original = Fabricate(:status)
+        boost = Fabricate(:status, reblog: original)
+        old = Fabricate(:status, account: user.account, reblog: original)
+        StatusFixture.write_row(old, deleted_at: Time.current)
+        Fabricate(:bookmark, account: user.account, status: original)
+        Fabricate(:favourite, account: user.account, status: original)
+
+        get '/api/v1/statuses', headers:, params: { id: [boost.id] }
+
+        flags = { bookmarked: true, favourited: true, reblogged: false }
+        expect(response.parsed_body.sole).to include(**flags, reblog: include(**flags))
+      end
+
+      it 'does not copy a filter on the wrapper onto its original' do
+        boost = Fabricate(:status, reblog: Fabricate(:status))
+        filters = FilterRepository.new(user.account)
+        rule = filters.create!(Filters::Category.new(phrase: 'wrapper', context: %w(home), action: :hide))
+        filters.create_status_rule!(rule.id, status_id: boost.id)
+
+        get '/api/v1/statuses', headers:, params: { id: [boost.id] }
+
+        post = response.parsed_body.sole
+        expect(post[:filtered].sole[:status_matches]).to eq([boost.id.to_s])
+        expect(post[:reblog][:filtered]).to be_empty
+      end
+
+      it 'does not disclose a quoted body outside the requested author set' do
+        quote = Fabricate(:quote, state: :accepted)
+        quote.quoted_status.account.block!(user.account)
+        get '/api/v1/statuses', headers:, params: { id: [quote.status_id] }
+        expect(response.parsed_body.sole.fetch('quote')).to eq('state' => 'unauthorized', 'quoted_status' => nil)
+      end
+
       context 'with too many IDs' do
         before { stub_const 'Api::BaseController::DEFAULT_STATUSES_LIMIT', 2 }
 
         it 'returns error response' do
+          expect(NativeStatusContextQueries::MemberStatuses).not_to receive(:call)
+          expect(StatusGraphQueries::FindStatuses).not_to receive(:call)
           get '/api/v1/statuses', headers: headers, params: { id: [123, 456, 789] }
 
           expect(response)
@@ -62,7 +131,7 @@ RSpec.describe '/api/v1/statuses' do
         let(:status) { Fabricate(:status, text: 'this toot is about that banned word') }
 
         before do
-          user.account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+          FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
         end
 
         it 'returns filter information', :aggregate_failures do
@@ -73,7 +142,7 @@ RSpec.describe '/api/v1/statuses' do
             .to start_with('application/json')
           expect(response.parsed_body[:filtered][0]).to include({
             filter: a_hash_including({
-              id: user.account.custom_filters.first.id.to_s,
+              id: FilterRepository.new(user.account).categories.first.id.to_s,
               title: 'filter1',
               filter_action: 'hide',
             }),
@@ -86,8 +155,8 @@ RSpec.describe '/api/v1/statuses' do
         let(:status) { Fabricate(:status, text: 'hello world') }
 
         before do
-          filter = user.account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide)
-          filter.statuses.create!(status_id: status.id)
+          filter = FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide))
+          FilterRepository.new(user.account).create_status_rule!(filter.id, status_id: status.id)
         end
 
         it 'returns filter information', :aggregate_failures do
@@ -98,7 +167,7 @@ RSpec.describe '/api/v1/statuses' do
             .to start_with('application/json')
           expect(response.parsed_body[:filtered][0]).to include({
             filter: a_hash_including({
-              id: user.account.custom_filters.first.id.to_s,
+              id: FilterRepository.new(user.account).categories.first.id.to_s,
               title: 'filter1',
               filter_action: 'hide',
             }),
@@ -111,7 +180,7 @@ RSpec.describe '/api/v1/statuses' do
         let(:status) { Fabricate(:status, reblog: Fabricate(:status, text: 'this toot is about that banned word')) }
 
         before do
-          user.account.custom_filters.create!(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }])
+          FilterRepository.new(user.account).create!(Filters::Category.new(phrase: 'filter1', context: %w(home), action: :hide, keywords_attributes: [{ keyword: 'banned' }, { keyword: 'irrelevant' }]))
         end
 
         it 'returns filter information', :aggregate_failures do
@@ -122,7 +191,7 @@ RSpec.describe '/api/v1/statuses' do
             .to start_with('application/json')
           expect(response.parsed_body[:reblog][:filtered][0]).to include({
             filter: a_hash_including({
-              id: user.account.custom_filters.first.id.to_s,
+              id: FilterRepository.new(user.account).categories.first.id.to_s,
               title: 'filter1',
               filter_action: 'hide',
             }),
@@ -233,7 +302,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'returns a quote post, as well as rate limit headers', :aggregate_failures do
-          expect { subject }.to change(user.account.statuses, :count).by(1)
+          expect { subject }.to change { Status.kept_count_for_account(user.account.id) }.by(1)
 
           expect(response).to have_http_status(200)
           expect(response.content_type)
@@ -255,7 +324,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'returns an error and does not create a post', :aggregate_failures do
-          expect { subject }.to_not change(user.account.statuses, :count)
+          expect { subject }.to_not change { Status.kept_count_for_account(user.account.id) }
 
           expect(response).to have_http_status(422)
           expect(response.content_type)
@@ -274,7 +343,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'returns a quote post, as well as rate limit headers', :aggregate_failures do
-          expect { subject }.to change(user.account.statuses, :count).by(1)
+          expect { subject }.to change { Status.kept_count_for_account(user.account.id) }.by(1)
 
           expect(response).to have_http_status(200)
           expect(response.content_type)
@@ -296,7 +365,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'returns a quote post, as well as rate limit headers', :aggregate_failures do
-          expect { subject }.to change(user.account.statuses, :count).by(1)
+          expect { subject }.to change { Status.kept_count_for_account(user.account.id) }.by(1)
 
           expect(response).to have_http_status(200)
           expect(response.content_type)
@@ -312,7 +381,7 @@ RSpec.describe '/api/v1/statuses' do
           end
 
           it 'returns an error and does not create a post', :aggregate_failures do
-            expect { subject }.to_not change(user.account.statuses, :count)
+            expect { subject }.to_not change { Status.kept_count_for_account(user.account.id) }
 
             expect(response).to have_http_status(404)
             expect(response.content_type)
@@ -326,7 +395,7 @@ RSpec.describe '/api/v1/statuses' do
           end
 
           it 'returns an error and does not create a post', :aggregate_failures do
-            expect { subject }.to_not change(user.account.statuses, :count)
+            expect { subject }.to_not change { Status.kept_count_for_account(user.account.id) }
 
             expect(response).to have_http_status(404)
             expect(response.content_type)
@@ -427,6 +496,69 @@ RSpec.describe '/api/v1/statuses' do
         end
       end
 
+      context 'when replying to a status' do
+        let(:parent) { Fabricate(:status, visibility: :public) }
+        let(:params) { { status: 'Reply', in_reply_to_id: parent.id } }
+
+        it 'loads the reply target through the typed visibility query', :aggregate_failures do
+          events = capture_notifications('sql.qsql') { subject }
+
+          expect(response).to have_http_status(:ok)
+          expect(response.parsed_body).to include(in_reply_to_id: parent.id.to_s)
+          expect(events.map { |event| event.payload[:label] }).to include('NativeStatusContextQueries::RootStatus')
+        end
+
+        it 'does not create a reply to a private status the viewer cannot see' do
+          StatusFixture.write_row(parent, visibility: :private)
+
+          expect { subject }.not_to change(Status, :count)
+          expect(response).to have_http_status(:not_found)
+        end
+
+        it 'allows a follower to reply to a private parent', :aggregate_failures do
+          StatusFixture.write_row(parent, visibility: :private)
+          user.account.follow!(parent.account)
+
+          subject
+
+          expect(response).to have_http_status(:ok)
+          expect(response.parsed_body).to include(in_reply_to_id: parent.id.to_s)
+          expect(parent.reload.replies_count).to eq(1)
+        end
+
+        it 'lets a mentioned recipient reply to a private mention without forcing distribution', :aggregate_failures do
+          StatusFixture.write_row(parent, visibility: :direct)
+          Fabricate(:mention, status: parent, account: user.account)
+
+          post '/api/v1/statuses', headers: headers, params: params.merge(visibility: :direct)
+
+          expect(response).to have_http_status(:ok)
+          expect(response.parsed_body).to include(in_reply_to_id: parent.id.to_s, visibility: 'direct')
+          expect(parent.reload.replies_count).to eq(0)
+        end
+
+        it 'does not write or charge when the public parent author blocked the viewer', :aggregate_failures do
+          parent.account.block!(user.account)
+
+          expect { subject }.not_to change(Status, :count)
+
+          expect(response).to have_http_status(:not_found)
+          expect(response.parsed_body).to include(error: I18n.t('statuses.errors.in_reply_not_found'))
+          expect(RateLimiter.new(user.account, family: :statuses).to_headers['X-RateLimit-Remaining']).to eq('300')
+          expect(DistributionWorker.jobs).to be_empty
+        end
+
+        it 'does not reply to a discarded parent or leak that it existed', :aggregate_failures do
+          parent.discard!
+
+          expect { subject }.not_to change(Status, :count)
+
+          expect(response).to have_http_status(:not_found)
+          expect(response.parsed_body).to include(error: I18n.t('statuses.errors.in_reply_not_found'))
+          expect(ActivityPub::DistributionWorker.jobs).to be_empty
+        end
+      end
+
       context 'with missing thread' do
         let(:params) { { status: 'Hello world', in_reply_to_id: 0 } }
 
@@ -452,7 +584,7 @@ RSpec.describe '/api/v1/statuses' do
         end
 
         it 'creates a scheduled status' do
-          expect { subject }.to change { account.scheduled_statuses.count }.from(0).to(1)
+          expect { subject }.to change { scheduled_status_count(account) }.from(0).to(1)
         end
 
         context 'when the scheduling time is less than 5 minutes' do
@@ -464,7 +596,25 @@ RSpec.describe '/api/v1/statuses' do
             expect(response).to have_http_status(422)
             expect(response.content_type)
               .to start_with('application/json')
-            expect(account.scheduled_statuses).to be_empty
+            expect(scheduled_status_count(account)).to eq(0)
+          end
+        end
+
+        context 'when antispam silently drops the scheduled status' do
+          let(:params) do
+            { status: 'check https://banned.example now', scheduled_at: 2.hours.from_now,
+              in_reply_to_id: Fabricate(:status).id }
+          end
+
+          before { redis.sadd('antispam:spammy_texts', 'banned.example') }
+
+          it 'SS-WR-03 returns the unsaved scheduled shape without a row', :aggregate_failures do
+            subject
+
+            expect(response).to have_http_status(200)
+            expect(response.parsed_body)
+              .to include('id' => '', 'scheduled_at' => match_api_datetime_format, 'media_attachments' => [])
+            expect(scheduled_status_count(account)).to eq(0)
           end
         end
       end
@@ -498,6 +648,100 @@ RSpec.describe '/api/v1/statuses' do
         )
         expect(Status.find_by(id: status.id)).to be_nil
         expect(RemovalWorker).to have_enqueued_sidekiq_job(status.id, { 'redraft' => true })
+      end
+
+      it 'does not discard an unowned status or enqueue removal', :aggregate_failures do
+        other = Fabricate(:status)
+
+        delete "/api/v1/statuses/#{other.id}", headers: headers
+
+        expect(response).to have_http_status(:not_found)
+        expect(other.reload).not_to be_discarded
+        expect(RemovalWorker).not_to have_enqueued_sidekiq_job
+      end
+
+      it 'propagates discard to existing boosts, but schedules a single original removal', :aggregate_failures do
+        boost = ReblogService.new.call(Fabricate(:account), status)
+        Fabricate(:status_pin, status:, account: user.account)
+        subject
+
+        expect(response).to have_http_status(:ok)
+        expect(Status.find_including_discarded!(boost.id)).to be_discarded
+        expect(StatusPins.for_status(status.id)).to be_nil
+        expect(RemovalWorker).to have_enqueued_sidekiq_job(status.id, { 'redraft' => true }).once
+        expect(RemovalWorker).not_to have_enqueued_sidekiq_job(boost.id)
+
+        delete "/api/v1/statuses/#{status.id}", headers: headers
+
+        expect(response).to have_http_status(:not_found)
+        expect(RemovalWorker).to have_enqueued_sidekiq_job(status.id, { 'redraft' => true }).once
+      end
+
+      it 'does not discard, unpin, or enqueue when the caller rolls back', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+        token
+        boost = ReblogService.new.call(Fabricate(:account), status)
+        pin = Fabricate(:status_pin, status:, account: user.account)
+
+        ApplicationRecord.transaction do
+          subject
+
+          expect(response).to have_http_status(:ok)
+          expect(Status.find_including_discarded!(status.id)).to be_discarded
+          expect(Status.find_including_discarded!(boost.id)).to be_discarded
+          expect(StatusPins.for_status(status.id)).to be_nil
+          expect(RemovalWorker).not_to have_enqueued_sidekiq_job
+          raise ActiveRecord::Rollback
+        end
+
+        expect(Status.find(status.id)).not_to be_discarded
+        expect(Status.find(boost.id)).not_to be_discarded
+        expect(StatusPins.for_status(status.id)).to have_attributes(id: pin.id)
+        expect(RemovalWorker).not_to have_enqueued_sidekiq_job
+      end
+
+      it 'does not enqueue or replay DELETE when its COMMIT reply is lost', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+        token.update!(last_used_at: Time.current)
+        boost = ReblogService.new.call(Fabricate(:account), status)
+        Fabricate(:status_pin, status:, account: user.account)
+        discard = Posting::Queries::MarkDiscarded
+        expect(discard).to receive(:call).once.and_wrap_original do |write, db, **binds|
+          write.call(db, **binds).tap do
+            connection = ApplicationRecord.connection_pool.active_connection
+            allow(connection).to receive(:commit_db_transaction).and_wrap_original do |commit|
+              commit.call
+              raise ActiveRecord::ConnectionFailed, 'lost status delete COMMIT reply'
+            end
+          end
+        end
+
+        expect { subject }.to raise_error(ActiveRecord::ConnectionFailed, 'lost status delete COMMIT reply')
+        expect(Status.find_including_discarded!(status.id)).to be_discarded
+        expect(Status.find_including_discarded!(boost.id)).to be_discarded
+        expect(StatusPins.for_status(status.id)).to be_nil
+        expect(RemovalWorker).not_to have_enqueued_sidekiq_job
+      end
+
+      it 'does not discard a second time if another deletion wins after the owner read', :clean_committed_records, use_transactional_tests: false, aggregate_failures: true do
+        token.update!(last_used_at: Time.current)
+        persisted_status = status
+        caller = Thread.current
+        winner_finished = false
+        allow(Posting::Queries::LockForDiscard).to receive(:call).and_wrap_original do |lock, db, **binds|
+          if Thread.current.equal?(caller) && !winner_finished && binds[:id] == persisted_status.id
+            winner_finished = true
+            on_separate_database_connection(ApplicationRecord) do
+              Posting::Delete.call(Status.find(persisted_status.id), redraft: false)
+            end
+          end
+          lock.call(db, **binds)
+        end
+
+        subject
+
+        expect(winner_finished).to be(true)
+        expect(response).to have_http_status(:not_found)
+        expect(RemovalWorker).to have_enqueued_sidekiq_job(persisted_status.id, { 'redraft' => false }).once
+        expect(RemovalWorker).not_to have_enqueued_sidekiq_job(persisted_status.id, { 'redraft' => true })
       end
 
       context 'when called with truthy delete_media' do
@@ -535,6 +779,28 @@ RSpec.describe '/api/v1/statuses' do
         expect(response.content_type)
           .to start_with('application/json')
         expect(status.reload.text).to eq 'I am updated'
+      end
+
+      it 'cannot edit another owner’s status or create its versions', :aggregate_failures do
+        other = Fabricate(:status, text: 'Original')
+
+        put "/api/v1/statuses/#{other.id}", headers: headers, params: params
+
+        expect(response).to have_http_status(:not_found)
+        expect(other.reload).to have_attributes(text: 'Original', edited_at: nil)
+        expect(other.edits).to be_empty
+        expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job
+      end
+
+      it 'does not add versions or distribute a no-op edit', :aggregate_failures do
+        status.assign_attributes(text: 'Unchanged', language: 'en', ordered_media_attachment_ids: [])
+        Posting::Revision.commit!(status)
+
+        put "/api/v1/statuses/#{status.id}", headers: headers, params: { status: 'Unchanged', language: 'en' }
+
+        expect(response).to have_http_status(:ok)
+        expect(status.reload.edits).to be_empty
+        expect(ActivityPub::StatusUpdateDistributionWorker).not_to have_enqueued_sidekiq_job
       end
 
       context 'when updating only the quote policy' do

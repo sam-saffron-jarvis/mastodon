@@ -31,7 +31,7 @@ RSpec.describe ActivityPub::Activity::Flag do
       end
 
       it 'creates a report' do
-        report = Report.find_by(account: sender, target_account: flagged)
+        report = Report.first_filed_against(sender.id, flagged.id)
 
         expect(report).to_not be_nil
         expect(report.comment).to eq 'Boo!!'
@@ -62,7 +62,7 @@ RSpec.describe ActivityPub::Activity::Flag do
       end
 
       it 'creates a report but with a truncated comment' do
-        report = Report.find_by(account: sender, target_account: flagged)
+        report = Report.first_filed_against(sender.id, flagged.id)
 
         expect(report)
           .to be_present
@@ -81,7 +81,7 @@ RSpec.describe ActivityPub::Activity::Flag do
       end
 
       it 'creates a report with no attached status' do
-        report = Report.find_by(account: sender, target_account: flagged)
+        report = Report.first_filed_against(sender.id, flagged.id)
 
         expect(report).to_not be_nil
         expect(report.comment).to eq 'Boo!!'
@@ -99,7 +99,7 @@ RSpec.describe ActivityPub::Activity::Flag do
       end
 
       it 'creates a report with the attached status' do
-        report = Report.find_by(account: sender, target_account: flagged)
+        report = Report.first_filed_against(sender.id, flagged.id)
 
         expect(report).to_not be_nil
         expect(report.comment).to eq 'Boo!!'
@@ -112,12 +112,12 @@ RSpec.describe ActivityPub::Activity::Flag do
       let(:mentioned) { Fabricate(:account, domain: 'example.com', uri: 'http://example.com/users/account') }
 
       before do
-        status.mentions.create(account: mentioned)
+        status.build_mention(account: mentioned).save!
         subject.perform
       end
 
       it 'creates a report with the attached status' do
-        report = Report.find_by(account: sender, target_account: flagged)
+        report = Report.first_filed_against(sender.id, flagged.id)
 
         expect(report).to_not be_nil
         expect(report.comment).to eq 'Boo!!'
@@ -130,12 +130,12 @@ RSpec.describe ActivityPub::Activity::Flag do
       let(:mentioned) { Fabricate(:account) }
 
       before do
-        status.mentions.create(account: mentioned)
+        status.build_mention(account: mentioned).save!
         subject.perform
       end
 
       it 'creates a report with no attached status' do
-        report = Report.find_by(account: sender, target_account: flagged)
+        report = Report.first_filed_against(sender.id, flagged.id)
 
         expect(report).to_not be_nil
         expect(report.comment).to eq 'Boo!!'
@@ -162,11 +162,11 @@ RSpec.describe ActivityPub::Activity::Flag do
       it 'creates a report with an attached collection' do
         subject.perform
 
-        report = Report.find_by(account: sender, target_account: flagged)
+        report = Report.first_filed_against(sender.id, flagged.id)
 
         expect(report).to_not be_nil
         expect(report.comment).to eq 'Boo!!'
-        expect(report.collections).to contain_exactly(collection)
+        expect(report.reported_collections).to contain_exactly(collection)
       end
     end
 
@@ -191,7 +191,7 @@ RSpec.describe ActivityPub::Activity::Flag do
       end
 
       it 'creates a report with no attached status' do
-        report = Report.find_by(account: sender, target_account: flagged)
+        report = Report.first_filed_against(sender.id, flagged.id)
 
         expect(report).to_not be_nil
         expect(report.comment).to eq 'Boo!!'
@@ -210,7 +210,7 @@ RSpec.describe ActivityPub::Activity::Flag do
     end
 
     it 'creates a report' do
-      report = Report.find_by(account: sender, target_account: flagged)
+      report = Report.first_filed_against(sender.id, flagged.id)
 
       expect(report).to_not be_nil
       expect(report.comment).to eq 'Boo!!'

@@ -20,14 +20,14 @@ class Scheduler::AutoCloseRegistrationsScheduler
   private
 
   def active_moderators?
-    User.those_who_can(:manage_reports).exists?(current_sign_in_at: OPEN_REGISTRATIONS_MODERATOR_THRESHOLD.ago...)
+    StaffNotifications.active_moderator?(since: OPEN_REGISTRATIONS_MODERATOR_THRESHOLD.ago)
   end
 
   def switch_to_approval_mode!
     Setting.registrations_mode = 'approved'
 
-    User.those_who_can(:manage_settings).includes(:account).find_each do |user|
-      AdminMailer.with(recipient: user.account).auto_close_registrations.deliver_later
+    StaffNotifications.each_account_id(:manage_settings) do |account_id|
+      AdminMailer.with(recipient_id: account_id).auto_close_registrations.deliver_later
     end
   end
 end

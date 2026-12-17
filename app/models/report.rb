@@ -21,98 +21,486 @@
 #  target_account_id          :bigint(8)        not null
 #
 
-class Report < ApplicationRecord
-  include Paginable
-  include RateLimitable
+class Report
+  include ActiveModel::Model
+  include ActiveModel::Attributes
+  include PlainModelAssociations
 
   COMMENT_SIZE_LIMIT = 1_000
 
-  rate_limit by: :account, family: :reports
+  INSERT_LABEL = 'ReportQueries::Insert'.freeze
+  DELETE_LABEL = 'ReportQueries::Delete'.freeze
+  TOUCH_LABEL = 'ReportQueries::Touch'.freeze
 
-  belongs_to :account
-  belongs_to :application, class_name: 'Doorkeeper::Application', optional: true
+  UNCHANGED = Object.new.freeze
+  private_constant :UNCHANGED
 
-  with_options class_name: 'Account' do
-    belongs_to :target_account
-    belongs_to :action_taken_by_account, optional: true
-    belongs_to :assigned_account, optional: true
+  CATEGORIES = {
+    'other' => 0,
+    'spam' => 1_000,
+    'legal' => 1_500,
+    'violation' => 2_000,
+  }.freeze
+
+  class ArrayType < ActiveModel::Type::Value
+    def cast(value)
+      return nil if value.nil?
+      return value.map(&:to_i) if value.is_a?(Array)
+
+      str = value.to_s
+      items = if str.start_with?('{') && str.end_with?('}')
+                PG::TextDecoder::Array.new.decode(str)
+              else
+                str.split(',').map(&:strip).reject(&:empty?)
+              end
+      items.map(&:to_i)
+    rescue StandardError
+      []
+    end
+
+    def serialize(value)
+      value
+    end
   end
 
-  has_many :collection_reports, dependent: :delete_all
-  has_many :collections, through: :collection_reports
-  has_many :notes, class_name: 'ReportNote', inverse_of: :report, dependent: :destroy
-  has_many :notifications, as: :activity, dependent: :destroy
-
-  scope :unresolved, -> { where(action_taken_at: nil) }
-  scope :resolved,   -> { where.not(action_taken_at: nil) }
-  scope :with_accounts, -> { includes([:account, :target_account, :action_taken_by_account, :assigned_account].index_with([:account_stat, { user: [:invite_request, :invite, :ips] }])) }
-
-  # A report is considered local if the reporter is local
-  delegate :local?, to: :account
+  attribute :id, :integer, limit: 8
+  attribute :action_taken_at, ActiveModel::Type::DateTime.new
+  attribute :category, :integer, default: 0
+  attribute :comment, :string, default: ''
+  attribute :forwarded, :boolean
+  attribute :rule_ids, ArrayType.new
+  attribute :status_ids, ArrayType.new, default: -> { [] }
+  attribute :uri, :string
+  attribute :created_at, ActiveModel::Type::DateTime.new
+  attribute :updated_at, ActiveModel::Type::DateTime.new
+  attribute :account_id, :integer, limit: 8
+  attribute :action_taken_by_account_id, :integer, limit: 8
+  attribute :application_id, :integer, limit: 8
+  attribute :assigned_account_id, :integer, limit: 8
+  attribute :target_account_id, :integer, limit: 8
 
   validates :comment, length: { maximum: COMMENT_SIZE_LIMIT }, if: :local?
-  validates :rule_ids, absence: true, if: -> { (category_changed? || rule_ids_changed?) && !violation? }
+  validate :validate_rule_ids_absence
+  validate :validate_rule_ids
 
-  validate :validate_rule_ids, if: -> { (category_changed? || rule_ids_changed?) && violation? }
+  class << self
+    def i18n_scope = :activerecord
 
-  # entries here need to be kept in sync with the front-end:
-  # - app/javascript/mastodon/features/notifications/components/report.jsx
-  # - app/javascript/mastodon/features/report/category.jsx
-  # - app/javascript/mastodon/components/admin/ReportReasonSelector.jsx
-  enum :category, {
-    other: 0,
-    spam: 1_000,
-    legal: 1_500,
-    violation: 2_000,
-  }
+    def categories
+      CATEGORIES
+    end
 
-  before_validation :set_uri, on: :create
+    def instantiate(attributes)
+      attrs = attributes.to_h.stringify_keys
+      collection_ids = attrs.delete('collection_ids')
+      record = new(attrs.slice(*attribute_names))
+      record.instance_variable_set(:@collection_ids_cache, collection_ids) if collection_ids
+      record.send(:mark_persisted!)
+      record
+    end
 
-  after_create_commit :trigger_create_webhooks
-  after_update_commit :trigger_update_webhooks
+    def from_row(row)
+      h = row.to_h.transform_keys(&:to_s)
+      h['rule_ids'] = h['rule_ids'] ? Array(h['rule_ids']).map(&:to_i) : nil
+      h['status_ids'] = Array(h['status_ids']).map(&:to_i)
+      instantiate(h)
+    end
+
+    def read
+      Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
+    end
+
+    def write(label)
+      if Mastodon::QsqlRuntime.ar_free?
+        Qsql.source.with(connection_owner: ApplicationRecord, allowed_writes: [label]) { |db| yield db }
+      else
+        Qsql.source.with(connection_owner: ApplicationRecord) { |db| yield db }
+      end
+    end
+
+    def find(id)
+      lookup(id) || raise(Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}")
+    end
+
+    def lookup(id)
+      return if id.nil?
+
+      row = read { |db| ReportQueries::Find.call(db, id:) }
+      row && from_row(row)
+    end
+
+    def filed_by_account(account_id)
+      read { |db| ReportQueries::FiledBy.call(db, account_id:) }.map { |row| from_row(row) }
+    end
+
+    def each_filed_by(account_id)
+      return enum_for(__method__, account_id) unless block_given?
+
+      after_id = nil
+      loop do
+        query = ReportQueries::FiledForPurge
+        binds = { account_id:, limit: 1_000 }
+        if after_id
+          query = query.variant(:after)
+          binds[:after_id] = after_id
+        end
+        rows = read { |db| query.call(db, **binds) }
+        rows.each { |row| yield from_row(row) }
+        break if rows.size < binds[:limit]
+
+        after_id = rows.last.id
+      end
+    end
+
+    def targeting_account(account_id)
+      read { |db| ReportQueries::Targeting.call(db, account_id:) }.map { |row| from_row(row) }
+    end
+
+    def filed_count(account_id)
+      read { |db| ReportQueries::CountFiled.call(db, account_id:) }
+    end
+
+    def targeting_count(account_id)
+      read { |db| ReportQueries::CountTargeting.call(db, account_id:) }
+    end
+
+    def open_for_target(target_account_id)
+      read { |db| ReportQueries::OpenForTarget.call(db, target_account_id:) }.map { |row| from_row(row) }
+    end
+
+    def already_reported?(reporter_id:, target_account_id:)
+      read { |db| ReportQueries::AlreadyReported.call(db, reporter_id:, target_account_id:) }
+    end
+
+    def open_evidence?(target_account_id:, status_id:)
+      read { |db| ReportQueries::HasOpenEvidence.call(db, target_account_id:, status_id:) }
+    end
+
+    def retains_status_evidence?(target_account_id:, status_id:)
+      read { |db| ReportQueries::HasRetainedStatusEvidence.call(db, target_account_id:, status_id:, warning_status_id: status_id.to_s) }
+    end
+
+    def open_evidence_ids(target_account_id)
+      read { |db| ReportQueries::OpenEvidenceIds.call(db, target_account_id:) }
+    end
+
+    def first_filed_against(reporter_id, target_account_id)
+      row = read { |db| ReportQueries::FirstFiledAgainst.call(db, reporter_id:, target_account_id:) }
+      row && from_row(row)
+    end
+
+    def create(attributes = {})
+      record = new(attributes)
+      record.save
+      record
+    end
+
+    def create!(attributes = {})
+      record = new(attributes)
+      record.save!
+      record
+    end
+
+    def last
+      row = read { |db| ReportQueries::Last.call(db) }
+      row && from_row(row)
+    end
+
+    def count
+      read { |db| ReportQueries::Count.call(db) }
+    end
+
+    def owned_collection_ids(account_id, ids, require_all: false)
+      return [] if ids.empty?
+
+      cast_ids = ids.map { |id| ::Collection.cast_id(id) }
+      found = read { |db| ReportQueries::OwnedCollectionIds.call(db, account_id:, ids: cast_ids.compact.uniq) }
+      return found unless require_all
+
+      permitted = found.to_set
+      cast_ids.zip(ids).map do |id, submitted|
+        raise Mastodon::Persistence::RecordNotFound, "Couldn't find Collection with 'id'=#{submitted.inspect}" unless permitted.include?(id)
+
+        id
+      end
+    end
+
+    def touch(id)
+      return if id.nil?
+
+      write(TOUCH_LABEL) { |db| ReportQueries::Touch.call(db, id: id.to_i, updated_at: Time.now.utc) }
+    end
+  end
+
+  def initialize(attributes = nil)
+    @new_record = true
+    @destroyed = false
+    @category_changed = true
+    @rule_ids_changed = true
+    @collection_ids_cache = nil
+    @pending_collection_ids = nil
+    super(attributes || {})
+  end
+
+  def new_record? = @new_record == true
+  def persisted? = !new_record? && !destroyed?
+  def destroyed? = @destroyed == true
+
+  def [](attribute)
+    @attributes.fetch_value(attribute.to_s)
+  end
+
+  def []=(attribute, value)
+    _write_attribute(attribute.to_s, value)
+  end
+
+  def category
+    CATEGORIES.key(self[:category].to_i) || 'other'
+  end
+
+  def category=(value)
+    new_value = normalize_category_value(value)
+    changed = new_record? || self[:category].to_i != new_value
+    self[:category] = new_value
+    @category_changed = true if changed
+  end
+
+  CATEGORIES.each_key do |name|
+    define_method(:"#{name}?") { category == name }
+  end
+
+  def category_changed?
+    @category_changed == true
+  end
+
+  def rule_ids=(value)
+    cast = value.nil? ? [] : Array(value).map(&:to_i)
+    old = self[:rule_ids]
+    @rule_ids_changed = true if old.nil? || old != cast || new_record?
+    self[:rule_ids] = value.nil? ? nil : cast
+  end
+
+  def rule_ids_changed?
+    @rule_ids_changed == true
+  end
+
+  def status_ids=(value)
+    self[:status_ids] = value.nil? ? [] : Array(value).map(&:to_i)
+  end
+
+  def forwarded?
+    forwarded == true
+  end
+
+  def local?
+    account&.local? || false
+  end
+
+  def preload_review_accounts(accounts)
+    @account = accounts[account_id]
+    preload_target_account(accounts[target_account_id])
+    @assigned_account = accounts[assigned_account_id]
+    @action_taken_by_account = accounts[action_taken_by_account_id]
+    self
+  end
+
+  def preload_target_account(record)
+    @target_account = record
+    self
+  end
+
+  def account
+    return @account if defined?(@account) && @account&.id == account_id
+
+    @account = account_id && Account.find_by(id: account_id)
+  end
+
+  def account=(value)
+    remember_association(:account, value)
+    @account = value
+    self.account_id = value&.id
+  end
+
+  def target_account
+    return @target_account if defined?(@target_account) && @target_account&.id == target_account_id
+
+    @target_account = target_account_id && Account.find_by(id: target_account_id)
+  end
+
+  def target_account=(value)
+    remember_association(:target_account, value)
+    preload_target_account(value)
+    self.target_account_id = value&.id
+  end
+
+  def action_taken_by_account
+    return @action_taken_by_account if defined?(@action_taken_by_account) && @action_taken_by_account&.id == action_taken_by_account_id
+
+    @action_taken_by_account = action_taken_by_account_id && Account.find_by(id: action_taken_by_account_id)
+  end
+
+  def action_taken_by_account=(value)
+    remember_association(:action_taken_by_account, value)
+    @action_taken_by_account = value
+    self.action_taken_by_account_id = value&.id
+  end
+
+  def assigned_account
+    return @assigned_account if defined?(@assigned_account) && @assigned_account&.id == assigned_account_id
+
+    @assigned_account = assigned_account_id && Account.find_by(id: assigned_account_id)
+  end
+
+  def assigned_account=(value)
+    remember_association(:assigned_account, value)
+    @assigned_account = value
+    self.assigned_account_id = value&.id
+  end
+
+  def application
+    return @application if defined?(@application) && @application&.id == application_id
+
+    @application = application_id && Doorkeeper::Application.find_by(id: application_id)
+  end
+
+  def application=(value)
+    remember_association(:application, value)
+    @application = value
+    self.application_id = value&.id
+  end
+
+  def reported_collections
+    rows = if new_record?
+             self.class.read { |db| FeaturedCollections::Queries::CollectionsByIds.call(db, ids: Array(@pending_collection_ids)) }
+           else
+             self.class.read { |db| ReportQueries::ReportedCollections.call(db, report_id: id) }
+           end
+    rows.map { |row| ::Collection.instantiate(row.to_h) }
+  end
+
+  def add_collection_evidence!(ids)
+    change_collection_evidence! do |links|
+      CollectionReport.insert_evidence(id, ids - links.map(&:collection_id))
+    end
+  end
+
+  def remove_collection_evidence!(ids)
+    removed = ids.to_set
+    change_collection_evidence! do |links|
+      CollectionReport.delete_evidence(id, links.filter_map { |link| link.id if removed.include?(link.collection_id) })
+    end
+  end
+
+  def collection_ids
+    return @collection_ids_cache if @collection_ids_cache
+    return Array(@pending_collection_ids) if new_record?
+
+    CollectionReport.evidence_links(id).map(&:collection_id)
+  end
+
+  def collection_ids=(value)
+    ids = Array(value).flatten.compact.map(&:to_i)
+    @collection_ids_cache = nil
+    if persisted?
+      allowed = self.class.read { |db| FeaturedCollections::Queries::CollectionsByIds.call(db, ids:) }.map(&:id)
+      links = CollectionReport.evidence_links(id)
+      CollectionReport.delete_evidence(id, links.filter_map { |link| link.id unless allowed.include?(link.collection_id) })
+      CollectionReport.insert_evidence(id, (ids.uniq & allowed).difference(links.map(&:collection_id)))
+    else
+      @pending_collection_ids = ids
+    end
+  end
+
+  def attach_collection_evidence!(collection_id)
+    @collection_ids_cache = nil
+    if persisted?
+      CollectionReport.attach!(report_id: id, collection_id:)
+    else
+      @pending_collection_ids = (Array(@pending_collection_ids) + [collection_id]).uniq
+    end
+  end
 
   def object_type
     :flag
   end
 
   def statuses
-    Status.with_discarded.where(id: status_ids)
+    ReportEvidence.statuses(Array(status_ids))
+  end
+
+  def statuses_for_review
+    ReportEvidence.for_review(Array(status_ids))
   end
 
   def media_attachments_count
-    statuses_to_query = []
-    count = 0
+    return 0 if status_ids.blank?
 
-    statuses.pluck(:id, :ordered_media_attachment_ids).each do |id, ordered_ids|
-      if ordered_ids.nil?
-        statuses_to_query << id
-      else
-        count += ordered_ids.size
-      end
-    end
-
-    count += MediaAttachment.where(status_id: statuses_to_query).count unless statuses_to_query.empty?
-    count
+    self.class.read { |db| ReportQueries::EvidenceMediaCount.call(db, ids: Array(status_ids)) }
   end
 
   def rules
-    Rule.with_discarded.where(id: rule_ids)
+    Rule.referenced_rules(Array(rule_ids))
   end
 
   def assign_to_self!(current_account)
-    update!(assigned_account_id: current_account.id)
+    write_review_change!(ReportQueries::SetAssignment, assigned_account_id: current_account.id)
   end
 
   def unassign!
-    update!(assigned_account_id: nil)
+    write_review_change!(ReportQueries::SetAssignment, assigned_account_id: nil)
+  end
+
+  def reassign_reporter!(reporter)
+    previous_account_id = account_id
+    self.account = reporter
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+
+    row = self.class.write(ReportQueries::ReassignReporter.name) do |db|
+      ReportQueries::ReassignReporter.call(db, id:, account_id:, previous_account_id:, updated_at: Time.now.utc)
+    end
+    # A concurrent transfer wins. Reload (or raise if the report was deleted)
+    # without publishing an update we did not actually make.
+    return reload unless row
+
+    apply_review_change(row)
   end
 
   def resolve!(acting_account)
-    update!(action_taken_at: Time.now.utc, action_taken_by_account_id: acting_account.id)
+    write_review_change!(ReportQueries::SetResolution, action_taken_at: Time.now.utc, action_taken_by_account_id: acting_account.id)
   end
 
   def unresolve!
-    update!(action_taken_at: nil, action_taken_by_account_id: nil)
+    write_review_change!(ReportQueries::SetResolution, action_taken_at: nil, action_taken_by_account_id: nil)
+  end
+
+  def change_reason!(category: UNCHANGED, rule_ids: UNCHANGED)
+    # These fields are validated together. Read the current pair under the
+    # report's write lock so omitted inputs never restore a stale reason.
+    Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do |_db, tx|
+      row = self.class.write(ReportQueries::SetReason.name) do |db|
+        ReportQueries::SetReason.call(db, id:, updated_at: Time.now.utc,
+                                          category: category.equal?(UNCHANGED) ? nil : normalize_category_value(category),
+                                          replace_rule_ids: !rule_ids.equal?(UNCHANGED),
+                                          rule_ids: rule_ids.equal?(UNCHANGED) || rule_ids.nil? ? nil : Array(rule_ids).map(&:to_i))
+      end
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
+
+      self[:category] = row.category
+      self[:rule_ids] = row.rule_ids
+      @category_changed = row.category != row.previous_category
+      @rule_ids_changed = !rule_ids.equal?(UNCHANGED) && (row.previous_rule_ids.nil? || row.rule_ids != row.previous_rule_ids)
+      raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
+
+      apply_review_change(row, transaction: tx)
+    end
+  end
+
+  def add_status_evidence!(ids)
+    write_review_change!(ReportQueries::AppendStatusEvidence, ids:)
+  end
+
+  def remove_status_evidence!(ids)
+    write_review_change!(ReportQueries::RemoveStatusEvidence, ids:)
   end
 
   def action_taken?
@@ -126,7 +514,7 @@ class Report < ApplicationRecord
   end
 
   def unresolved_siblings?
-    Report.where.not(id: id).where(target_account_id: target_account_id).unresolved.exists?
+    self.class.read { |db| ReportQueries::HasUnresolvedSibling.call(db, id:, target_account_id:) }
   end
 
   def to_log_human_identifier
@@ -134,46 +522,203 @@ class Report < ApplicationRecord
   end
 
   def history
-    subquery = [
-      Admin::ActionLog.where(
-        target_type: 'Report',
-        target_id: id
-      ).arel,
+    self.class.read do |db|
+      rows = ReportQueries::History.call(db, report_id: id, target_account_id:, status_ids: Array(status_ids))
+      Admin::ActionLog.for_display(db, rows)
+    end
+  end
 
-      Admin::ActionLog.where(
-        target_type: 'Account',
-        target_id: target_account_id
-      ).arel,
+  def save
+    save!
+    true
+  rescue Mastodon::Persistence::RecordInvalid
+    false
+  end
 
-      Admin::ActionLog.where(
-        target_type: 'Status',
-        target_id: status_ids
-      ).arel,
+  def save!
+    raise ArgumentError, 'Use a named report operation to update a persisted report' unless new_record?
 
-      Admin::ActionLog.where(
-        target_type: 'AccountWarning',
-        target_id: AccountWarning.where(report_id: id).select(:id)
-      ).arel,
-    ].reduce { |union, query| Arel::Nodes::UnionAll.new(union, query) }
+    raise Mastodon::Persistence::RecordInvalid.new(self) unless valid?
 
-    Admin::ActionLog.latest.from(Arel::Nodes::As.new(subquery, Admin::ActionLog.arel_table))
+    persist_assigned_association(:account, :account_id)
+    persist_assigned_association(:target_account, :target_account_id)
+    persist_assigned_association(:action_taken_by_account, :action_taken_by_account_id)
+    persist_assigned_association(:assigned_account, :assigned_account_id)
+    persist_assigned_association(:application, :application_id)
+
+    now = Time.now.utc
+    binds = {
+      action_taken_at:, category: self[:category].to_i, comment: comment.to_s,
+      forwarded: forwarded?, rule_ids: self[:rule_ids], status_ids: Array(self[:status_ids]).map(&:to_i),
+      uri:, updated_at: now, account_id:, action_taken_by_account_id:, application_id:,
+      assigned_account_id:, target_account_id:,
+    }
+    # The report and its collection evidence must commit together.
+    row = Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do
+      inserted = self.class.write(INSERT_LABEL) do |db|
+        ReportQueries::Insert.call(db, **binds, created_at: created_at || now)
+      end
+      CollectionReport.insert_evidence(inserted.id, Array(@pending_collection_ids))
+      inserted
+    end
+
+    assign_row(row)
+    @pending_collection_ids = nil
+    @collection_ids_cache = nil
+    mark_persisted!
+    ApplicationRecord.current_transaction.after_commit { trigger_webhooks(true) }
+    self
+  end
+
+  def destroy
+    return if new_record? || @destroyed
+
+    ApplicationRecord.transaction(requires_new: true) do
+      ReportNote.delete_for_report(id)
+      CollectionReport.delete_for_report(id)
+      rows = self.class.read { |db| ReportQueries::ReportNotifications.call(db, report_id: id) }
+      rows.each { |row| NotificationDelivery::Removal.one(id: row.id, account_id: row.account_id) }
+      delete
+    end
+  end
+
+  def delete
+    return if new_record? || @destroyed
+
+    self.class.write(DELETE_LABEL) { |db| ReportQueries::Delete.call(db, id:) }
+    @destroyed = true
+    self
+  end
+
+  def destroy!
+    destroy || raise(Mastodon::Persistence::RecordNotDestroyed, 'Report was not destroyed')
+  end
+
+  def reload(*)
+    row = self.class.read { |db| ReportQueries::Find.call(db, id:) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
+
+    assign_row(row)
+    %i[@account @target_account @assigned_account @action_taken_by_account @application].each do |name|
+      remove_instance_variable(name) if instance_variable_defined?(name)
+    end
+    @collection_ids_cache = nil
+    self
+  end
+
+  def to_param
+    id&.to_s
+  end
+
+  def read_attribute_for_serialization(name)
+    public_send(name)
+  end
+
+  def ==(other)
+    other.instance_of?(self.class) && !id.nil? && other.id == id
+  end
+  alias eql? ==
+
+  def hash
+    [self.class, id].hash
   end
 
   private
 
-  def set_uri
-    self.uri = ActivityPub::TagManager.instance.generate_uri_for(self) if uri.nil? && account.local?
+  def change_collection_evidence!
+    now = Time.now.utc
+    Qsql.source.transaction(connection_owner: ApplicationRecord, requires_new: true) do
+      # Touch first to serialize edits to links of the same report, including
+      # when it does not have any links yet. No whole-report update is needed.
+      count = self.class.write(TOUCH_LABEL) { |db| ReportQueries::Touch.call(db, id:, updated_at: now) }
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" if count.zero?
+
+      yield CollectionReport.evidence_links(id)
+    end
+    @collection_ids_cache = nil
+    self.updated_at = now
+    ApplicationRecord.current_transaction.after_commit { trigger_webhooks(false) }
+    self
+  end
+
+  def write_review_change!(statement, **binds)
+    row = self.class.write(statement.name) do |db|
+      statement.call(db, id:, updated_at: Time.now.utc, **binds)
+    end
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Report with 'id'=#{id.inspect}" unless row
+
+    apply_review_change(row)
+  end
+
+  def apply_review_change(row, transaction: ApplicationRecord.current_transaction)
+    assign_row(row)
+    mark_persisted!
+    transaction.after_commit { trigger_webhooks(false) }
+    self
+  end
+
+  def normalize_category_value(value)
+    return value if value.is_a?(Integer) && CATEGORIES.value?(value)
+    return CATEGORIES[value.to_s] if CATEGORIES.key?(value.to_s)
+
+    raise ArgumentError, "'#{value}' is not a valid category"
+  end
+
+  def mark_persisted!
+    @new_record = false
+    @category_changed = false
+    @rule_ids_changed = false
+  end
+
+  def assign_row(row)
+    attrs = row.to_h.transform_keys(&:to_s)
+    attrs['rule_ids'] = attrs['rule_ids'] ? Array(attrs['rule_ids']).map(&:to_i) : nil
+    attrs['status_ids'] = Array(attrs['status_ids']).map(&:to_i)
+    self[:action_taken_at] = attrs['action_taken_at']
+    self[:category] = attrs['category'].to_i
+    self[:comment] = attrs['comment'].to_s
+    self[:forwarded] = attrs['forwarded']
+    self[:rule_ids] = attrs['rule_ids']
+    self[:status_ids] = attrs['status_ids']
+    self[:uri] = attrs['uri']
+    self[:created_at] = attrs['created_at']
+    self[:updated_at] = attrs['updated_at']
+    self[:account_id] = attrs['account_id']
+    self[:action_taken_by_account_id] = attrs['action_taken_by_account_id']
+    self[:application_id] = attrs['application_id']
+    self[:assigned_account_id] = attrs['assigned_account_id']
+    self[:target_account_id] = attrs['target_account_id']
+    self.id = attrs['id']
+    @new_record = false
+    @destroyed = false
+  end
+
+  def validate_rule_ids_absence
+    return unless (category_changed? || rule_ids_changed?) && !violation?
+
+    errors.add(:rule_ids, :present) if rule_ids.present?
   end
 
   def validate_rule_ids
-    errors.add(:rule_ids, I18n.t('reports.errors.invalid_rules')) unless rules.size == rule_ids&.size
+    return unless (category_changed? || rule_ids_changed?) && violation?
+
+    ids = Array(rule_ids).map(&:to_i)
+    errors.add(:rule_ids, I18n.t('reports.errors.invalid_rules')) unless Rule.referenced_count(ids) == ids.size
   end
 
-  def trigger_create_webhooks
-    TriggerWebhookWorker.perform_async('report.created', 'Report', id)
+  def valid?(context = nil)
+    if new_record? && uri.nil? && local?
+      self.uri = ActivityPub::TagManager.instance.generate_uri_for(self)
+    end
+    super
   end
 
-  def trigger_update_webhooks
-    TriggerWebhookWorker.perform_async('report.updated', 'Report', id)
+  def trigger_webhooks(created)
+    event = created ? 'report.created' : 'report.updated'
+    TriggerWebhookWorker.perform_async(event, 'Report', id)
+  rescue StandardError => e
+    Rails.logger.warn("report webhook trigger failed: #{e.class}: #{e.message}")
   end
+
+  public :valid?
 end

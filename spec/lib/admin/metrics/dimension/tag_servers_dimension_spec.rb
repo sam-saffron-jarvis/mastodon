@@ -21,9 +21,9 @@ RSpec.describe Admin::Metrics::Dimension::TagServersDimension do
       alice_status_older = Fabricate :status, account: alice, created_at: 30.days.ago
       bob_status_recent = Fabricate :status, account: bob, created_at: 1.day.ago
 
-      alice_status_older.tags << tag
-      alice_status_recent.tags << tag
-      bob_status_recent.tags << tag
+      alice_status_older.add_tag(tag)
+      alice_status_recent.add_tag(tag)
+      bob_status_recent.add_tag(tag)
     end
 
     it 'returns servers with tag usage counts' do

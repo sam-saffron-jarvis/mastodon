@@ -10,6 +10,7 @@ module Admin
       authorize :account, :index?
 
       @accounts = filtered_accounts.page(params[:page])
+      Admin::AccountAccessDetails.load(@accounts.to_a)
       @form     = Form::AccountBatch.new
     end
 
@@ -35,9 +36,9 @@ module Admin
       authorize @account, :show?
 
       @deletion_request        = @account.deletion_request
-      @account_moderation_note = current_account.account_moderation_notes.new(target_account: @account)
-      @moderation_notes        = @account.targeted_moderation_notes.chronological.includes(:account)
-      @warnings                = @account.strikes.includes(:target_account, :account, :appeal).latest
+      @account_moderation_note = AccountModerationNote.new(account: current_account, target_account: @account)
+      @moderation_notes        = AccountModerationNote.for_account_review(@account.id)
+      @warnings                = AccountWarning.for_account_review(@account)
       @domain_block            = DomainBlock.rule_for(@account.domain)
     end
 
@@ -50,7 +51,7 @@ module Admin
 
     def enable
       authorize @account.user, :enable?
-      @account.user.enable!
+      UserSecurity::LoginAccess.enable!(@account.user)
       log_action :enable, @account.user
       redirect_to admin_account_path(@account.id), notice: I18n.t('admin.accounts.enabled_msg', username: @account.acct)
     end
@@ -92,7 +93,7 @@ module Admin
 
     def unsuspend
       authorize @account, :unsuspend?
-      @account.unsuspend!
+      AccountLifecycle::Availability.restore!(@account)
       Admin::UnsuspensionWorker.perform_async(@account.id)
       log_action :unsuspend, @account
       redirect_to admin_account_path(@account.id), notice: I18n.t('admin.accounts.unsuspended_msg', username: @account.acct)
@@ -132,7 +133,7 @@ module Admin
     def unblock_email
       authorize @account, :unblock_email?
 
-      CanonicalEmailBlock.where(reference_account: @account).delete_all
+      CanonicalEmailBlock.unblock_account(@account.id)
 
       log_action :unblock_email, @account
 
@@ -154,7 +155,7 @@ module Admin
     end
 
     def filtered_accounts
-      AccountFilter.new(filter_params.with_defaults(order: 'recent')).results
+      AccountFilter.new(filter_params)
     end
 
     def filter_params

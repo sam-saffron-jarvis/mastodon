@@ -7,175 +7,7 @@ module Mastodon::CLI
     MIN_SUPPORTED_VERSION = 2019_10_01_213028
     MAX_SUPPORTED_VERSION = 2023_10_23_105620
 
-    # Stubs to enjoy ActiveRecord queries while not depending on a particular
-    # version of the code/database
-
-    class Status < ApplicationRecord; end
-    class StatusPin < ApplicationRecord; end
-    class Poll < ApplicationRecord; end
-    class Report < ApplicationRecord; end
-    class Tombstone < ApplicationRecord; end
-    class Favourite < ApplicationRecord; end
-    class Follow < ApplicationRecord; end
-    class FollowRequest < ApplicationRecord; end
-    class Block < ApplicationRecord; end
-    class Mute < ApplicationRecord; end
-    class AccountIdentityProof < ApplicationRecord; end
-    class AccountModerationNote < ApplicationRecord; end
-    class AccountPin < ApplicationRecord; end
-    class ListAccount < ApplicationRecord; end
-    class PollVote < ApplicationRecord; end
-    class Mention < ApplicationRecord; end
-    class NotificationPermission < ApplicationRecord; end
-    class NotificationRequest < ApplicationRecord; end
-    class AccountDomainBlock < ApplicationRecord; end
-    class AnnouncementReaction < ApplicationRecord; end
-    class FeaturedTag < ApplicationRecord; end
-    class CustomEmoji < ApplicationRecord; end
-    class CustomEmojiCategory < ApplicationRecord; end
-    class Bookmark < ApplicationRecord; end
-    class WebauthnCredential < ApplicationRecord; end
-    class FollowRecommendationSuppression < ApplicationRecord; end
-    class CanonicalEmailBlock < ApplicationRecord; end
-    class Appeal < ApplicationRecord; end
-    class Webhook < ApplicationRecord; end
-    class SeveredRelationship < ApplicationRecord; end
-    class TagFollow < ApplicationRecord; end
-
-    class DomainBlock < ApplicationRecord
-      enum :severity, { silence: 0, suspend: 1, noop: 2 }
-      scope :by_severity, -> { in_order_of(:severity, %w(noop silence suspend)).order(:domain) }
-    end
-
-    class PreviewCard < ApplicationRecord
-      self.inheritance_column = false
-    end
-
-    class MediaAttachment < ApplicationRecord
-      self.inheritance_column = nil
-    end
-
-    class Notification < ApplicationRecord
-      self.inheritance_column = nil
-    end
-
-    class BulkImport < ApplicationRecord
-      self.inheritance_column = nil
-    end
-
-    class SoftwareUpdate < ApplicationRecord
-      self.inheritance_column = nil
-    end
-
-    class AccountStat < ApplicationRecord
-      belongs_to :account, inverse_of: :account_stat
-    end
-
-    # Dummy class, to make migration possible across version changes
-    class Account < ApplicationRecord
-      has_one :user, inverse_of: :account
-      has_one :account_stat, inverse_of: :account
-
-      scope :local, -> { where(domain: nil) }
-
-      def local?
-        domain.nil?
-      end
-
-      def acct
-        local? ? username : "#{username}@#{domain}"
-      end
-
-      def db_table_exists?(table)
-        ActiveRecord::Base.connection.table_exists?(table)
-      end
-
-      # This is a duplicate of the Account::Merging concern because we need it
-      # to be independent from code version.
-      def merge_with!(other_account)
-        # Since it's the same remote resource, the remote resource likely
-        # already believes we are following/blocking, so it's safe to
-        # re-attribute the relationships too. However, during the presence
-        # of the index bug users could have *also* followed the reference
-        # account already, therefore mass update will not work and we need
-        # to check for (and skip past) uniqueness errors
-
-        owned_classes = [
-          Status, StatusPin, MediaAttachment, Poll, Report, Tombstone, Favourite,
-          Follow, FollowRequest, Block, Mute,
-          AccountModerationNote, AccountPin, AccountStat, ListAccount,
-          PollVote, Mention
-        ]
-        owned_classes << AccountDeletionRequest if db_table_exists?(:account_deletion_requests)
-        owned_classes << AccountNote if db_table_exists?(:account_notes)
-        owned_classes << FollowRecommendationSuppression if db_table_exists?(:follow_recommendation_suppressions)
-        owned_classes << AccountIdentityProof if db_table_exists?(:account_identity_proofs)
-        owned_classes << Appeal if db_table_exists?(:appeals)
-        owned_classes << BulkImport if db_table_exists?(:bulk_imports)
-        owned_classes << TagFollow if db_table_exists?(:tag_follows)
-
-        owned_classes.each do |klass|
-          klass.where(account_id: other_account.id).find_each do |record|
-            record.update_attribute(:account_id, id)
-          rescue ActiveRecord::RecordNotUnique
-            next
-          end
-        end
-
-        from_classes = [Notification]
-        from_classes << NotificationPermission if db_table_exists?(:notification_permissions)
-        from_classes << NotificationRequest if db_table_exists?(:notification_requests)
-
-        from_classes.each do |klass|
-          klass.where(from_account_id: other_account.id).find_each do |record|
-            record.update_attribute(:from_account_id, id)
-          rescue ActiveRecord::RecordNotUnique
-            next
-          end
-        end
-
-        target_classes = [Follow, FollowRequest, Block, Mute, AccountModerationNote, AccountPin]
-        target_classes << AccountNote if db_table_exists?(:account_notes)
-
-        target_classes.each do |klass|
-          klass.where(target_account_id: other_account.id).find_each do |record|
-            record.update_attribute(:target_account_id, id)
-          rescue ActiveRecord::RecordNotUnique
-            next
-          end
-        end
-
-        if db_table_exists?(:canonical_email_blocks)
-          CanonicalEmailBlock.where(reference_account_id: other_account.id).find_each do |record|
-            record.update_attribute(:reference_account_id, id)
-          end
-        end
-
-        if db_table_exists?(:appeals)
-          Appeal.where(account_warning_id: other_account.id).find_each do |record|
-            record.update_attribute(:account_warning_id, id)
-          end
-        end
-
-        if db_table_exists?(:severed_relationships)
-          SeveredRelationship.where(local_account_id: other_account.id).reorder(nil).find_each do |record|
-            record.update_attribute(:local_account_id, id)
-          rescue ActiveRecord::RecordNotUnique
-            next
-          end
-
-          SeveredRelationship.where(remote_account_id: other_account.id).reorder(nil).find_each do |record|
-            record.update_attribute(:remote_account_id, id)
-          rescue ActiveRecord::RecordNotUnique
-            next
-          end
-        end
-      end
-    end
-
-    class User < ApplicationRecord
-      belongs_to :account, inverse_of: :user
-    end
+    require_relative 'maintenance/historical_rows' unless Mastodon::QsqlRuntime.ar_free?
 
     desc 'fix-duplicates', 'Fix duplicates in database and rebuild indexes'
     long_desc <<~LONG_DESC
@@ -198,6 +30,8 @@ module Mastodon::CLI
     private
 
     def verify_system_ready!
+      fail_with_message 'Run this historical maintenance command with QSQL_AR_FREE=0.' if Mastodon::QsqlRuntime.ar_free?
+
       verify_schema_version!
       verify_sidekiq_not_active!
       verify_backup_warning!
@@ -489,7 +323,9 @@ module Mastodon::CLI
 
       say 'Deduplicating domain_allows…'
       duplicate_record_ids(:domain_allows, 'domain').each do |row|
-        DomainAllow.where(id: row['ids'].split(',')).order(id: :desc).to_a.drop(1).each(&:destroy)
+        row['ids'].split(',').map(&:to_i).sort.reverse.drop(1).each do |id|
+          NativeDomainAllow.destroy_id(id)
+        end
       end
     ensure
       say 'Restoring domain_allows indexes…'
@@ -610,7 +446,7 @@ module Mastodon::CLI
 
       say 'Deduplicating tags…'
       duplicate_record_ids(:tags, 'lower((name)::text)').each do |row|
-        tags = Tag.where(id: row['ids'].split(',')).order(Arel.sql('(usable::int + trendable::int + listable::int) desc')).to_a
+        tags = Tag.preferred_duplicates(row['ids'].split(','))
         ref_tag = tags.shift
         tags.each do |tag|
           merge_tags!(ref_tag, tag)
@@ -723,7 +559,9 @@ module Mastodon::CLI
       owned_classes = [ConversationMute, AccountConversation]
       owned_classes.each do |klass|
         klass.where(conversation_id: duplicate_conv.id).find_each do |record|
-          record.update_attribute(:account_id, main_conv.id)
+          # Keep the owner and move the conversation reference. A conflicting
+          # row already attached to the survivor can be left for the cascade.
+          klass.transaction(requires_new: true) { record.update_attribute(:conversation_id, main_conv.id) }
         rescue ActiveRecord::RecordNotUnique
           next
         end
@@ -745,8 +583,8 @@ module Mastodon::CLI
     end
 
     def merge_statuses!(main_status, duplicate_status)
-      owned_classes = [Favourite, Mention, Poll]
-      owned_classes << Bookmark if db_table_exists?(:bookmarks)
+      InteractionRows.move(database_connection, :favourites, :status_id, duplicate_status.id, main_status.id)
+      owned_classes = [Mention, Poll]
       owned_classes.each do |klass|
         klass.where(status_id: duplicate_status.id).find_each do |record|
           record.update_attribute(:status_id, main_status.id)
@@ -754,6 +592,8 @@ module Mastodon::CLI
           next
         end
       end
+
+      BookmarkRows.move(database_connection, :status_id, duplicate_status.id, main_status.id) if db_table_exists?(:bookmarks)
 
       StatusPin.where(account_id: main_status.account_id, status_id: duplicate_status.id).find_each do |record|
         record.update_attribute(:status_id, main_status.id)

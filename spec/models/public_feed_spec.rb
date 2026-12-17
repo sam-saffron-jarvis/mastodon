@@ -11,9 +11,11 @@ RSpec.describe PublicFeed do
     it 'only includes statuses with public visibility' do
       public_status = Fabricate(:status, visibility: :public)
       private_status = Fabricate(:status, visibility: :private)
+      unlisted = Fabricate(:status, visibility: :unlisted)
 
       expect(subject).to include(public_status.id)
       expect(subject).to_not include(private_status.id)
+      expect(subject).to_not include(unlisted.id)
     end
 
     it 'does not include replies' do

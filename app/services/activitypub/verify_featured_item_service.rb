@@ -18,7 +18,7 @@ class ActivityPub::VerifyFeaturedItemService
     return if non_matching_uri_hosts?(approval_uri, @actor_uri)
     return unless matching_type? && matching_collection_uri? && matching_actors?
 
-    account = Account.where(uri: @collection_item.object_uri).first
+    account = Account.find_by(uri: @collection_item.object_uri)
     account ||= ActivityPub::FetchRemoteAccountService.new.call(@collection_item.object_uri, request_id:)
     return if account.blank?
 

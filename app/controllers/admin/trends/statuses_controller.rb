@@ -5,7 +5,7 @@ class Admin::Trends::StatusesController < Admin::BaseController
     authorize [:admin, :status], :review?
 
     @locales  = StatusTrend.locales
-    @statuses = filtered_statuses.page(params[:page])
+    @statuses = filtered_statuses_page
     @form     = Trends::StatusBatch.new
   end
 
@@ -22,8 +22,8 @@ class Admin::Trends::StatusesController < Admin::BaseController
 
   private
 
-  def filtered_statuses
-    Trends::StatusFilter.new(filter_params.with_defaults(trending: 'all')).results.includes(:account, :media_attachments, :active_mentions)
+  def filtered_statuses_page
+    Trends::StatusFilter.new(filter_params.with_defaults(trending: 'all')).review_page(params[:page])
   end
 
   def filter_params

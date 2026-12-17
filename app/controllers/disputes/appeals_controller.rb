@@ -9,7 +9,7 @@ class Disputes::AppealsController < Disputes::BaseController
     @appeal = AppealService.new.call(@strike, appeal_params[:text])
 
     redirect_to disputes_strike_path(@strike), notice: I18n.t('disputes.strikes.appealed_msg')
-  rescue ActiveRecord::RecordInvalid => e
+  rescue Mastodon::Persistence::RecordInvalid => e
     @appeal = e.record
     render 'disputes/strikes/show'
   end
@@ -17,7 +17,7 @@ class Disputes::AppealsController < Disputes::BaseController
   private
 
   def set_strike
-    @strike = current_account.strikes.find(params[:strike_id])
+    @strike = AccountWarning.find_for_target!(params[:strike_id], current_account.id)
   end
 
   def appeal_params

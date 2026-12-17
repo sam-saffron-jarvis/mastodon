@@ -22,16 +22,16 @@ class Trends::StatusBatch
   private
 
   def statuses
-    @statuses ||= Status.where(id: status_ids)
+    @statuses ||= Status.by_ids(status_ids)
   end
 
   def status_accounts
-    @status_accounts ||= Account.where(id: statuses.map(&:account_id).uniq)
+    @status_accounts ||= Account.by_ids(statuses.map(&:account_id).uniq)
   end
 
   def approve!
     statuses.each { |status| authorize([:admin, status], :review?) }
-    statuses.update_all(trendable: true)
+    set_trendable!(true)
   end
 
   def approve_accounts!
@@ -41,12 +41,12 @@ class Trends::StatusBatch
     end
 
     # Reset any individual overrides
-    statuses.update_all(trendable: nil)
+    set_trendable!(nil)
   end
 
   def reject!
     statuses.each { |status| authorize([:admin, status], :review?) }
-    statuses.update_all(trendable: false)
+    set_trendable!(false)
   end
 
   def reject_accounts!
@@ -56,7 +56,14 @@ class Trends::StatusBatch
     end
 
     # Reset any individual overrides
-    statuses.update_all(trendable: nil)
+    set_trendable!(nil)
+  end
+
+  def set_trendable!(value)
+    ids = statuses.map(&:id)
+    return if ids.empty?
+
+    Status.write { |db| RankedTrendQueries::SetStatusTrendable.call(db, ids: ids, trendable: value) }
   end
 
   def action_time

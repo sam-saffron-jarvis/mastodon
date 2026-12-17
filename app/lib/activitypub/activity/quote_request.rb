@@ -19,23 +19,26 @@ class ActivityPub::Activity::QuoteRequest < ActivityPub::Activity
   private
 
   def accept_quote_request!(quoted_status)
+    return if instrument_uri.blank?
+
     status = status_from_uri(instrument_uri)
     status ||= import_instrument(quoted_status)
     status ||= ActivityPub::FetchRemoteStatusService.new.call(instrument_uri, on_behalf_of: quoted_status.account, request_id: @options[:request_id])
-    # TODO: raise if status is nil
+    return unless status&.account == @account
 
-    # Sanity check
-    return unless status.quote.quoted_status == quoted_status && status.account == @account
+    quote = status.quote
+    return unless quote&.quoted_status == quoted_status
 
-    status.quote.ensure_quoted_access
-    status.quote.update!(activity_uri: @json['id'])
-    status.quote.accept!
+    quote.ensure_quoted_access
+    quote.activity_uri = @json['id']
+    quote.save!
+    quote.accept!
 
-    json = serialize_payload(status.quote, ActivityPub::AcceptQuoteRequestSerializer).to_json
+    json = serialize_payload(quote, ActivityPub::AcceptQuoteRequestSerializer).to_json
     ActivityPub::DeliveryWorker.perform_async(json, quoted_status.account_id, @account.inbox_url)
 
     # Ensure the user is notified
-    LocalNotificationWorker.perform_async(quoted_status.account_id, status.quote.id, 'Quote', 'quote')
+    LocalNotificationWorker.perform_async(quoted_status.account_id, quote.id, 'Quote', 'quote')
 
     # Ensure local followers get to see the post updated with approval
     DistributionWorker.perform_async(status.id, { 'update' => true, 'skip_notifications' => true })

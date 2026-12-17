@@ -32,12 +32,11 @@ class FollowerAccountsController < ApplicationController
 
   private
 
-  def follows
-    return @follows if defined?(@follows)
-
-    scope = Follow.where(target_account: @account)
-    scope = scope.where.not(account_id: current_account.excluded_from_timeline_account_ids) if user_signed_in?
-    @follows = scope.recent.page(params[:page]).per(FOLLOW_PER_PAGE).preload(:account)
+  def follow_ids
+    @follow_ids ||= Relationships::Follows::Audience.federation_followers_page(
+      @account.id, number: params[:page], limit: FOLLOW_PER_PAGE,
+      excluded_ids: user_signed_in? ? current_account.excluded_from_timeline_account_ids : []
+    )
   end
 
   def protect_hidden_collections
@@ -53,20 +52,22 @@ class FollowerAccountsController < ApplicationController
   end
 
   def next_page_url
-    page_url(follows.next_page) if follows.respond_to?(:next_page)
+    page_url(follow_ids.next_page)
   end
 
   def prev_page_url
-    page_url(follows.prev_page) if follows.respond_to?(:prev_page)
+    page_url(follow_ids.prev_page)
   end
 
   def collection_presenter
     if page_requested?
+      ids = follow_ids
+      accounts = Account.by_ids(ids).index_by(&:id)
       ActivityPub::CollectionPresenter.new(
         id: page_url(params.fetch(:page, 1)),
         type: :ordered,
         size: @account.followers_count,
-        items: follows.map { |follow| ActivityPub::TagManager.instance.uri_for(follow.account) },
+        items: ids.map { |id| ActivityPub::TagManager.instance.uri_for(accounts.fetch(id)) },
         part_of: ActivityPub::TagManager.instance.followers_uri_for(@account),
         next: next_page_url,
         prev: prev_page_url

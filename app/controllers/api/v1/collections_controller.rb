@@ -6,7 +6,7 @@ class Api::V1::CollectionsController < Api::BaseController
   DEFAULT_COLLECTIONS_LIMIT = 40
   MAX_COLLECTIONS_LIMIT = 100
 
-  rescue_from ActiveRecord::RecordInvalid, Mastodon::ValidationError do |e|
+  rescue_from Mastodon::Persistence::RecordInvalid, Mastodon::ValidationError do |e|
     render json: { error: ValidationErrorFormatter.new(e).as_json }, status: 422
   end
 
@@ -27,7 +27,7 @@ class Api::V1::CollectionsController < Api::BaseController
     cache_if_unauthenticated!
     authorize @account, :index_collections?
 
-    render json: @collections, each_serializer: REST::CollectionSerializer, adapter: :json
+    render json: @collections, each_serializer: REST::CollectionSerializer, adapter: :json, root: :collections
   rescue Mastodon::NotPermittedError
     render json: { collections: [] }
   end
@@ -66,16 +66,14 @@ class Api::V1::CollectionsController < Api::BaseController
   private
 
   def set_account
-    @account = Account.without_suspended.find(params[:account_id])
+    @account = Account.find_available!(params[:account_id])
   end
 
   def set_collections
-    @collections = @account.collections
-      .with_tag
-      .order(created_at: :desc)
-      .offset(offset_param)
-      .limit(limit_param(DEFAULT_COLLECTIONS_LIMIT, MAX_COLLECTIONS_LIMIT))
-    @collections = @collections.discoverable unless @account == current_account
+    page = FeaturedCollections::Page.owned(account_id: @account.id, public_only: @account != current_account,
+                                          offset: offset_param, limit: limit_param(DEFAULT_COLLECTIONS_LIMIT, MAX_COLLECTIONS_LIMIT))
+    @collections = page.records
+    @has_more = page.more
   end
 
   def set_collection
@@ -91,7 +89,7 @@ class Api::V1::CollectionsController < Api::BaseController
   end
 
   def next_path
-    return unless records_continue?
+    return unless @has_more
 
     api_v1_account_collections_url(@account, pagination_params(offset: offset_param + limit_param(DEFAULT_COLLECTIONS_LIMIT)))
   end
@@ -102,11 +100,7 @@ class Api::V1::CollectionsController < Api::BaseController
     api_v1_account_collections_url(@account, pagination_params(offset: offset_param - limit_param(DEFAULT_COLLECTIONS_LIMIT)))
   end
 
-  def records_continue?
-    ((offset_param * limit_param(DEFAULT_COLLECTIONS_LIMIT)) + @collections.size) < @account.collections.size
-  end
-
   def offset_param
-    params[:offset].to_i
+    [params[:offset].to_i, 0].max
   end
 end

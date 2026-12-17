@@ -8,7 +8,7 @@ module Admin
       authorize :follow_recommendation, :show?
 
       @form     = Form::AccountBatch.new
-      @accounts = filtered_follow_recommendations.page(params[:page])
+      @accounts = follow_recommendation_filter.page(params[:page])
     end
 
     def update
@@ -26,10 +26,6 @@ module Admin
 
     def set_language
       @language = follow_recommendation_filter.language
-    end
-
-    def filtered_follow_recommendations
-      follow_recommendation_filter.results
     end
 
     def follow_recommendation_filter

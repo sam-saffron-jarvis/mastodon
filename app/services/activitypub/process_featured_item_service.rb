@@ -36,19 +36,19 @@ class ActivityPub::ProcessFeaturedItemService
   private
 
   def existing_item
-    @collection.collection_items.find_by(uri: @item_json['id'])
+    @collection.collection_items.by_uri(@item_json['id'])
   end
 
   def pre_approved_item
     # This is a local account that has authorized this item already
     local_account = ActivityPub::TagManager.instance.uris_to_local_accounts([@actor_uri]).first
-    @collection.collection_items.accepted_partial(local_account).first if local_account.present?
+    @collection.collection_items.approved_for(local_account) if local_account.present?
   end
 
   def new_item
     return if @collection.collection_items.count >= ActivityPub::ProcessFeaturedCollectionService::ITEMS_LIMIT
 
-    @collection.collection_items.new(
+    @collection.collection_items.build(
       created_at: @item_json['published']
     )
   end
@@ -67,7 +67,7 @@ class ActivityPub::ProcessFeaturedItemService
 
   def non_supported_object_type?
     return false if local_actor_uri?
-    return false if Account.exists?(uri: @actor_uri)
+    return false if Account.known_uri?(@actor_uri)
 
     object_json = fetch_resource(@actor_uri, raise_on_error: :temporary)
     object_json.nil? || (as_array(object_json['type']) & ActivityPub::FetchRemoteActorService::SUPPORTED_TYPES).empty?

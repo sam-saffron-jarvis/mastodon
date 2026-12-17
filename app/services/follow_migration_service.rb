@@ -9,7 +9,7 @@ class FollowMigrationService < FollowService
   def call(source_account, target_account, old_target_account, bypass_locked: false)
     @old_target_account = old_target_account
 
-    @original_follow = source_account.active_relationships.find_by(target_account: old_target_account)
+    @original_follow = Follow.find_pair(source_account, old_target_account)
     reblogs          = @original_follow&.show_reblogs?
     notify           = @original_follow&.notify?
     languages        = @original_follow&.languages
@@ -20,22 +20,34 @@ class FollowMigrationService < FollowService
   private
 
   def request_follow!
-    follow_request = @source_account.request_follow!(@target_account, **follow_options.merge(rate_limit: @options[:with_rate_limit], bypass_limit: @options[:bypass_limit]))
-    migrate_list_accounts!
+    source = @source_account
+    target = @target_account
+    previous_target = @old_target_account
+    source_id = source.id
+    target_id = target.id
+    previous_target_id = previous_target.id
+    local = target.local?
+    activitypub = target.activitypub?
+    inbox_url = target.inbox_url
+    options = follow_options.merge(rate_limit: @options[:with_rate_limit], bypass_limit: @options[:bypass_limit])
 
-    if @target_account.local?
-      LocalNotificationWorker.perform_async(@target_account.id, follow_request.id, follow_request.class.name, 'follow_request')
-      UnfollowService.new.call(@source_account, @old_target_account, skip_unmerge: true)
-    elsif @target_account.activitypub?
-      ActivityPub::MigratedFollowDeliveryWorker.perform_async(build_json(follow_request), @source_account.id, @target_account.inbox_url, @old_target_account.id)
+    ApplicationRecord.transaction do
+      request = source.request_follow!(target, **options) do |created|
+        if local
+          LocalNotificationWorker.perform_async(target_id, created.id, FollowRequests::ACTIVITY_TYPE, 'follow_request')
+          UnfollowService.new.call(source, previous_target, skip_unmerge: true)
+        elsif activitypub
+          ActivityPub::MigratedFollowDeliveryWorker.perform_async(build_json(created), source_id, inbox_url, previous_target_id)
+        end
+      end
+      migrate_list_accounts!
+      request
     end
-
-    follow_request
   end
 
-  def change_follow_options!
+  def change_follow_options!(follow)
     migrate_list_accounts!
-    super
+    super(follow)
   end
 
   def change_follow_request_options!
@@ -53,9 +65,9 @@ class FollowMigrationService < FollowService
   end
 
   def migrate_list_accounts!
-    ListAccount.where(follow_id: @original_follow.id).includes(:list).find_each do |list_account|
-      list_account.list.accounts << @target_account
-    rescue ActiveRecord::RecordInvalid
+    Lists::Membership.lists_for_follow_ids([@original_follow.id]).each do |list|
+      list.add_members!(@target_account)
+    rescue Mastodon::Persistence::RecordInvalid
       nil
     end
   end

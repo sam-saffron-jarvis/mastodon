@@ -16,24 +16,47 @@ RSpec.describe Relay do
     it { is_expected.to validate_presence_of(:inbox_url).on(:create) }
     it { is_expected.to validate_presence_of(:uri).on(:create) }
     it { is_expected.to validate_presence_of(:account_id).on(:create) }
-    it { is_expected.to validate_uniqueness_of(:uri).on(:create) }
+    it 'rejects a duplicate URI without changing the existing relay' do
+      existing = Fabricate(:relay)
+      duplicate = Fabricate.build(:relay, uri: existing.uri)
+
+      expect { duplicate.save! }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(duplicate.errors.added?(:uri, :taken)).to be true
+      expect(existing.reload).to be_persisted
+    end
   end
 
-  describe 'Enumerations' do
-    it { is_expected.to define_enum_for(:state) }
-    it { is_expected.to define_enum_for(:direction) }
+  describe 'State and direction' do
+    it 'persists accepted broadcast relays without making them bidirectional' do
+      relay = Fabricate(:relay, state: :accepted, direction: :broadcast)
+
+      expect(relay.reload).to be_enabled.and be_broadcast
+      expect(described_class.forwarding_actor?(relay.account_id)).to be(false)
+    end
+
+    it 'rejects unknown states and directions rather than using defaults' do
+      relay = Fabricate.build(:relay, state: :invented, direction: :outward)
+
+      expect { relay.save! }.to raise_error(Mastodon::Persistence::RecordInvalid)
+      expect(relay.errors.attribute_names).to include(:state, :direction)
+    end
   end
 
-  describe 'Scopes' do
-    describe 'enabled' do
-      let!(:accepted_relay) { Fabricate :relay, state: :accepted }
-      let!(:pending_relay) { Fabricate :relay, state: :pending }
+  describe '.delivery_inboxes' do
+    it 'includes accepted public and opted-in relays only for the owner of the preference', :aggregate_failures do
+      account = Fabricate(:account)
+      other_account = Fabricate(:account)
+      public_relay = Fabricate(:relay, state: :accepted, direction: :broadcast)
+      opted_in = Fabricate(:relay, state: :accepted, requires_opt_in: true)
+      opted_out = Fabricate(:relay, state: :accepted, requires_opt_in: true)
+      pending = Fabricate(:relay, state: :pending, requires_opt_in: true)
+      Fabricate(:relay_preference, account:, relay: opted_in)
+      Fabricate(:relay_preference, account:, relay: opted_out, enabled: false)
+      Fabricate(:relay_preference, account:, relay: pending)
 
-      it 'returns records in accepted state' do
-        expect(described_class.enabled)
-          .to include(accepted_relay)
-          .and not_include(pending_relay)
-      end
+      expect(described_class.delivery_inboxes(account.id)).to eq([public_relay.inbox_url, opted_in.inbox_url])
+      expect(described_class.delivery_inboxes(other_account.id)).to eq([public_relay.inbox_url])
+      expect(described_class.find(pending.id)).to be_pending
     end
   end
 

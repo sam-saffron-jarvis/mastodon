@@ -254,7 +254,7 @@ RSpec.describe 'Admin::Accounts' do
       visit admin_account_path(account.id)
 
       expect { click_on I18n.t('admin.accounts.unblock_email') }
-        .to change { CanonicalEmailBlock.where(reference_account: account).count }.from(1).to(0)
+        .to change { CanonicalEmailBlock.count_for_account(account.id) }.from(1).to(0)
 
       expect(page)
         .to have_current_path(admin_account_path(account.id))
@@ -296,7 +296,7 @@ RSpec.describe 'Admin::Accounts' do
   end
 
   describe 'Undoing a suspension' do
-    before { account.suspend! }
+    before { AccountLifecycle::Availability.suspend!(account) }
 
     it 'marks the account as no longer suspended' do
       visit admin_account_path(account.id)
@@ -312,7 +312,7 @@ RSpec.describe 'Admin::Accounts' do
   end
 
   describe 'Deleting a suspended account' do
-    before { account.suspend! }
+    before { AccountLifecycle::Availability.suspend!(account) }
 
     it 'queues deletion of the account data' do
       visit admin_account_path(account.id)

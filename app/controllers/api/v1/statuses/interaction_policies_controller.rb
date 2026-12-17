@@ -8,9 +8,7 @@ class Api::V1::Statuses::InteractionPoliciesController < Api::V1::Statuses::Base
   def update
     authorize @status, :update?
 
-    @status.update!(quote_approval_policy: quote_approval_policy)
-
-    broadcast_updates! if @status.quote_approval_policy_previously_changed?
+    Posting::Edit.change_quote_policy!(@status, quote_approval_policy)
 
     render json: @status, serializer: REST::StatusSerializer
   end
@@ -19,10 +17,5 @@ class Api::V1::Statuses::InteractionPoliciesController < Api::V1::Statuses::Base
 
   def status_params
     params.permit(:quote_approval_policy)
-  end
-
-  def broadcast_updates!
-    DistributionWorker.perform_async(@status.id, { 'update' => true, 'skip_notifications' => true })
-    ActivityPub::StatusUpdateDistributionWorker.perform_async(@status.id, { 'updated_at' => Time.now.utc.iso8601 })
   end
 end

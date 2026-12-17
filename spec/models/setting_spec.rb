@@ -12,6 +12,37 @@ RSpec.describe Setting do
     end
   end
 
+  describe '.record_for_editing' do
+    it 'keeps an unsaved key out of storage until it is updated' do
+      record = described_class.record_for_editing(:standalone_spec_setting)
+
+      expect(record).to be_new_record
+      expect(described_class.find_by(var: :standalone_spec_setting)).to be_nil
+
+      record.update!(value: false)
+
+      saved = described_class.record_for_editing(:standalone_spec_setting)
+      expect(saved).to have_attributes(id: record.id, value: false)
+      expect(described_class['standalone_spec_setting']).to be false
+    end
+  end
+
+  describe 'the legacy registration setting migration' do
+    before { require Rails.root.join('db/migrate/20190314181829_migrate_open_registrations_setting') }
+
+    it 'migrates closed registrations in both directions using stored values' do
+      described_class['open_registrations'] = false
+      migration = MigrateOpenRegistrationsSetting.new
+
+      migration.up
+      expect(described_class.find_by(var: 'registrations_mode').value).to eq('none')
+
+      described_class['registrations_mode'] = 'open'
+      migration.down
+      expect(described_class.find_by(var: 'open_registrations').value).to be true
+    end
+  end
+
   describe '.[]' do
     let(:key)         { 'key' }
     let(:cache_key)   { 'cache-key' }
@@ -36,12 +67,26 @@ RSpec.describe Setting do
 
       context 'when the setting has been saved to database' do
         it 'returns the value from database' do
-          notifications = capture_notifications('sql.active_record') do
+          notifications = capture_notifications('sql.qsql.setting') do
             expect(described_class[key]).to eq 42
           end
 
-          expect(notifications.size).to eq(1)
-          expect(notifications.first.payload[:name]).to eq('Setting Load')
+          expect(notifications.map { |event| event.payload[:label] }).to eq(['SettingQueries::ByKey'])
+        end
+
+        it 'distinguishes a stored nil from a missing row' do
+          described_class[key] = nil
+          Rails.cache.delete(cache_key)
+
+          expect(described_class[key]).to be_nil
+        end
+
+        it 'preserves permitted YAML values' do
+          value = { setting: :enabled }.with_indifferent_access
+          described_class[key] = value
+          Rails.cache.delete(cache_key)
+
+          expect(described_class[key]).to eql(value)
         end
       end
 
@@ -60,7 +105,7 @@ RSpec.describe Setting do
       end
 
       it 'does not query the database' do
-        notifications = capture_notifications('sql.active_record') do
+        notifications = capture_notifications(/\Asql\.(?:active_record|qsql(?:\.setting)?)\z/) do
           described_class[key]
         end
 

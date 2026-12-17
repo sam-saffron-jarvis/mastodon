@@ -32,13 +32,13 @@ RSpec.describe 'API V1 Filters' do
     end
 
     it 'creates a filter', :aggregate_failures do
-      filter = user.account.custom_filters.first
+      filter = FilterRepository.new(user.account).categories.first
 
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
       expect(filter).to_not be_nil
-      expect(filter.keywords.pluck(:keyword, :whole_word)).to eq [['magic', whole_word]]
+      expect(filter.keywords.map { |keyword| [keyword.keyword, keyword.whole_word] }).to eq [['magic', whole_word]]
       expect(filter.context).to eq %w(home)
       expect(filter.irreversible?).to be irreversible
       expect(filter.expires_at).to be_nil
@@ -49,13 +49,13 @@ RSpec.describe 'API V1 Filters' do
       let(:whole_word)   { true }
 
       it 'creates a filter', :aggregate_failures do
-        filter = user.account.custom_filters.first
+        filter = FilterRepository.new(user.account).categories.first
 
         expect(response).to have_http_status(200)
         expect(response.content_type)
           .to start_with('application/json')
         expect(filter).to_not be_nil
-        expect(filter.keywords.pluck(:keyword, :whole_word)).to eq [['magic', whole_word]]
+        expect(filter.keywords.map { |keyword| [keyword.keyword, keyword.whole_word] }).to eq [['magic', whole_word]]
         expect(filter.context).to eq %w(home)
         expect(filter.irreversible?).to be irreversible
         expect(filter.expires_at).to be_nil
@@ -90,7 +90,7 @@ RSpec.describe 'API V1 Filters' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect(keyword.reload.phrase).to eq 'updated'
+      expect(FilterRepository.new(user.account).keyword(keyword.id).phrase).to eq 'updated'
     end
   end
 
@@ -107,7 +107,7 @@ RSpec.describe 'API V1 Filters' do
       expect(response).to have_http_status(200)
       expect(response.content_type)
         .to start_with('application/json')
-      expect { keyword.reload }.to raise_error ActiveRecord::RecordNotFound
+      expect { FilterRepository.new(user.account).keyword(keyword.id) }.to raise_error ActiveRecord::RecordNotFound
     end
   end
 end

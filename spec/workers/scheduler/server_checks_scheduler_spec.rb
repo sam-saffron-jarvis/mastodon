@@ -61,8 +61,10 @@ RSpec.describe Scheduler::ServerChecksScheduler do
       context 'when it is stuck' do
         let(:check) { Fabricate('Admin::ServerCheck', key: 'rules', status: :running, updated_at: 2.hours.ago) }
 
-        it 'runs the check' do
+        it 'restarts a stale claim even when read from the database' do
+          expect(check.reload.updated_at).to be < 1.hour.ago
           expect { worker.perform }.to(change { check.reload.status }.from('running').to('ok'))
+          expect(check.checked_at).to be > 1.minute.ago
         end
       end
     end

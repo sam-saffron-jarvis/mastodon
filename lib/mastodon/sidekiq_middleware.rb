@@ -65,7 +65,7 @@ class Mastodon::SidekiqMiddleware
   end
 
   def setup_query_log_tags(job, &block)
-    if Rails.configuration.active_record.query_log_tags_enabled
+    if Rails.configuration.respond_to?(:active_record) && Rails.configuration.active_record.query_log_tags_enabled
       # If `wrapped` is set, this is an `ActiveJob` which is already in the execution context
       sidekiq_job_class = job['wrapped'].present? ? nil : job['class'].to_s
       ActiveSupport::ExecutionContext.set(sidekiq_job_class: sidekiq_job_class, &block)

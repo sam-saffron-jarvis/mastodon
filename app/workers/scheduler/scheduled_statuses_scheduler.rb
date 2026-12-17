@@ -14,34 +14,25 @@ class Scheduler::ScheduledStatusesScheduler
   private
 
   def publish_scheduled_statuses!
-    due_statuses.find_each do |scheduled_status|
+    NativeScheduledStatus.each_due(time_due_at) do |scheduled_status|
       PublishScheduledStatusWorker.perform_at(scheduled_status.scheduled_at, scheduled_status.id)
     end
   end
 
-  def due_statuses
-    ScheduledStatus.where(scheduled_at: ..time_due_at)
-  end
-
   def publish_scheduled_announcements!
-    due_announcements.find_each do |announcement|
+    due = Announcement.read { |db| Announcements::Queries::Scheduled.call(db, through: time_due_at) }
+    due.each do |announcement|
       PublishScheduledAnnouncementWorker.perform_at(announcement.scheduled_at, announcement.id)
     end
   end
 
-  def due_announcements
-    Announcement.unpublished.where('scheduled_at IS NOT NULL AND scheduled_at <= ?', time_due_at)
-  end
-
   def unpublish_expired_announcements!
-    expired_announcements.in_batches.update_all(published: false, scheduled_at: nil)
-  end
-
-  def expired_announcements
-    Announcement.published.where('ends_at IS NOT NULL AND ends_at <= ?', Time.now.utc)
+    Announcement.write('Announcements::Queries::Expire') do |db|
+      Announcements::Queries::Expire.call(db, now: Time.now.utc)
+    end
   end
 
   def time_due_at
-    Time.now.utc + ScheduledStatus::MINIMUM_OFFSET
+    Time.now.utc + NativeScheduledStatus::MINIMUM_OFFSET
   end
 end

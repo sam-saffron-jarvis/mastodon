@@ -11,7 +11,8 @@ class Api::V2::SuggestionsController < Api::BaseController
   before_action :schedule_fasp_retrieval
 
   def index
-    render json: @suggestions.get(limit_param(DEFAULT_ACCOUNTS_LIMIT), params[:offset].to_i), each_serializer: REST::SuggestionSerializer
+    suggestions = @suggestions.get(limit_param(DEFAULT_ACCOUNTS_LIMIT), params[:offset].to_i)
+    render json: suggestions, each_serializer: REST::SuggestionSerializer
   end
 
   def destroy

@@ -20,9 +20,9 @@ class RemoveStatusService < BaseService
     @options  = options
 
     with_redis_lock("distribute:#{@status.id}") do
-      @status.discard_with_reblogs
+      Posting::Discard.call(@status, include_already_discarded: true)
 
-      StatusPin.find_by(status: @status)&.destroy
+      StatusPins.unpin(account_id: @status.account_id, status_id: @status.id)
 
       remove_from_self if @account.local?
       remove_from_followers
@@ -50,7 +50,7 @@ class RemoveStatusService < BaseService
       # Revoke the quote while we get a chance… maybe this should be a `before_destroy` hook?
       RevokeQuoteService.new.call(@status.quote) if @status.quote&.quoted_account&.local? && @status.quote&.accepted?
 
-      @status.destroy! if permanently?
+      Posting::Destroy.call(@status) if permanently?
     end
   end
 
@@ -64,13 +64,13 @@ class RemoveStatusService < BaseService
   end
 
   def remove_from_followers
-    @account.followers_for_local_distribution.includes(:user).reorder(nil).find_each do |follower|
+    @account.each_local_follower do |follower|
       FeedManager.instance.unpush_from_home(follower, @status)
     end
   end
 
   def remove_from_lists
-    @account.lists_for_local_distribution.select(:id, :account_id).includes(account: :user).reorder(nil).find_each do |list|
+    Lists::List.local_distribution(@account.id, with_accounts: true).each do |list|
       FeedManager.instance.unpush_from_list(list, @status)
     end
   end
@@ -84,7 +84,7 @@ class RemoveStatusService < BaseService
 
     return if skip_streaming?
 
-    @status.active_mentions.find_each do |mention|
+    @status.active_mentions.each do |mention|
       redis.publish("timeline:#{mention.account_id}", @payload)
     end
   end
@@ -111,14 +111,14 @@ class RemoveStatusService < BaseService
     # because once original status is gone, reblogs will disappear
     # without us being able to do all the fancy stuff
 
-    @status.reblogs.rewhere(deleted_at: [nil, @status.deleted_at]).includes(:account).reorder(nil).find_each do |reblog|
+    Reblogs::Removal.boosts_for(@status).each do |reblog|
       RemoveStatusService.new.call(reblog, original_removed: true, skip_streaming: skip_streaming?)
     end
   end
 
   def remove_from_hashtags
-    @account.featured_tags.where(tag_id: @status.tags.map(&:id)).find_each do |featured_tag|
-      featured_tag.decrement(@status)
+    FeaturedTags.for_tag_ids(@account, @status.tags.map(&:id)).each do |featured_tag|
+      FeaturedTags.decrement(featured_tag, @status)
     end
 
     return unless @status.public_visibility?
@@ -153,7 +153,7 @@ class RemoveStatusService < BaseService
     return if @options[:redraft]
 
     if permanently?
-      @status.media_attachments.destroy_all
+      @status.media_attachments.each(&:destroy)
     else
       UpdateMediaAttachmentsPermissionsService.new.call(@status.media_attachments, :private)
     end

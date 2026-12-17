@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 class Api::V1::ProfilesController < Api::BaseController
+  include Api::RequestTokenSnapshot
+
   before_action -> { doorkeeper_authorize! :profile, :read, :'read:accounts' }, except: [:update]
   before_action -> { doorkeeper_authorize! :write, :'write:accounts' }, only: [:update]
   before_action :require_user!
@@ -16,7 +18,7 @@ class Api::V1::ProfilesController < Api::BaseController
     ActivityPub::UpdateDistributionWorker.perform_in(ActivityPub::UpdateDistributionWorker::DEBOUNCE_DELAY, @account.id)
 
     render json: @account, serializer: REST::ProfileSerializer
-  rescue ActiveRecord::RecordInvalid => e
+  rescue Mastodon::Persistence::RecordInvalid => e
     render json: ValidationErrorFormatter.new(e).as_json, status: 422
   end
 
@@ -39,5 +41,11 @@ class Api::V1::ProfilesController < Api::BaseController
       attribution_domains: [],
       fields_attributes: [:name, :value]
     )
+  end
+
+  private
+
+  def request_snapshot_allowed?
+    NativeApiAuth.profile_read_request?(request)
   end
 end

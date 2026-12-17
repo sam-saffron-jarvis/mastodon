@@ -15,6 +15,12 @@ RSpec.describe Mastodon::CLI::Maintenance do
   describe '#fix_duplicates' do
     let(:action) { :fix_duplicates }
 
+    it 'refuses to run destructive historical maintenance without Active Record' do
+      allow(Mastodon::QsqlRuntime).to receive(:ar_free?).and_return(true)
+
+      expect { subject }.to raise_error(Thor::Error, /QSQL_AR_FREE=0/)
+    end
+
     context 'when the database version is too old' do
       before do
         allow(ActiveRecord::Migrator).to receive(:current_version).and_return(2000_01_01_000000) # Earlier than minimum
@@ -80,11 +86,11 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_remote_accounts
-          Account.where(username: duplicate_account_username, domain: duplicate_account_domain)
+          described_class::Account.where(username: duplicate_account_username, domain: duplicate_account_domain)
         end
 
         def duplicate_local_accounts
-          Account.where(username: duplicate_account_username, domain: nil)
+          described_class::Account.where(username: duplicate_account_username, domain: nil)
         end
 
         def prepare_duplicate_data
@@ -125,7 +131,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_users
-          User.where(email: duplicate_email)
+          described_class::User.where(email: duplicate_email)
         end
 
         def prepare_duplicate_data
@@ -153,7 +159,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_users
-          User.where(confirmation_token: duplicate_confirmation_token)
+          described_class::User.where(confirmation_token: duplicate_confirmation_token)
         end
 
         def prepare_duplicate_data
@@ -181,7 +187,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_users
-          User.where(reset_password_token: duplicate_reset_password_token)
+          described_class::User.where(reset_password_token: duplicate_reset_password_token)
         end
 
         def prepare_duplicate_data
@@ -209,7 +215,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_account_domain_blocks
-          AccountDomainBlock.where(account: account, domain: duplicate_domain)
+          described_class::AccountDomainBlock.where(account_id: account.id, domain: duplicate_domain)
         end
 
         def prepare_duplicate_data
@@ -238,7 +244,9 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_announcement_reactions
-          AnnouncementReaction.where(account: account, announcement: announcement, name: name)
+          # The app model is retired; the CLI declares its own class for this
+          # table, so count through it with explicit foreign keys.
+          Mastodon::CLI::Maintenance::AnnouncementReaction.where(account_id: account.id, announcement_id: announcement.id, name: name)
         end
 
         def prepare_duplicate_data
@@ -262,15 +270,29 @@ RSpec.describe Mastodon::CLI::Maintenance do
               'Finished!'
             )
             .and change(duplicate_conversations, :count).from(2).to(1)
+
+          survivor = duplicate_conversations.sole
+          expect(survivor.id).to eq(@survivor.id)
+          expect(@moved_mute.reload).to have_attributes(account_id: @owner.id, conversation_id: survivor.id)
+          expect(@moved_conversation.reload).to have_attributes(account_id: @owner.id, conversation_id: survivor.id)
+          expect(@retained_mute.reload).to have_attributes(conversation_id: survivor.id)
+          expect(described_class::ConversationMute.exists?(@duplicate_mute.id)).to be false
         end
 
         def duplicate_conversations
-          Conversation.where(uri: uri)
+          described_class::Conversation.where(uri: uri)
         end
 
         def prepare_duplicate_data
           ActiveRecord::Base.connection.remove_index :conversations, :uri
-          duplicate_record(:conversation, uri: uri)
+          older = described_class::Conversation.create!(uri:)
+          @survivor = described_class::Conversation.create!(uri:)
+          @owner = Fabricate(:account)
+          conflicting_owner = Fabricate(:account)
+          @duplicate_mute = described_class::ConversationMute.create!(account_id: conflicting_owner.id, conversation_id: older.id)
+          @retained_mute = described_class::ConversationMute.create!(account_id: conflicting_owner.id, conversation_id: @survivor.id)
+          @moved_mute = described_class::ConversationMute.create!(account_id: @owner.id, conversation_id: older.id)
+          @moved_conversation = described_class::AccountConversation.create!(account_id: @owner.id, conversation_id: older.id)
         end
       end
 
@@ -293,7 +315,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_custom_emojis
-          CustomEmoji.where(shortcode: duplicate_shortcode, domain: duplicate_domain)
+          described_class::CustomEmoji.where(shortcode: duplicate_shortcode, domain: duplicate_domain)
         end
 
         def prepare_duplicate_data
@@ -320,7 +342,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_custom_emoji_categories
-          CustomEmojiCategory.where(name: duplicate_name)
+          described_class::CustomEmojiCategory.where(name: duplicate_name)
         end
 
         def prepare_duplicate_data
@@ -337,22 +359,37 @@ RSpec.describe Mastodon::CLI::Maintenance do
         let(:domain) { 'example.host' }
 
         it 'runs the deduplication process' do
+          expect(duplicate_domain_allows.count).to eq 2
+
           expect { subject }
             .to output_results(
               'Deduplicating domain_allows',
               'Restoring domain_allows indexes',
               'Finished!'
             )
-            .and change(duplicate_domain_allows, :count).from(2).to(1)
+
+          expect(duplicate_domain_allows.count).to eq 1
         end
 
         def duplicate_domain_allows
-          DomainAllow.where(domain: domain)
+          ActiveRecord::Base.connection.select_values(
+            ActiveRecord::Base.sanitize_sql_array(['SELECT id FROM domain_allows WHERE domain = ?', domain])
+          )
         end
 
         def prepare_duplicate_data
           ActiveRecord::Base.connection.remove_index :domain_allows, :domain
-          duplicate_record(:domain_allow, domain: domain)
+          Fabricate(:domain_allow, domain: domain)
+          # The retired model's fabricator is gone; bypass the unique index with
+          # a raw duplicate insert, as the maintenance task expects.
+          ActiveRecord::Base.connection.execute(
+            ActiveRecord::Base.sanitize_sql_array(
+              [
+                'INSERT INTO domain_allows (domain, created_at, updated_at) VALUES (?, ?, ?)',
+                domain, Time.current, Time.current
+              ]
+            )
+          )
         end
       end
 
@@ -374,12 +411,29 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_domain_blocks
-          DomainBlock.where(domain: domain)
+          described_class::DomainBlock.where(domain: domain)
         end
 
         def prepare_duplicate_data
           ActiveRecord::Base.connection.remove_index :domain_blocks, :domain
           duplicate_record(:domain_block, domain: domain)
+        end
+      end
+
+      context 'with duplicate unavailable domains' do
+        before do
+          ActiveRecord::Base.connection.remove_index :unavailable_domains, :domain
+        end
+
+        it 'keeps the newest historical row and preserves unrelated domains' do
+          model = described_class::UnavailableDomain
+          older = model.create!(domain: 'unavailable.example')
+          newer = model.create!(domain: older.domain)
+          unrelated = model.create!(domain: 'foreign.example')
+
+          expect { subject }.to output_results('Deduplicating unavailable_domains', 'Restoring unavailable_domains indexes', 'Finished!')
+
+          expect(model.order(:id)).to contain_exactly(newer, unrelated)
         end
       end
 
@@ -401,7 +455,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_email_domain_blocks
-          EmailDomainBlock.where(domain: domain)
+          described_class::EmailDomainBlock.where(domain: domain)
         end
 
         def prepare_duplicate_data
@@ -428,7 +482,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_media_attachments
-          MediaAttachment.where(shortcode: shortcode)
+          described_class::MediaAttachment.where(shortcode: shortcode)
         end
 
         def prepare_duplicate_data
@@ -455,7 +509,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_preview_cards
-          PreviewCard.where(url: url)
+          described_class::PreviewCard.where(url: url)
         end
 
         def prepare_duplicate_data
@@ -479,18 +533,18 @@ RSpec.describe Mastodon::CLI::Maintenance do
               'Restoring statuses indexes',
               'Finished!'
             )
-            .and change(duplicate_statuses, :count).from(2).to(1)
+            .and change { duplicate_statuses.count }.from(2).to(1)
         end
 
         def duplicate_statuses
-          Status.where(uri: uri)
+          Posting::FederatedUri.ids_for_uris([uri])
         end
 
         def prepare_duplicate_data
           ActiveRecord::Base.connection.remove_index :statuses, :uri
           Fabricate(:status, account: account, uri: uri)
           duplicate = Fabricate.build(:status, account: account, uri: uri)
-          duplicate.save(validate: false)
+          duplicate.save!(validate: false)
           Fabricate(:status_pin, account: account, status: duplicate)
           Fabricate(:status, in_reply_to_id: duplicate.id)
           Fabricate(:status, reblog_of_id: duplicate.id)
@@ -511,11 +565,11 @@ RSpec.describe Mastodon::CLI::Maintenance do
               'Restoring tags indexes',
               'Finished!'
             )
-            .and change(duplicate_tags, :count).from(2).to(1)
+            .and change { duplicate_tags.size }.from(2).to(1)
         end
 
         def duplicate_tags
-          Tag.where(name: name)
+          Tag.matching_name(name)
         end
 
         def prepare_duplicate_data
@@ -542,12 +596,14 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_webauthn_credentials
-          WebauthnCredential.where(external_id: external_id)
+          described_class::WebauthnCredential.where(external_id: external_id)
         end
 
         def prepare_duplicate_data
           ActiveRecord::Base.connection.remove_index :webauthn_credentials, :external_id
-          duplicate_record(:webauthn_credential, external_id: external_id)
+          Fabricate(:webauthn_credential, external_id:)
+          duplicate = Fabricate.build(:webauthn_credential, external_id:)
+          described_class::WebauthnCredential.insert!(duplicate.attributes.except('id', 'created_at', 'updated_at'))
         end
       end
 
@@ -569,7 +625,7 @@ RSpec.describe Mastodon::CLI::Maintenance do
         end
 
         def duplicate_webhooks
-          Webhook.where(url: url)
+          described_class::Webhook.where(url: url)
         end
 
         def prepare_duplicate_data

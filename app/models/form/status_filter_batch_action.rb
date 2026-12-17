@@ -14,11 +14,6 @@ class Form::StatusFilterBatchAction
 
   private
 
-  def status_filters
-    filter = current_account.custom_filters.find(filter_id)
-    filter.statuses.where(id: status_filter_ids)
-  end
-
   def process_action!
     return if status_filter_ids.empty?
 
@@ -29,6 +24,6 @@ class Form::StatusFilterBatchAction
   end
 
   def handle_remove!
-    status_filters.destroy_all
+    FilterRepository.new(current_account).destroy_status_rules!(filter_id, status_filter_ids)
   end
 end

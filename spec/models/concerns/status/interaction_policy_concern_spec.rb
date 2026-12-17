@@ -2,7 +2,7 @@
 
 require 'rails_helper'
 
-RSpec.describe Status::InteractionPolicyConcern do
+RSpec.describe Quotes::Approval do
   let(:status) { Fabricate(:status, quote_approval_policy: (0b0101 << 16) | 0b0010) }
 
   describe '#quote_policy_as_keys' do
@@ -25,7 +25,7 @@ RSpec.describe Status::InteractionPolicyConcern do
       context 'when it is a reblog' do
         let(:status) { Fabricate(:status, account: account, quote_approval_policy: 0, reblog: Fabricate(:status)) }
 
-        it 'returns :automatic' do
+        it 'returns :denied' do
           expect(status.quote_policy_for_account(account)).to eq :denied
         end
       end
@@ -50,9 +50,26 @@ RSpec.describe Status::InteractionPolicyConcern do
     context 'when the account falls into the unknown bucket' do
       let(:status) { Fabricate(:status, quote_approval_policy: (0b0001 << 16) | 0b0100) }
 
-      it 'returns :automatic because of the followers entry in the automatic policy' do
+      it 'returns :unknown for an unsupported automatic rule' do
         expect(status.quote_policy_for_account(account)).to eq :unknown
       end
     end
+  end
+
+  it 'tests each direction once and prefers a matching automatic rule over public manual access' do
+    viewer = Fabricate(:account)
+    groups = []
+    policy = InteractionPolicy.new((12 << 16) | 2)
+    result = described_class.decision(status, viewer.id, policy) { |group| groups << group; group == :following }
+    expect(result).to eq(:automatic)
+    expect(groups).to eq(%i(followers following))
+  end
+
+  it 'does not resample a denied follow direction during manual approval' do
+    groups = []
+    policy = InteractionPolicy.new((4 << 16) | 12)
+    result = described_class.decision(status, Fabricate(:account).id, policy) { |group| groups << group; group == :following }
+    expect(result).to eq(:manual)
+    expect(groups).to eq(%i(followers following))
   end
 end

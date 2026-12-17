@@ -34,11 +34,10 @@ RSpec.describe 'using the moderation subscription interface', feature: :moderati
       expect(page)
         .to have_title(I18n.t('admin.moderation_subscriptions.title'))
 
-      expect(ModerationSubscription.find_by(name: 'My first blocklist'))
-        .to have_attributes(url: 'https://example.org/blocklist.csv')
-
-      # The new subscription is displayed and can be visited
+      # The new subscription is displayed and can be visited.
       click_on 'My first blocklist'
+      subscription = ModerationSubscription.find(page.current_path.split('/').last)
+      expect(subscription).to have_attributes(url: 'https://example.org/blocklist.csv')
       expect(page)
         .to have_title(I18n.t('admin.moderation_subscriptions.show.title', name: 'My first blocklist'))
 
@@ -46,7 +45,7 @@ RSpec.describe 'using the moderation subscription interface', feature: :moderati
       click_on I18n.t('admin.moderation_subscriptions.show.edit')
       fill_in 'moderation_subscription_priority', with: 10
       expect { click_on I18n.t('generic.save_changes') }
-        .to change { ModerationSubscription.find_by(name: 'My first blocklist').priority }.from(0).to(10)
+        .to change { subscription.reload.priority }.from(0).to(10)
 
       # The subscription can be deleted
       expect { click_on I18n.t('admin.moderation_subscriptions.delete') }

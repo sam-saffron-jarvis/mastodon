@@ -29,7 +29,7 @@ class Admin::BaseAction
   end
 
   def save!
-    raise ActiveRecord::RecordInvalid, self unless save
+    raise Mastodon::Persistence::RecordInvalid, self unless save
   end
 
   def report
@@ -44,7 +44,8 @@ class Admin::BaseAction
 
   def process_strike!(action = type)
     authorize(target_account, :warn?)
-    @warning = target_account.strikes.create!(
+    @warning = AccountWarning.create!(
+      target_account:,
       account: current_account,
       report: report,
       action:,

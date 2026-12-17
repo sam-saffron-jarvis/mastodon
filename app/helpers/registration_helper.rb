@@ -16,11 +16,11 @@ module RegistrationHelper
   end
 
   def ip_blocked?(remote_ip)
-    IpBlock.severity_sign_up_block.containing(remote_ip.to_s).exists?
+    IpBlock.blocks_registration?(remote_ip.to_s)
   end
 
   def terms_agreement_label
-    if TermsOfService.live.exists?
+    if TermsOfService.latest_live
       t('auth.user_agreement_html', privacy_policy_path: privacy_policy_path, terms_of_service_path: terms_of_service_path)
     else
       t('auth.user_privacy_agreement_html', privacy_policy_path: privacy_policy_path)

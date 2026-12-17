@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 class Api::V1::Accounts::EndorsementsController < Api::V1::Accounts::BaseController
+  include Api::RequestTokenSnapshot
   include Authorization
 
   before_action -> { authorize_if_got_token! :read, :'read:accounts' }, only: :index
@@ -16,27 +17,31 @@ class Api::V1::Accounts::EndorsementsController < Api::V1::Accounts::BaseControl
   end
 
   def create
-    AccountPin.find_or_create_by!(account: current_account, target_account: @account)
+    AccountPin.endorse!(current_account, @account)
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships_presenter
   end
 
   def destroy
-    pin = AccountPin.find_by(account: current_account, target_account: @account)
-    pin&.destroy!
+    AccountPin.unendorse!(current_account, @account)
     render json: @account, serializer: REST::RelationshipSerializer, relationships: relationships_presenter
   end
 
   private
+
+  def request_snapshot_allowed?
+    NativeProfileConnections.request?(request)
+  end
 
   def set_endorsed_accounts
     @endorsed_accounts = @account.unavailable? ? [] : paginated_endorsed_accounts
   end
 
   def paginated_endorsed_accounts
-    @account.endorsed_accounts.without_suspended.includes(:account_stat, :user).paginate_by_max_id(
-      limit_param(DEFAULT_ACCOUNTS_LIMIT),
-      params[:max_id],
-      params[:since_id]
+    AccountPin.visible_endorsement_page(
+      @account.id,
+      limit: limit_param(DEFAULT_ACCOUNTS_LIMIT),
+      max_id: params[:max_id],
+      since_id: params[:since_id]
     )
   end
 

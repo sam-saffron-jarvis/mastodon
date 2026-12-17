@@ -32,7 +32,7 @@ class CollectionsController < ApplicationController
 
   def set_account
     if account_id_param.present?
-      @account = Account.local.find(account_id_param)
+      @account = Account.find_local_by_id!(account_id_param)
     else
       @collection = Collection.find(params[:id])
       @account = @collection.account
@@ -40,9 +40,9 @@ class CollectionsController < ApplicationController
   end
 
   def set_collection
-    @collection ||= @account.collections.find(params[:id])
+    @collection ||= Collection.find_owned!(account_id: @account.id, id: params[:id])
     authorize @collection, :show?
-  rescue ActiveRecord::RecordNotFound, Mastodon::NotPermittedError
+  rescue Mastodon::Persistence::RecordNotFound, Mastodon::NotPermittedError
     not_found
   end
 

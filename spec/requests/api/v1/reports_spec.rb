@@ -45,17 +45,32 @@ RSpec.describe 'Reports' do
         )
       )
 
-      expect(target_account.targeted_reports).to_not be_empty
-      expect(target_account.targeted_reports.first.comment).to eq 'reasons'
-      expect(target_account.targeted_reports.first.application).to eq token.application
+      expect(Report.targeting_account(target_account.id)).to_not be_empty
+      expect(Report.targeting_account(target_account.id).first.comment).to eq 'reasons'
+      expect(Report.targeting_account(target_account.id).first.application).to eq token.application
 
       expect(emails.size)
         .to eq(1)
       expect(emails.first)
         .to have_attributes(
           to: contain_exactly(admin.email),
-          subject: eq(I18n.t('admin_mailer.new_report.subject', instance: Rails.configuration.x.local_domain, id: target_account.targeted_reports.first.id))
+          subject: eq(I18n.t('admin_mailer.new_report.subject', instance: Rails.configuration.x.local_domain, id: Report.targeting_account(target_account.id).first.id))
         )
+    end
+
+    it 'respects staff authorization separately from email settings', :inline_jobs do
+      moderator = Fabricate(:moderator_user)
+      moderator.update!(settings_attributes: { 'notification_emails.report' => false })
+      outsider = Fabricate(:user)
+      outsider.update!(settings_attributes: { 'notification_emails.report' => true })
+      allow(LocalNotificationWorker).to receive(:perform_async).and_call_original
+
+      emails = capture_emails { subject }
+
+      report = Report.targeting_account(target_account.id).sole
+      expect(LocalNotificationWorker).to have_received(:perform_async).with(moderator.account_id, report.id, 'Report', 'admin.report')
+      expect(LocalNotificationWorker).not_to have_received(:perform_async).with(outsider.account_id, report.id, 'Report', 'admin.report')
+      expect(emails.flat_map(&:to)).to eq([admin.email])
     end
 
     context 'when a category is chosen' do
@@ -64,7 +79,7 @@ RSpec.describe 'Reports' do
       it 'saves category' do
         subject
 
-        expect(target_account.targeted_reports.first.spam?).to be true
+        expect(Report.targeting_account(target_account.id).first.spam?).to be true
       end
     end
 
@@ -76,8 +91,8 @@ RSpec.describe 'Reports' do
       it 'saves category and rule_ids' do
         subject
 
-        expect(target_account.targeted_reports.first.violation?).to be true
-        expect(target_account.targeted_reports.first.rule_ids).to contain_exactly(rule.id)
+        expect(Report.targeting_account(target_account.id).first.violation?).to be true
+        expect(Report.targeting_account(target_account.id).first.rule_ids).to contain_exactly(rule.id)
       end
     end
 

@@ -69,6 +69,18 @@ RSpec.describe 'Managing OAuth Tokens' do
       let(:grant_type) { 'client_credentials' }
       let(:code) { nil }
 
+      it 'reuses the active client token without reusing an owner’s token', :aggregate_failures do
+        token = Fabricate(:access_token, application:, scopes: 'read')
+        Fabricate(:access_token, application:, resource_owner_id: Fabricate(:user).id, scopes: 'read', created_at: 1.minute.from_now)
+
+        post '/oauth/token', params: {
+          grant_type: 'client_credentials', client_id: application.uid, client_secret: application.secret, scope: 'read'
+        }
+
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body[:access_token]).to eq(token.plaintext_token)
+      end
+
       context 'with no scopes specified' do
         let(:scope) { nil }
 
@@ -117,7 +129,7 @@ RSpec.describe 'Managing OAuth Tokens' do
       expect { subject }
         .to change { access_token.reload.revoked_at }.from(nil).to(be_present)
 
-      expect(Web::PushSubscription.where(access_token: access_token).count)
+      expect(access_token.web_push_subscriptions.size)
         .to eq(0)
       expect { web_push_subscription.reload }
         .to raise_error(ActiveRecord::RecordNotFound)

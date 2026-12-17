@@ -41,12 +41,19 @@ class Api::BaseController < ApplicationController
   end
 
   def current_resource_owner
-    @current_user ||= User.find(doorkeeper_token.resource_owner_id) if doorkeeper_token
+    token = doorkeeper_token
+    return unless token
+
+    @current_user ||= @native_api_auth_lookup ? @native_api_auth_lookup.owner : find_bearer_owner(token)
+  end
+
+  def find_bearer_owner(token)
+    User.find(token.resource_owner_id)
   end
 
   def current_user
     current_resource_owner || super
-  rescue ActiveRecord::RecordNotFound
+  rescue Mastodon::Persistence::RecordNotFound
     nil
   end
 
@@ -97,6 +104,74 @@ class Api::BaseController < ApplicationController
   end
 
   private
+
+  def doorkeeper_token
+    return super if Mastodon::QsqlRuntime.ar_free?
+
+    traced = request.get_header('HTTP_X_QSQL_NATIVE_AUTH') == '1'
+    status_create = controller_path == 'api/v1/statuses' && action_name == 'create' && NativeApiAuth.status_creation_request?(request)
+    direct = case controller_path
+             when 'api/v1/statuses' then status_create
+             when 'api/v1/timelines/home' then NativeApiAuth.home_request?(request)
+             when 'api/v2/notifications' then NativeApiAuth.grouped_notifications_request?(request)
+             when 'api/v1/statuses/contexts' then NativeApiAuth.context_request?(request)
+             when 'api/v1/accounts/relationships' then canonical_account_relationships_request? && NativeApiAuth.account_relationships_connection?
+             when 'api/v1/timelines/public' then NativeApiAuth.public_timeline_request?(request)
+             when 'api/v1/timelines/tag' then NativeApiAuth.tag_timeline_request?(request)
+             end
+    # Unlike direct readers, these endpoints must recheck the token after
+    # throttling. Join the owner to that second read, not to the Rack snapshot.
+    return super unless traced || direct || NativeApiAuth.joined_read?(request)
+    return @doorkeeper_token if defined?(@doorkeeper_token)
+
+    snapshot = NativeApiAuth.request_snapshot(request) if direct
+    if snapshot
+      if traced
+        return ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_request_snapshot(snapshot, direct:, status_create:) }
+      end
+
+      return load_request_snapshot(snapshot, direct:, status_create:)
+    end
+
+    # Keep existing direct-reader fallbacks for contexts that could not share
+    # the middleware snapshot, including scoped or replica connections.
+    if (!request.get? && !status_create) || request.get_header('HTTP_COOKIE').present? || (!direct && replica_enabled?) || !NativeApiAuth.supported_configuration?
+      return traced ? fallback_to_doorkeeper(:unsupported_request) { super } : super
+    end
+
+    credential = Doorkeeper::OAuth::Token.from_request(request, *NativeApiAuth::TOKEN_METHODS)
+    return @doorkeeper_token = nil if credential.nil? && !traced
+    unless NativeApiAuth.supported_token?(credential)
+      return traced ? fallback_to_doorkeeper(:unsupported_credential) { super } : super
+    end
+
+    load_application = controller_path == 'api/v1/apps/credentials'
+    unless NativeApiAuth.supported_connection?
+      return traced ? fallback_to_doorkeeper(:unsupported_connection) { super } : super
+    end
+
+    if traced
+      ActiveSupport::Notifications.instrument('native.api_auth', path: :native) { load_native_token(credential, load_application:, direct:, status_create:) }
+    else
+      load_native_token(credential, load_application:, direct:, status_create:)
+    end
+  end
+
+  def load_request_snapshot(snapshot, direct:, status_create:)
+    @native_api_auth_lookup = snapshot.lookup(status_create:)
+    @direct_api_auth = direct
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def load_native_token(credential, load_application:, direct:, status_create:)
+    @native_api_auth_lookup = NativeApiAuth.lookup(credential, load_application:, direct:, status_create:)
+    @direct_api_auth = direct
+    @doorkeeper_token = @native_api_auth_lookup.token
+  end
+
+  def fallback_to_doorkeeper(reason, &block)
+    ActiveSupport::Notifications.instrument('native.api_auth', path: :fallback, reason:, &block)
+  end
 
   def respond_with_error(code)
     render json: { error: Rack::Utils::HTTP_STATUS_CODES[code] }, status: code

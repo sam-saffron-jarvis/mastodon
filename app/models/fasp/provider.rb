@@ -19,46 +19,174 @@
 #  created_at              :datetime         not null
 #  updated_at              :datetime         not null
 #
-class Fasp::Provider < ApplicationRecord
-  include DebugConcern
+class Fasp::Provider
+  include StatusGraph::Record
+  include Fasp::Provider::DebugConcern
 
   RETRY_INTERVAL = 1.hour
 
-  has_many :fasp_backfill_requests, inverse_of: :fasp_provider, class_name: 'Fasp::BackfillRequest', dependent: :delete_all
-  has_many :fasp_debug_callbacks, inverse_of: :fasp_provider, class_name: 'Fasp::DebugCallback', dependent: :delete_all
-  has_many :fasp_subscriptions, inverse_of: :fasp_provider, class_name: 'Fasp::Subscription', dependent: :delete_all
-  has_many :fasp_capabilities, inverse_of: :fasp_provider, class_name: 'Fasp::Capability', dependent: :delete_all
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  S = ActiveModel::Type::String.new
+  B = ActiveModel::Type::Boolean.new
+  T = StatusGraph::Record::TimeType.new
+
+  class JsonValueType < ActiveModel::Type::Value
+    def cast(value)
+      return value unless value.is_a?(String)
+
+      JSON.parse(value)
+    rescue JSON::ParserError
+      value
+    end
+  end
+
+  attribute :id, I
+  attribute :base_url, S
+  attribute :confirmed, B, default: false
+  attribute :contact_email, S
+  attribute :delivery_last_failed_at, T
+  attribute :fediverse_account, S
+  attribute :name, S
+  attribute :privacy_policy, JsonValueType.new
+  attribute :provider_public_key_pem, S
+  attribute :remote_identifier, S
+  attribute :server_private_key_pem, S
+  attribute :sign_in_url, S
+  attribute :created_at, T
+  attribute :updated_at, T
 
   validates :name, presence: true
   validates :base_url, presence: true, url: true
   validates :provider_public_key_pem, presence: true
   validates :remote_identifier, presence: true
 
-  before_create :create_keypair
+  class << self
+    def instantiate(attributes = {})
+      record = new(attributes || {})
+      record.send(:mark_persisted)
+      record.send(:remember_original!)
+      record
+    end
 
-  scope :confirmed, -> { where(confirmed: true) }
-  scope :with_capability, lambda { |capability_name|
-    joins(:fasp_capabilities).where(fasp_capabilities: { name: capability_name, enabled: true })
-  }
+    def from_row(row)
+      instantiate(
+        id: row.id, base_url: row.base_url, confirmed: row.confirmed,
+        contact_email: row.contact_email, delivery_last_failed_at: row.delivery_last_failed_at,
+        fediverse_account: row.fediverse_account, name: row.name,
+        privacy_policy: row.privacy_policy, provider_public_key_pem: row.provider_public_key_pem,
+        remote_identifier: row.remote_identifier, server_private_key_pem: row.server_private_key_pem,
+        sign_in_url: row.sign_in_url, created_at: row.created_at, updated_at: row.updated_at
+      )
+    end
 
-  accepts_nested_attributes_for :fasp_capabilities
+    def admin_list
+      read { |db| FaspProviderQueries::AdminList.call(db) }.map { |row| from_row(row) }
+    end
 
-  def enabled_capabilities
-    fasp_capabilities.select(&:enabled).map(&:id)
+    def with_capability(capability_name)
+      read { |db| FaspProviderQueries::WithCapability.call(db, capability_name:) }.map { |row| from_row(row) }
+    end
+
+    def indexed_by_id(ids)
+      rows = read { |db| FaspProviderQueries::ByIds.call(db, ids:) }
+      rows.to_h { |row| [row.id, from_row(row)] }
+    end
+
+    def cast_id(value)
+      id = value.is_a?(Integer) ? value : Integer(value.to_s, 10)
+      id if StatusGraph::Record::ID_RANGE.cover?(id)
+    rescue ArgumentError, TypeError
+      nil
+    end
+
+    def find_one(id)
+      cast = cast_id(id)
+      row = read { |db| FaspProviderQueries::Find.call(db, id: cast) } if cast
+      return from_row(row) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::Provider with 'id'=#{id.inspect}"
+    end
+
+    # Signed API requests must never resolve an unconfirmed provider.
+    def confirmed_signer!(key_id)
+      id = cast_id(key_id)
+      row = read { |db| FaspProviderQueries::ConfirmedSigner.call(db, id:) } if id
+      return from_row(row) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find confirmed Fasp::Provider"
+    end
+
+    def count
+      read { |db| FaspProviderQueries::Count.call(db) }
+    end
+
+    def create(attributes = nil, **kwargs)
+      record = new(attributes, **kwargs)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs)
+      record = new(attributes, **kwargs)
+      record.save!
+      record
+    end
+
+    def transaction(&block)
+      Mastodon::Persistence.with_pg_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
+    end
   end
+
+  def initialize(attributes = nil, **kwargs)
+    attrs = {}
+    (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
+    kwargs.each { |key, value| attrs[key.to_s] = value }
+    caps = attrs.delete('fasp_capabilities')
+    super(attrs)
+    self.fasp_capabilities = caps if caps
+  end
+
+  def fasp_capabilities
+    @fasp_capabilities || Fasp::Capability.for_provider(id)
+  end
+
+  def fasp_capabilities=(values)
+    @fasp_capabilities = Array(values).map do |value|
+      if value.is_a?(Fasp::Capability)
+        value.fasp_provider = self
+        value
+      else
+        attrs = value.to_h.symbolize_keys
+        cap = Fasp::Capability.new(attrs)
+        cap.fasp_provider = self
+        cap
+      end
+    end
+  end
+
+  def fasp_capabilities_attributes=(attributes)
+    owned = fasp_capabilities.index_by(&:id)
+    attributes.to_h.each_value do |attrs|
+      attrs = attrs.to_h.symbolize_keys
+      next unless attrs[:id]
+
+      capability = owned[self.class.cast_id(attrs[:id])]
+      next unless capability
+
+      capability.update!(attrs.except(:id, :fasp_provider_id, :fasp_provider))
+    end
+  end
+
+  def confirmed? = !!confirmed
 
   def capability_enabled?(capability_name)
     return false unless confirmed?
 
-    fasp_capabilities.exists?(name: capability_name, enabled: true)
+    Fasp::Capability.enabled_for?(id, capability_name)
   end
 
-  def server_private_key
-    @server_private_key ||= OpenSSL::PKey.read(server_private_key_pem)
-  end
-
-  def server_public_key_base64
-    Base64.strict_encode64(server_private_key.raw_public_key)
+  def enabled_capabilities
+    fasp_capabilities.select(&:enabled?).map(&:id)
   end
 
   def provider_public_key_base64=(string)
@@ -69,6 +197,14 @@ class Fasp::Provider < ApplicationRecord
         'ed25519',
         Base64.strict_decode64(string)
       ).public_to_pem
+  end
+
+  def server_private_key
+    @server_private_key ||= OpenSSL::PKey.read(server_private_key_pem)
+  end
+
+  def server_public_key_base64
+    Base64.strict_encode64(server_private_key.raw_public_key)
   end
 
   def provider_public_key
@@ -99,11 +235,7 @@ class Fasp::Provider < ApplicationRecord
         contact_email: provider_info['contactEmail'],
         fediverse_account: provider_info['fediverseAccount']
       )
-      capabilities_info = provider_info['capabilities'] || []
-      fasp_capabilities.where.not(name: capabilities_info.map { |c| c['id'] }).destroy_all
-      capabilities_info.each do |capability_info|
-        fasp_capabilities.find_or_create_by!(name: capability_info['id'], version: capability_info['version'])
-      end
+      Fasp::Capability.sync!(id, provider_info['capabilities'] || [])
       save!
     end
   end
@@ -117,16 +249,172 @@ class Fasp::Provider < ApplicationRecord
   end
 
   def update_availability!
-    self.delivery_last_failed_at = (Time.current unless delivery_failure_tracker.available?)
-
+    new_value = Time.current unless delivery_failure_tracker.available?
+    self.delivery_last_failed_at = new_value
     save!
+  end
+
+  def saved_changes?
+    @saved_changes.present?
+  end
+
+  def saved_changes
+    @saved_changes || {}
+  end
+
+  def save(validate: true)
+    return false if validate && !valid?
+
+    @new_record ? insert_record : update_record
+    true
+  end
+
+  def save!
+    raise Mastodon::Persistence::RecordInvalid, self unless save
+
+    true
+  end
+
+  def update(attributes = {})
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes = {})
+    assign_attributes(attributes)
+    save! && self
+  end
+
+  def destroy
+    if persisted?
+      Fasp::Capability.write { |db| FaspCapabilityQueries::DeleteForProvider.call(db, fasp_provider_id: id) }
+      Fasp::Subscription.delete_for_provider(id)
+      Fasp::BackfillRequest.delete_for_provider(id)
+      Fasp::DebugCallback.delete_for_provider(id)
+      self.class.write { |db| FaspProviderQueries::Delete.call(db, id: id) }
+    end
+    mark_destroyed
+    self
+  end
+
+  def destroy!
+    destroy
+  end
+
+  def reload
+    row = self.class.read { |db| FaspProviderQueries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find Fasp::Provider with 'id'=#{id.inspect}" unless row
+
+    assign_row(row)
+    remember_original!
+    mark_persisted
+    @fasp_capabilities = nil
+    self
   end
 
   private
 
-  def create_keypair
-    self.server_private_key_pem ||=
-      OpenSSL::PKey.generate_key('ed25519').private_to_pem
+  def remember_original!
+    @original = attribute_snapshot
+    @saved_changes = {}
+  end
+
+  def attribute_snapshot
+    {
+      base_url: base_url, confirmed: confirmed?, contact_email: contact_email,
+      delivery_last_failed_at: delivery_last_failed_at,
+      fediverse_account: fediverse_account, name: name,
+      privacy_policy: privacy_policy, provider_public_key_pem: provider_public_key_pem,
+      remote_identifier: remote_identifier, server_private_key_pem: server_private_key_pem,
+      sign_in_url: sign_in_url
+    }
+  end
+
+  def assign_row(row)
+    self.id = row.id
+    self.base_url = row.base_url
+    self.confirmed = row.confirmed
+    self.contact_email = row.contact_email
+    self.delivery_last_failed_at = row.delivery_last_failed_at
+    self.fediverse_account = row.fediverse_account
+    self.name = row.name
+    self.privacy_policy = row.privacy_policy
+    self.provider_public_key_pem = row.provider_public_key_pem
+    self.remote_identifier = row.remote_identifier
+    self.server_private_key_pem = row.server_private_key_pem
+    self.sign_in_url = row.sign_in_url
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+  end
+
+  def json_value(value)
+    value.nil? || value.is_a?(String) ? JSON.generate(value) : JSON.generate(value)
+  end
+
+  def insert_record
+    now = Time.current.floor(6)
+    self.created_at ||= now
+    self.updated_at = now
+    self.server_private_key_pem ||= OpenSSL::PKey.generate_key('ed25519').private_to_pem
+    row = self.class.write do |db|
+      FaspProviderQueries::Insert.call(
+        db,
+        base_url: base_url, confirmed: confirmed?, contact_email: contact_email,
+        delivery_last_failed_at: delivery_last_failed_at,
+        fediverse_account: fediverse_account, name: name,
+        privacy_policy: json_value(privacy_policy),
+        provider_public_key_pem: provider_public_key_pem,
+        remote_identifier: remote_identifier,
+        server_private_key_pem: server_private_key_pem,
+        sign_in_url: sign_in_url, created_at: created_at, updated_at: updated_at
+      )
+    end
+    assign_row(row)
+    mark_persisted
+    save_assigned_capabilities!
+    remember_original!
+    self
+  end
+
+  def update_record
+    now = Time.current.floor(6)
+    current = attribute_snapshot
+    changes = current.keys.each_with_object({}) do |key, hash|
+      old = @original&.fetch(key, nil)
+      hash[key] = [old, current[key]] if old != current[key]
+    end
+    self.updated_at = now
+    row = self.class.write do |db|
+      FaspProviderQueries::Update.call(
+        db,
+        id: id, base_url: base_url, confirmed: confirmed?, contact_email: contact_email,
+        delivery_last_failed_at: delivery_last_failed_at,
+        fediverse_account: fediverse_account, name: name,
+        privacy_policy: json_value(privacy_policy),
+        provider_public_key_pem: provider_public_key_pem,
+        remote_identifier: remote_identifier,
+        server_private_key_pem: server_private_key_pem,
+        sign_in_url: sign_in_url, updated_at: updated_at
+      )
+    end
+    assign_row(row) if row
+    @saved_changes = changes
+    remember_original!
+    @saved_changes = changes
+    self
+  end
+
+  def save_assigned_capabilities!
+    return unless defined?(@fasp_capabilities) && @fasp_capabilities
+
+    saved = @fasp_capabilities.map do |capability|
+      capability.fasp_provider = self
+      capability.fasp_provider_id = id
+      capability.save! if capability.new_record?
+      capability
+    end
+    @fasp_capabilities = nil
+    saved
   end
 
   def retry_worthwile?

@@ -19,7 +19,7 @@ class SuspiciousSignInDetector
   end
 
   def previously_seen_ip?(request)
-    @user.ips.contained_by(masked_ip(request)).exists?
+    UserIp.previously_seen_in_network?(@user.id, masked_ip(request))
   end
 
   def freshly_signed_up?

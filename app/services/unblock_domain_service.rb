@@ -10,9 +10,9 @@ class UnblockDomainService < BaseService
   end
 
   def process_retroactive_updates
-    scope = Account.by_domain_and_subdomains(domain_block.domain)
+    accounts = DomainBlockAccounts.new(domain_block)
 
-    scope.where(silenced_at: domain_block.created_at).in_batches.update_all(silenced_at: nil) unless domain_block.noop?
-    scope.where(suspended_at: domain_block.created_at).in_batches.update_all(suspended_at: nil, suspension_origin: nil) if domain_block.suspend?
+    accounts.apply(DomainBlockQueries::UnsilenceAccounts) unless domain_block.noop?
+    accounts.apply(DomainBlockQueries::UnsuspendAccounts) if domain_block.suspend?
   end
 end

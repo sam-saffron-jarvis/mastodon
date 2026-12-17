@@ -34,15 +34,19 @@ class Api::V1::Admin::CanonicalEmailBlocksController < Api::BaseController
 
   def create
     authorize :canonical_email_block, :create?
-    @canonical_email_block = CanonicalEmailBlock.create!(resource_params)
-    log_action :create, @canonical_email_block
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do
+      @canonical_email_block = CanonicalEmailBlock.create!(resource_params)
+      log_action :create, @canonical_email_block
+    end
     render json: @canonical_email_block, serializer: REST::Admin::CanonicalEmailBlockSerializer
   end
 
   def destroy
     authorize @canonical_email_block, :destroy?
-    @canonical_email_block.destroy!
-    log_action :destroy, @canonical_email_block
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do
+      @canonical_email_block.destroy!
+      log_action :destroy, @canonical_email_block
+    end
     render_empty
   end
 
@@ -53,7 +57,7 @@ class Api::V1::Admin::CanonicalEmailBlocksController < Api::BaseController
   end
 
   def set_canonical_email_blocks
-    @canonical_email_blocks = CanonicalEmailBlock.order(id: :desc).to_a_paginated_by_id(limit_param(LIMIT), params_slice(:max_id, :since_id, :min_id))
+    @canonical_email_blocks = CanonicalEmailBlocks::Page.fetch(limit: limit_param(LIMIT), min_id: params[:min_id], max_id: params[:max_id], since_id: params[:since_id])
   end
 
   def set_canonical_email_blocks_from_test

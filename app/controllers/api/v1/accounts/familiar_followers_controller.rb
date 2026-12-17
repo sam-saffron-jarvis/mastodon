@@ -3,23 +3,15 @@
 class Api::V1::Accounts::FamiliarFollowersController < Api::BaseController
   before_action -> { doorkeeper_authorize! :read, :'read:follows' }
   before_action :require_user!
-  before_action :set_accounts
 
   def index
-    render json: familiar_followers.accounts, each_serializer: REST::FamiliarFollowersSerializer
+    presenter = FamiliarFollowersPresenter.for_ids(account_ids, current_user.account_id)
+    render json: presenter.accounts, each_serializer: REST::FamiliarFollowersSerializer
   end
 
   private
 
-  def set_accounts
-    @accounts = Account.without_suspended.where(id: account_ids).select(:id, :hide_collections)
-  end
-
-  def familiar_followers
-    FamiliarFollowersPresenter.new(@accounts, current_user.account_id)
-  end
-
   def account_ids
-    Array(params[:id]).map(&:to_i)
+    Array(params[:id]).filter_map { |id| Account.cast_id(id.to_i) }
   end
 end

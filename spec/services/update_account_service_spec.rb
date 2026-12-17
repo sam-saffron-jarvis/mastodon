@@ -34,6 +34,19 @@ RSpec.describe UpdateAccountService do
     end
   end
 
+  describe 'editing profile links' do
+    let(:account) { Fabricate(:account) }
+
+    it 'queues verification for new links only after a successful save' do
+      fields = [{ name: '', value: 'https://example.test/me' }]
+      expect(subject.call(account, { fields_attributes: fields })).to be false
+      expect(VerifyAccountLinksWorker.jobs).to be_empty
+
+      expect(subject.call(account, { fields_attributes: [{ name: 'Home', value: 'https://example.test/me' }] })).to be true
+      expect(VerifyAccountLinksWorker).to have_enqueued_sidekiq_job(account.id)
+    end
+  end
+
   describe 'adding domains to attribution_domains' do
     let(:account) { Fabricate(:account) }
     let!(:preview_card) { Fabricate(:preview_card, url: 'https://writer.example.com/article', unverified_author_account: account, author_account: nil) }

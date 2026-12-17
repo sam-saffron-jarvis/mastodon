@@ -23,4 +23,16 @@ RSpec.describe AccountSummary do
       end
     end
   end
+
+  it 'returns a materialized list with matching language first regardless of account ID' do
+    other_language = Fabricate(:account)
+    matching_language = Fabricate(:account)
+    described_class.upsert(account_id: other_language.id, language: 'es')
+    described_class.upsert(account_id: matching_language.id, language: 'en')
+
+    result = described_class.localized(:en)
+
+    expect(result).to be_an(Array)
+    expect(result.map(&:account_id)).to eq([matching_language.id, other_language.id])
+  end
 end

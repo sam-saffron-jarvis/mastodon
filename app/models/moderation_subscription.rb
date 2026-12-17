@@ -18,9 +18,8 @@
 #  created_at             :datetime         not null
 #  updated_at             :datetime         not null
 #
-
-class ModerationSubscription < ApplicationRecord
-  self.inheritance_column = nil
+class ModerationSubscription
+  include StatusGraph::Record
 
   DOMAIN_BLOCK_SEVERITY_TO_ACTION = {
     'suspend' => 'reject',
@@ -29,25 +28,136 @@ class ModerationSubscription < ApplicationRecord
 
   PRIORITY_LIMIT = (2**31) - 1
 
-  has_many :advisories, class_name: 'ModerationSubscriptionAdvisory', inverse_of: :moderation_subscription, dependent: :delete_all
-  has_many :suggestions, class_name: 'ModerationSuggestion', inverse_of: :moderation_subscription, dependent: :delete_all
+  TYPES = { 0 => 'csv_list', 1 => 'json' }.freeze
+  TYPE_CODES = TYPES.invert.freeze
+  LIST_ACTIONS = { 0 => 'accept', 1 => 'reject' }.freeze
+  LIST_ACTION_CODES = LIST_ACTIONS.invert.freeze
+
+  I = ActiveModel::Type::Integer.new(limit: 8)
+  S = ActiveModel::Type::String.new
+  B = ActiveModel::Type::Boolean.new
+  T = StatusGraph::Record::TimeType.new
+
+  attribute :id, I
+  attribute :apply_automatically, B, default: false
+  attribute :last_synced_at, T
+  attribute :list_action, I
+  attribute :name, S
+  attribute :override_unattributed, B, default: false
+  attribute :preserve_relationships, B, default: true
+  attribute :priority, I
+  attribute :retract_automatically, B, default: true
+  attribute :type, I
+  attribute :url, S
+  attribute :created_at, T
+  attribute :updated_at, T
 
   validates :name, presence: true
   validates :url, presence: true, url: true
-  validates :priority, presence: true, numericality: { in: (-PRIORITY_LIMIT..PRIORITY_LIMIT) }
+  validate :priority_is_valid
 
-  enum :type, {
-    csv_list: 0,
-    json: 1,
-  }
+  class << self
+    def from_row(row)
+      instantiate(
+        id: row.id, apply_automatically: row.apply_automatically,
+        last_synced_at: row.last_synced_at, list_action: row.list_action,
+        name: row.name, override_unattributed: row.override_unattributed,
+        preserve_relationships: row.preserve_relationships, priority: row.priority,
+        retract_automatically: row.retract_automatically, type: row.type,
+        url: row.url, created_at: row.created_at, updated_at: row.updated_at
+      )
+    end
 
-  enum :list_action, {
-    accept: 0,
-    reject: 1,
-  }, suffix: :action
+    def type_code(value) = value.nil? ? nil : (value.is_a?(Integer) ? value : TYPE_CODES[value.to_s])
+    def action_code(value) = value.nil? ? nil : (value.is_a?(Integer) ? value : LIST_ACTION_CODES[value.to_s])
+
+    # These operations already process every configured list. Read one ordered
+    # snapshot so an edit mid-run cannot replay or reorder the remaining lists.
+    def for_admin_index
+      read { |db| ModerationSubscriptionQueries::AdminIndex.call(db) }.map { |row| from_row(row) }
+    end
+
+    def for_application
+      read { |db| ModerationSubscriptionQueries::ApplicationOrder.call(db) }.map { |row| from_row(row) }
+    end
+
+    def for_synchronization
+      read { |db| ModerationSubscriptionQueries::SynchronizationOrder.call(db) }.map { |row| from_row(row) }
+    end
+
+    def find_one(id)
+      cast = cast_id(id)
+      row = (read { |db| ModerationSubscriptionQueries::Find.call(db, id: cast) } if cast)
+      return from_row(row) if row
+
+      raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSubscription with 'id'=#{id.inspect}"
+    end
+
+    def count
+      read { |db| ModerationSubscriptionQueries::Count.call(db) }
+    end
+
+    def create(attributes = nil, **kwargs)
+      record = new(attributes, **kwargs)
+      record.save
+      record
+    end
+
+    def create!(attributes = nil, **kwargs)
+      record = new(attributes, **kwargs)
+      record.save!
+      record
+    end
+
+    def transaction(&block)
+      Mastodon::Persistence.with_pg_errors { Qsql.source.transaction(connection_owner: ApplicationRecord, &block) }
+    end
+  end
+
+  def initialize(attributes = nil, **kwargs)
+    attrs = {}
+    (attributes || {}).to_h.each { |key, value| attrs[key.to_s] = value }
+    kwargs.each { |key, value| attrs[key.to_s] = value }
+    type = attrs.delete('type')
+    list_action = attrs.delete('list_action')
+    super(attrs)
+    self.type = type unless type.nil?
+    self.list_action = list_action unless list_action.nil?
+  end
+
+  def type
+    TYPES[@type_code]
+  end
+
+  def type=(value)
+    @type_code = ModerationSubscription.type_code(value)
+  end
+
+  def csv_list? = type == 'csv_list'
+  def json? = type == 'json'
+
+  def list_action
+    LIST_ACTIONS[@list_action_code]
+  end
+
+  def list_action=(value)
+    @list_action_code = ModerationSubscription.action_code(value)
+  end
+
+  def accept_action? = list_action == 'accept'
+  def reject_action? = list_action == 'reject'
+
+  def apply_automatically? = !!apply_automatically
+  def preserve_relationships? = !!preserve_relationships
+  def override_unattributed? = !!override_unattributed
+  def retract_automatically? = !!retract_automatically
 
   def to_log_human_identifier
     name
+  end
+
+  def to_param
+    id&.to_s
   end
 
   def apply_conditions
@@ -71,5 +181,123 @@ class ModerationSubscription < ApplicationRecord
     else
       raise ArgumentError
     end
+  end
+
+  def touch(column = :updated_at)
+    now = Time.current.floor(6)
+    self.class.write do |db|
+      ModerationSubscriptionQueries::Touch.call(db, now: now, id: id)
+    end
+    public_send(:"#{column}=", now) if respond_to?(:"#{column}=")
+    self.updated_at = now
+    true
+  end
+
+  def save(validate: true)
+    return false if validate && !valid?
+
+    @new_record ? insert_record : update_record
+    true
+  end
+
+  def save!
+    raise Mastodon::Persistence::RecordInvalid, self unless save
+
+    true
+  end
+
+  def update(attributes = {})
+    assign_attributes(attributes)
+    save
+  end
+
+  def update!(attributes = {})
+    assign_attributes(attributes)
+    save!
+    self
+  end
+
+  def destroy
+    if persisted?
+      ModerationSubscriptionAdvisory.delete_for_subscription(id)
+      ModerationSuggestion.delete_for_subscription!(id)
+      self.class.write { |db| ModerationSubscriptionQueries::Delete.call(db, id: id) }
+    end
+    mark_destroyed
+    self
+  end
+
+  def destroy!
+    destroy
+  end
+
+  def reload
+    row = self.class.read { |db| ModerationSubscriptionQueries::Find.call(db, id: id) }
+    raise Mastodon::Persistence::RecordNotFound, "Couldn't find ModerationSubscription with 'id'=#{id.inspect}" unless row
+
+    assign_row(row)
+    mark_persisted
+    self
+  end
+
+  private
+
+  def priority_is_valid
+    if priority.nil?
+      errors.add(:priority, :blank)
+    elsif !priority.is_a?(Integer) || priority < -PRIORITY_LIMIT || priority > PRIORITY_LIMIT
+      errors.add(:priority, :not_a_number)
+    end
+  end
+
+  def assign_row(row)
+    self.id = row.id
+    self.apply_automatically = row.apply_automatically
+    self.last_synced_at = row.last_synced_at
+    self.list_action = row.list_action
+    self.name = row.name
+    self.override_unattributed = row.override_unattributed
+    self.preserve_relationships = row.preserve_relationships
+    self.priority = row.priority
+    self.retract_automatically = row.retract_automatically
+    self.type = row.type
+    self.url = row.url
+    self.created_at = row.created_at
+    self.updated_at = row.updated_at
+  end
+
+  def insert_record
+    now = Time.current.floor(6)
+    self.created_at ||= now
+    self.updated_at = now
+    row = self.class.write do |db|
+      ModerationSubscriptionQueries::Insert.call(
+        db, apply_automatically: apply_automatically?, last_synced_at: last_synced_at,
+            list_action: @list_action_code, name: name,
+            override_unattributed: override_unattributed?,
+            preserve_relationships: preserve_relationships?, priority: priority,
+            retract_automatically: retract_automatically?, type: @type_code,
+            url: url, created_at: created_at, updated_at: updated_at
+      )
+    end
+    assign_row(row)
+    mark_persisted
+    self
+  end
+
+  def update_record
+    self.updated_at = Time.current.floor(6)
+    row = self.class.write do |db|
+      ModerationSubscriptionQueries::Update.call(
+        db, id: id, apply_automatically: apply_automatically?,
+            last_synced_at: last_synced_at, list_action: @list_action_code,
+            name: name, override_unattributed: override_unattributed?,
+            preserve_relationships: preserve_relationships?, priority: priority,
+            retract_automatically: retract_automatically?, type: @type_code,
+            url: url, updated_at: updated_at
+      )
+    end
+    assign_row(row) if row
+    self
   end
 end

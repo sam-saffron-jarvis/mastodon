@@ -21,7 +21,7 @@ RSpec.describe 'Admin Export Domain Allows' do
 
       # Invalid without file attached
       expect { click_on I18n.t('imports.upload') }
-        .to_not change(DomainAllow, :count)
+        .to_not change(NativeDomainAllow, :count)
       expect(page)
         .to have_text(I18n.t('admin.export_domain_allows.no_file'))
 
@@ -30,9 +30,9 @@ RSpec.describe 'Admin Export Domain Allows' do
       attach_file 'admin_import_data', file_fixture('domain_allows.csv')
 
       expect { click_on I18n.t('imports.upload') }
-        .to change(DomainAllow, :count).by(2)
+        .to change(NativeDomainAllow, :count).by(2)
 
-      expect(DomainAllow.pluck(:domain))
+      expect(NativeDomainAllow.allowed_domains)
         .to contain_exactly('good.domain', 'better.domain')
       expect(page)
         .to have_current_path(admin_instances_path)

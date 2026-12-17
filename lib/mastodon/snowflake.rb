@@ -15,7 +15,7 @@ module Mastodon::Snowflake
 
         begin
           yield
-        rescue ActiveRecord::RecordNotUnique
+        rescue Mastodon::Persistence::RecordNotUnique
           raise if tries > 100
 
           tries     += 1

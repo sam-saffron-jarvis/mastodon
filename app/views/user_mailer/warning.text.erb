@@ -10,11 +10,11 @@
 <%= @warning.text %>
 
 <% end %>
-<% if @warning.include_rule_violations? && @warning.report && !@warning.report.other? %>
-**<%= t('user_mailer.warning.reason') %>** <%= t("user_mailer.warning.categories.#{@warning.report.category}") %>
+<% if @report_category %>
+**<%= t('user_mailer.warning.reason') %>** <%= t("user_mailer.warning.categories.#{@report_category}") %>
 
-<% if @warning.report.violation? && @warning.report.rule_ids.present? %>
-<% @warning.report.rules.each do |rule| %>
+<% if @violated_rules %>
+<% @violated_rules.each do |rule| %>
 - <%= rule.text %>
 <% end %>
 

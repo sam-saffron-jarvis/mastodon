@@ -23,12 +23,16 @@
   support
   webmaster
 ).each do |str|
-  UsernameBlock.create_with(username: str, exact: true).find_or_create_by(username: str)
+  next if UsernameBlock.find_by(username: str)
+
+  UsernameBlock.create!({ username: str, exact: true })
 end
 
 %w(
   mastodon
   mastadon
 ).each do |str|
-  UsernameBlock.create_with(username: str, exact: false).find_or_create_by(username: str)
+  next if UsernameBlock.find_by(username: str)
+
+  UsernameBlock.create!({ username: str, exact: false })
 end

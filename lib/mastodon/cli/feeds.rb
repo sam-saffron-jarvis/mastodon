@@ -24,7 +24,8 @@ module Mastodon::CLI
     LONG_DESC
     def build(username = nil)
       if options[:all] || username.nil?
-        processed, = parallelize_with_progress(active_user_accounts) do |account|
+        cutoff = User::ACTIVE_DURATION.ago
+        processed, = parallelize_batches_with_progress(count: -> { FeedMaintenance.active_account_count(cutoff) }, batches: FeedMaintenance.each_active_account_batch(cutoff)) do |account|
           PrecomputeFeedService.new.call(account, skip_filled_timelines: options[:skip_filled_timelines]) unless dry_run?
         end
 
@@ -63,7 +64,8 @@ module Mastodon::CLI
         redis.scan_each(match: 'feed:home:*').each_slice(1000) do |keys|
           ids = keys.map { |key| key.split(':')[2] }.compact_blank
 
-          known_ids = User.confirmed.signed_in_recently.where(account_id: ids).pluck(:account_id)
+          numeric_ids = ids.filter_map { |id| Lists::List.cast_id(id) }
+          known_ids = FeedMaintenance.known_home_feed_ids(numeric_ids, User::ACTIVE_DURATION.ago)
 
           keys_to_delete = keys.filter { |key| known_ids.exclude?(key.split(':')[2]&.to_i) }
           redis.del(keys_to_delete)
@@ -73,7 +75,7 @@ module Mastodon::CLI
         redis.scan_each(match: 'feed:list:*').each_slice(1000) do |keys|
           ids = keys.map { |key| key.split(':')[2] }.compact_blank
 
-          known_ids = List.where(account_id: User.confirmed.signed_in_recently.select(:account_id)).where(id: ids).pluck(:id)
+          known_ids = known_list_feed_ids(ids)
 
           keys_to_delete = keys.filter { |key| known_ids.exclude?(key.split(':')[2]&.to_i) }
           redis.del(keys_to_delete)
@@ -83,8 +85,13 @@ module Mastodon::CLI
 
     private
 
-    def active_user_accounts
-      Account.joins(:user).merge(User.active)
+    def known_list_feed_ids(ids)
+      numeric_ids = ids.filter_map { |id| Lists::List.cast_id(id) }
+      return [] if numeric_ids.empty?
+
+      ListQueries.db do |db|
+        ListQueries::KnownFeedIds.call(db, ids: numeric_ids, cutoff: User::ACTIVE_DURATION.ago)
+      end
     end
   end
 end

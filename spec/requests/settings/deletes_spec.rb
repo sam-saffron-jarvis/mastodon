@@ -16,6 +16,17 @@ RSpec.describe 'Settings Deletes' do
           .to have_http_status(400)
       end
 
+      it 'records a deletion request before the background worker processes it' do
+        delete settings_delete_path, params: {
+          form_delete_confirmation: { username: user.account.username, password: user.password },
+        }
+
+        expect(response).to redirect_to(new_user_session_path)
+        expect(user.account.reload).to be_deleted
+        expect(user.account.deletion_request).to be_present
+        expect(AccountDeletionWorker).to have_enqueued_sidekiq_job(user.account_id)
+      end
+
       context 'when suspended' do
         let(:user) { Fabricate(:user, account_attributes: { suspended_at: Time.now.utc }) }
 

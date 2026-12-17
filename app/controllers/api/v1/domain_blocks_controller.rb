@@ -14,28 +14,27 @@ class Api::V1::DomainBlocksController < Api::BaseController
   end
 
   def create
-    current_account.block_domain!(domain_block_params[:domain])
-    AfterAccountDomainBlockWorker.perform_async(current_account.id, domain_block_params[:domain])
+    domain = domain_block_params[:domain]
+    current_account.block_domain!(domain)
+    AfterAccountDomainBlockWorker.perform_async(current_account.id, domain)
     render_empty
   end
 
   def destroy
-    current_account.unblock_domain!(domain_block_params[:domain])
+    domain = domain_block_params[:domain]
+    current_account.unblock_domain!(domain)
     render_empty
   end
 
   private
 
   def load_domain_blocks
-    account_domain_blocks.paginate_by_max_id(
-      limit_param(BLOCK_LIMIT),
-      params[:max_id],
-      params[:since_id]
+    AccountDomainBlock.page_for_account(
+      current_account.id,
+      limit: limit_param(BLOCK_LIMIT),
+      max_id: params[:max_id],
+      since_id: params[:since_id]
     )
-  end
-
-  def account_domain_blocks
-    current_account.domain_blocks
   end
 
   def next_path

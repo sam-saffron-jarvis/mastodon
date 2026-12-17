@@ -6,7 +6,7 @@ module Admin
 
     def destroy
       authorize @user, :disable_2fa?
-      @user.disable_two_factor!
+      UserSecurity::TwoFactorSettings.disable_all!(@user)
       log_action :disable_2fa, @user
       UserMailer.two_factor_disabled(@user).deliver_later!
       redirect_to admin_account_path(@user.account_id)

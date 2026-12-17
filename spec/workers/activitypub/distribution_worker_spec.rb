@@ -5,7 +5,8 @@ require 'rails_helper'
 RSpec.describe ActivityPub::DistributionWorker do
   subject { described_class.new }
 
-  let(:status)   { Fabricate(:status) }
+  let(:status) { Fabricate(:status, visibility:) }
+  let(:visibility) { :public }
   let(:follower) { Fabricate(:account, protocol: :activitypub, inbox_url: 'http://example.com', domain: 'example.com') }
 
   describe '#perform' do
@@ -14,9 +15,7 @@ RSpec.describe ActivityPub::DistributionWorker do
     end
 
     context 'with public status' do
-      before do
-        status.update(visibility: :public)
-      end
+      let(:visibility) { :public }
 
       it 'delivers to followers' do
         subject.perform(status.id)
@@ -27,9 +26,7 @@ RSpec.describe ActivityPub::DistributionWorker do
     end
 
     context 'with private status' do
-      before do
-        status.update(visibility: :private)
-      end
+      let(:visibility) { :private }
 
       it 'delivers to followers' do
         subject.perform(status.id)
@@ -43,8 +40,8 @@ RSpec.describe ActivityPub::DistributionWorker do
       let(:mentioned_account) { Fabricate(:account, protocol: :activitypub, inbox_url: 'https://foo.bar/inbox', domain: 'foo.bar') }
 
       before do
-        status.update(visibility: :direct)
-        status.mentions.create!(account: mentioned_account)
+        StatusFixture.write_row(status, visibility: :direct)
+        status.build_mention(account: mentioned_account).save!
       end
 
       it 'delivers to mentioned accounts' do

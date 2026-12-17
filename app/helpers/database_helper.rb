@@ -7,7 +7,9 @@ module DatabaseHelper
   module_function :replica_enabled?
 
   def with_read_replica(&block)
-    if replica_enabled?
+    if Mastodon::QsqlRuntime.ar_free?
+      Mastodon::QsqlRuntime.with_role(:reading, &block)
+    elsif replica_enabled?
       ApplicationRecord.connected_to(role: :reading, prevent_writes: true, &block)
     else
       yield
@@ -15,7 +17,9 @@ module DatabaseHelper
   end
 
   def with_primary(&block)
-    if replica_enabled?
+    if Mastodon::QsqlRuntime.ar_free?
+      Mastodon::QsqlRuntime.with_role(:writing, &block)
+    elsif replica_enabled?
       ApplicationRecord.connected_to(role: :writing, &block)
     else
       yield

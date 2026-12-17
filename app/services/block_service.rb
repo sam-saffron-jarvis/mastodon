@@ -12,19 +12,20 @@ class BlockService < BaseService
     handle_following_relationships
     handle_collections
 
-    NotificationPermission.where(account: account, from_account: target_account).destroy_all
+    NotificationPermission.revoke_from_sender(account.id, target_account.id)
 
-    ApplicationRecord.transaction do
-      @block = account.block!(target_account)
+    Qsql.source.transaction(connection_owner: ApplicationRecord) do |_db, transaction|
+      block = account.block!(target_account)
 
-      relay = Relay.find_by(account: target_account)
+      relay = Relay.for_actor(target_account.id)
+      RelayPreference.opt_out!(account.id, relay.id) if relay
 
-      RelayPreference.upsert({ relay_id: relay.id, account_id: account.id, enabled: false }, unique_by: %w(account_id relay_id)) if relay
+      transaction.after_commit do
+        BlockWorker.perform_async(account.id, target_account.id)
+        create_notification(block) if !target_account.local? && target_account.activitypub?
+      end
+      block
     end
-
-    BlockWorker.perform_async(account.id, target_account.id)
-    create_notification(@block) if !target_account.local? && target_account.activitypub?
-    @block
   end
 
   private
@@ -37,12 +38,12 @@ class BlockService < BaseService
 
   def handle_collections
     # Remove account from target_account's collections
-    @target_account.curated_collection_items.where(account: @account).find_each do |collection_item|
+    @target_account.curated_collection_items(featured_account: @account).each do |collection_item|
       RevokeCollectionItemService.new.call(collection_item)
     end
 
     # Remove target_account from account's collections
-    @account.curated_collection_items.where(account: @target_account).find_each do |collection_item|
+    @account.curated_collection_items(featured_account: @target_account).each do |collection_item|
       DeleteCollectionItemService.new.call(collection_item)
     end
   end

@@ -4,7 +4,11 @@ require_relative 'boot'
 
 require 'rails'
 
-require 'active_record/railtie'
+require_relative '../lib/mastodon/qsql_runtime'
+
+unless Mastodon::QsqlRuntime.ar_free?
+  require 'active_record/railtie'
+end
 # require 'active_storage/engine'
 require 'action_controller/railtie'
 require 'action_view/railtie'
@@ -21,8 +25,17 @@ require 'mail'
 # Require the gems listed in Gemfile, including any gems
 # you've limited to :test, :development, or :production.
 Bundler.require(*Rails.groups)
+Mastodon::QsqlRuntime.install_ar_free_qsql_compat!
+# discard requires active_record eagerly; keep normal Rails behavior available,
+# but do not load the Active Record library in the AR-free runtime.
+require 'discard' unless Mastodon::QsqlRuntime.ar_free?
+
+# Migration safety tooling is required only when Rails' ActiveRecord railtie is
+# part of the runtime; QSQL_AR_FREE=1 production boots without it.
+require 'strong_migrations' unless Mastodon::QsqlRuntime.ar_free?
 
 require_relative '../lib/exceptions'
+require_relative '../lib/mastodon/plain_model_serializer'
 require_relative '../lib/sanitize_ext/sanitize_config'
 require_relative '../lib/paperclip/url_generator_extensions'
 require_relative '../lib/paperclip/attachment_extensions'
@@ -34,6 +47,7 @@ require_relative '../lib/paperclip/response_with_limit_adapter'
 require_relative '../lib/terrapin/multi_pipe_extensions'
 require_relative '../lib/mastodon/middleware/public_file_server'
 require_relative '../lib/mastodon/middleware/socket_cleanup'
+require_relative '../lib/mastodon_request_throttle'
 require_relative '../lib/mastodon/email_configuration_helper'
 require_relative '../lib/mastodon/feature'
 require_relative '../lib/mastodon/snowflake'
@@ -47,8 +61,10 @@ require_relative '../lib/chewy/strategy/mastodon'
 require_relative '../lib/chewy/strategy/bypass_with_warning'
 require_relative '../lib/rails/engine_extensions'
 require_relative '../lib/action_dispatch/remote_ip_extensions'
-require_relative '../lib/active_record/database_tasks_extensions'
-require_relative '../lib/active_record/batches'
+unless Mastodon::QsqlRuntime.ar_free?
+  require_relative '../lib/active_record/database_tasks_extensions'
+  require_relative '../lib/active_record/batches'
+end
 require_relative '../lib/simple_navigation/item_extensions'
 require_relative '../lib/json-canonicalization/floats_fix'
 require_relative '../lib/json-ld/safe_rdf'
@@ -59,6 +75,628 @@ module Mastodon
   class Application < Rails::Application
     # Initialize configuration defaults for originally generated Rails version.
     config.load_defaults 8.1
+
+    # A feature may keep its SQL beside its commands. Both directories must be
+    # loaded before qsql checks write grants, even without Rails eager loading.
+    config.qsql.query_globs = %w(app/queries/**/*.rb app/features/**/queries.rb)
+
+    if Mastodon::QsqlRuntime.ar_free?
+      # Qsql.with uses our standalone Qsql::Pool source (config/initializers/qsql_runtime.rb).
+      config.qsql.pools = :direct
+      config.qsql.direct_pool_size = nil
+      config.qsql.preload_model_metadata = [].freeze
+    else
+      config.qsql.direct_pool_size = 2
+    end
+    config.x.qsql_direct_write_grants = {
+      token_tracking: %w(NativeApiAuthQueries::TrackLastUse).freeze,
+      everyone_role: %w(NativeApiAuthQueries::InsertEveryone).freeze,
+      account_aliases: %w(
+        AccountAliases::Queries::Insert AccountAliases::Queries::Delete AccountAliases::Queries::PurgeBatch
+      ).freeze,
+      tag_follows: %w(
+        TagFollows::Queries::Insert TagFollows::Queries::ByAccountAndTag[lock]
+        TagFollows::Queries::DeleteById TagFollows::Queries::DeleteAccountBatch TagFollows::Queries::ReassignById
+      ).freeze,
+      list_write: %w(
+        ListQueries::InsertList
+        ListQueries::UpdateList[title]
+        ListQueries::UpdateList[replies_policy]
+        ListQueries::UpdateList[exclusive]
+        ListQueries::UpdateList[replies_policy,title]
+        ListQueries::UpdateList[exclusive,title]
+        ListQueries::UpdateList[exclusive,replies_policy]
+        ListQueries::UpdateList[exclusive,replies_policy,title]
+        ListQueries::LockOwnedId
+        ListQueries::DeleteList
+        ListQueries::InsertMembership
+        ListQueries::DeleteMembershipsForListAccounts
+        ListQueries::DeleteMembershipsForOwnedLists
+        ListQueries::PurgeMembershipBatch
+        ListQueries::PurgeOwnedBatch
+        ListQueries::ReassignMembershipsForFollows
+      ).freeze,
+      marker_write: %w(NativeMarkerQueries::Insert NativeMarkerQueries::LockedOwned NativeMarkerQueries::Update).freeze,
+      scheduled_status_lifecycle: %w(
+        NativeScheduledStatusQueries::Insert
+        NativeScheduledStatusQueries::Update
+        NativeScheduledStatusQueries::Delete NativeScheduledStatusQueries::DeleteBatch
+      ).freeze,
+      appeal_write: %w(
+        AppealQueries::Insert
+        AppealQueries::Approve
+        AppealQueries::Reject
+        AppealQueries::Delete
+      ).freeze,
+      terms_of_service_write: %w(
+        InstanceTerms::Queries::Insert
+        InstanceTerms::Queries::UpdateDraft
+        InstanceTerms::Queries::ClaimDistribution
+        InstanceTerms::Queries::SetEffectiveDate
+        InstanceTerms::Queries::RequireInterstitial
+        InstanceTerms::Queries::Delete
+      ).freeze,
+      warning_preset_write: %w(
+        AccountWarningPresetQueries::Insert
+        AccountWarningPresetQueries::InsertWithId
+        AccountWarningPresetQueries::Update[action_category]
+        AccountWarningPresetQueries::Update[action_category,text]
+        AccountWarningPresetQueries::Update[action_category,text,title]
+        AccountWarningPresetQueries::Update[action_category,title]
+        AccountWarningPresetQueries::Update[text]
+        AccountWarningPresetQueries::Update[text,title]
+        AccountWarningPresetQueries::Update[title]
+        AccountWarningPresetQueries::Delete
+      ).freeze,
+      custom_emoji_category_write: %w(
+        CustomEmojiCategoryQueries::Insert
+        CustomEmojiCategoryQueries::InsertWithId
+        CustomEmojiCategoryQueries::LockByName
+        CustomEmojiCategoryQueries::Update[featured_emoji_id]
+        CustomEmojiCategoryQueries::Update[featured_emoji_id,name]
+        CustomEmojiCategoryQueries::Update[name]
+        CustomEmojiCategoryQueries::Delete
+      ).freeze,
+      cache_recount: %w(
+        CounterRecount::Queries::RecountAccounts
+        CounterRecount::Queries::RecountStatuses
+      ).freeze,
+      account_merge: %w(
+        AccountMerge::Queries::LockAccounts AccountMerge::Queries::Collections
+        AccountMerge::Queries::CollectionMemberships AccountMerge::Queries::DeletionRequests
+        AccountMerge::Queries::ListMemberships AccountMerge::Queries::MentionRecipients
+        AccountMerge::Queries::BlockedEmailReferences
+        AccountMerge::Queries::WarningSubjects
+        AccountMerge::Queries::AppealAuthors
+        AccountMerge::Queries::ModerationNoteSubjects
+        AccountMerge::Queries::ModerationNoteAuthors
+      ).freeze,
+      filter_write: %w(
+        FilterQueries::Category[lock] FilterQueries::LockKeywordCategory
+        FilterQueries::InsertCategory FilterQueries::UpdateCategory FilterQueries::DeleteCategory
+        FilterQueries::InsertKeyword FilterQueries::UpdateKeyword FilterQueries::DeleteKeyword
+        FilterQueries::UpdateKeywordFromSnapshot FilterQueries::UpdateKeywordFromSnapshot[legacy_guard]
+        FilterQueries::UpdateLegacyCategoryFromSnapshot FilterQueries::DeleteOwnedKeyword
+        FilterQueries::InsertStatusRule FilterQueries::DeleteOwnedStatusRule
+        FilterQueries::PurgeCategories
+      ).freeze,
+      announcement_write: %w(
+        Announcements::Queries::Insert
+        Announcements::Queries::Edit
+        Announcements::Queries::Publish Announcements::Queries::Unpublish
+        Announcements::Queries::PrepareBroadcast
+        Announcements::Queries::Expire
+        Announcements::Queries::ClaimDistribution
+        Announcements::Queries::Delete
+        AnnouncementMuteQueries::Insert AnnouncementMuteQueries::LockedFindId
+        AnnouncementMuteQueries::DeleteForAnnouncement AnnouncementMuteQueries::DeleteForAccount
+        AnnouncementReactionQueries::Insert AnnouncementReactionQueries::Delete
+      ).freeze,
+      site_upload_write: %w(
+        SiteUploadQueries::Insert
+        SiteUploadQueries::Update
+        SiteUploadQueries::Delete
+      ).freeze,
+      moderation_suggestion_write: %w(
+        ModerationSuggestionQueries::Insert
+        ModerationSuggestionQueries::Update
+        ModerationSuggestionQueries::Upsert
+        ModerationSuggestionQueries::Delete
+        ModerationSuggestionQueries::DeleteByIds
+        ModerationSuggestionQueries::UpdateStateByIds
+        ModerationSuggestionQueries::UpdateSubscriptionByIds
+      ).freeze,
+      account_migration_write: %w(
+        AccountMigrationQueries::Insert
+      ).freeze,
+      account_summary_write: %w(
+        AccountSummaryQueries::Upsert
+        AccountSummaryQueries::RefreshDelete
+        AccountSummaryQueries::RefreshUpsert
+      ).freeze,
+      account_domain_block_write: %w(
+        AccountDomainBlockQueries::Insert
+        AccountDomainBlockQueries::Delete
+      ).freeze,
+      account_note_write: %w(
+        AccountNoteQueries::Insert
+        AccountNoteQueries::ReassignOwner AccountNoteQueries::ReassignTarget
+        AccountNoteQueries::Update
+        AccountNoteQueries::Delete
+      ).freeze,
+      account_pin_write: %w(
+        AccountPinQueries::Insert
+        AccountPinQueries::ReassignOwner AccountPinQueries::ReassignTarget
+        AccountPinQueries::Delete
+        AccountPinQueries::DeletePair
+      ).freeze,
+      account_deletion_request_write: %w(
+        AccountDeletionRequestQueries::Insert
+        AccountDeletionRequestQueries::Delete
+        AccountDeletionRequestQueries::DeleteByAccountId
+      ).freeze,
+      report_write: %w(
+        ReportQueries::RemoveStatusEvidence
+        ReportQueries::AppendStatusEvidence
+        ReportQueries::Insert
+        ReportQueries::SetAssignment ReportQueries::SetResolution ReportQueries::SetReason
+        ReportQueries::ReassignReporter
+        ReportQueries::Delete
+        ReportQueries::Touch
+      ).freeze,
+      report_note_write: %w(
+        ReportNoteQueries::Insert
+        ReportNoteQueries::Delete
+        ReportNoteQueries::DeleteByReportId
+      ).freeze,
+      server_check_write: %w(
+        Admin::ServerCheckQueries::Insert
+        Admin::ServerCheckQueries::Update
+        Admin::ServerCheckQueries::Delete
+      ).freeze,
+      email_subscription_write: %w(
+        EmailSubscriptionQueries::Insert
+        EmailSubscriptionQueries::Confirm
+        EmailSubscriptionQueries::Delete
+        EmailSubscriptionQueries::DeleteByIds
+        EmailSubscriptionQueries::DeleteAll
+      ).freeze,
+      action_log_write: %w(
+        Admin::ActionLogQueries::Insert
+        Admin::ActionLogQueries::Delete
+        Admin::ActionLogQueries::DeleteByAccountId
+      ).freeze,
+      collection_report_write: %w(
+        CollectionReportQueries::Insert
+        CollectionReportQueries::Delete
+        CollectionReportQueries::DeleteByReportId
+      ).freeze,
+      email_domain_block_write: %w(
+        EmailDomainBlockQueries::Insert
+        EmailDomainBlockQueries::Update
+        EmailDomainBlockQueries::Delete
+      ).freeze,
+      ip_block_write: %w(
+        IpBlockQueries::Insert
+        IpBlockQueries::Update
+        IpBlockQueries::Delete
+        IpBlockQueries::DeleteByIds
+      ).freeze,
+      rule_write: %w(
+        RuleQueries::Insert
+        RuleQueries::Update
+        RuleQueries::Delete
+        RuleTranslationQueries::Insert
+        RuleTranslationQueries::Update
+        RuleTranslationQueries::Delete
+      ).freeze,
+      software_write: %w(
+        SoftwareUpdateQueries::Insert
+        SoftwareUpdateQueries::Upsert
+        SoftwareUpdateQueries::Delete
+        SoftwareUpdateQueries::DeleteByVersionsNot
+        SoftwareDeprecationQueries::Insert
+        SoftwareDeprecationQueries::UpdateAll
+        SoftwareDeprecationQueries::Delete
+        SoftwareDeprecationQueries::DeleteByBranchNot
+      ).freeze,
+      block_write: %w(
+        UsernameBlockQueries::Insert
+        UsernameBlockQueries::Update
+        UsernameBlockQueries::Delete
+        CanonicalEmailBlocks::Queries::Insert
+        CanonicalEmailBlocks::Queries::Delete
+        CanonicalEmailBlocks::Queries::DeleteByReferenceAccountId
+        CanonicalEmailBlocks::Queries::DeleteByHash
+      ).freeze,
+      annual_report_write: %w(
+        GeneratedAnnualReportQueries::Insert
+        GeneratedAnnualReportQueries::MarkViewed
+        GeneratedAnnualReportQueries::DeleteForAccount
+      ).freeze,
+      settings_write: %w(
+        SettingQueries::Insert
+        SettingQueries::Update
+        SettingQueries::DeleteByVar
+        WebSettings::Queries::Replace
+      ).freeze,
+      trend_write: %w(
+        PreviewCardProviderQueries::ReviewMany PreviewCardProviderQueries::ReviewOne
+        RankedTrendQueries::UpsertStatuses RankedTrendQueries::UpsertTags RankedTrendQueries::UpsertLinks
+        RankedTrendQueries::DeleteStatuses RankedTrendQueries::DeleteTags RankedTrendQueries::DeleteLinks
+        RankedTrendQueries::RecalculateStatusRanks RankedTrendQueries::RecalculateTagRanks RankedTrendQueries::RecalculateLinkRanks
+        RankedTrendQueries::RequestProviderReview RankedTrendQueries::RequestTagReview RankedTrendQueries::SetStatusTrendable RankedTrendQueries::ReviewTags RankedTrendQueries::ReviewPost
+        RankedTrendQueries::SetLinkTrendable RankedTrendQueries::UpdateTagPeak RankedTrendQueries::UpdateLinkPeak
+      ).freeze,
+      status_graph_write: %w(
+        Posting::Queries::InsertStatus Posting::Queries::InsertStatusWithId
+        Posting::Queries::InsertStatusWithId[ignore_id_collision]
+        Posting::Queries::ReviseContent Posting::Queries::DeleteStatus
+        Posting::Queries::ExpandAudience Posting::Queries::ResolveThread AccountMerge::Queries::TransferPost AccountMerge::Queries::TransferPolls
+        Posting::Queries::LockForDiscard Posting::Queries::MarkDiscarded Posting::Queries::CascadeToBoosts
+        Reblogs::Queries::LockKeptTarget StatusGraphQueries::LockStatus
+        Posting::Queries::StoreUri StatusGraphQueries::UpdateStatusPollId
+        StatusGraphQueries::EnsureDiscardedStatusStat
+        StatusGraphQueries::InsertStatusStat StatusGraphQueries::UpdateStatusStat
+        Posting::Queries::SetRemoteStatusCounts
+        Posting::Queries::DecrementAuthorStatusCount
+        Posting::Queries::IncrementStatusStatCount Posting::Queries::DecrementStatusStatCount
+        StatusGraphQueries::InsertConversation
+        StatusGraphQueries::InsertConversationForUri StatusGraphQueries::SetConversationRoot
+        Quotes::Queries::InsertQuote Quotes::Queries::UpdateQuote Quotes::Queries::DeleteQuote
+        Quotes::Queries::TouchQuote Quotes::Queries::TransferAuthor Quotes::Queries::TransferTarget
+        StatusGraphQueries::InsertPoll StatusGraphQueries::RevisePoll StatusGraphQueries::DeletePoll
+        PollVoteQueries::Insert PollVoteQueries::DeleteForPoll PollVoteQueries::Reassign
+        StatusGraphQueries::InsertMention StatusGraphQueries::SetMentionSilence StatusGraphQueries::DeleteMention
+        StatusGraphQueries::InsertTag StatusGraphQueries::UpdateTag StatusGraphQueries::DeleteTag
+        TagQueries::RecordStatusUsage
+        Posting::TaggedCollections::Queries::Resolve Posting::TaggedCollections::Queries::Attach Posting::TaggedCollections::Queries::Attach[refresh]
+        StatusGraphQueries::InsertPreviewCardsStatus StatusGraphQueries::DeletePreviewCardsStatus
+        StatusGraphQueries::InsertPreviewCard StatusGraphQueries::UpdatePreviewCard StatusGraphQueries::DeletePreviewCard
+        PreviewCardQueries::ClearImages PreviewCardQueries::DeleteStatusLinks
+        StatusGraphQueries::InsertStatusEdit
+        ConversationMutes::Queries::Insert ConversationMutes::Queries::Delete ConversationMutes::Queries::PurgeBatch
+        ConversationMutes::Queries::LockedOwned ConversationMutes::Queries::LockedOwnedNullConversation
+        StatusPins::Queries::InsertStatusPin StatusPins::Queries::DeleteStatusPin
+        StatusPins::Queries::Transfer
+        ActivityPubReplyFilterQueries::TouchFetchedReplies ActivityPubReplyFilterQueries::ClaimRootReplyFetch
+        PreviewCardAttributionQueries::UpdateAttribution
+        AccountLifecycle::Queries::DeleteStatusTrends
+        StatusGraphQueries::InsertTagTrend StatusGraphQueries::UpdateTagTrend StatusGraphQueries::DeleteTagTrend
+        StatusGraphQueries::InsertPreviewCardTrend StatusGraphQueries::UpdatePreviewCardTrend StatusGraphQueries::DeletePreviewCardTrend
+        StatusGraphQueries::InsertPreviewCardProvider StatusGraphQueries::UpdatePreviewCardProvider StatusGraphQueries::DeletePreviewCardProvider
+        CustomEmojiQueries::Insert CustomEmojiQueries::Update CustomEmojiQueries::Delete
+        AccountConversations::Queries::AccountConversationsContainingStatus
+        AccountConversations::Queries::InsertAccountConversation AccountConversations::Queries::UpdateAccountConversation AccountConversations::Queries::DeleteAccountConversation
+        FeaturedCollections::Queries::InsertCollection FeaturedCollections::Queries::UpdateCollection FeaturedCollections::Queries::DeleteCollection
+        FeaturedCollections::Queries::InsertCollectionItem FeaturedCollections::Queries::UpdateCollectionItem FeaturedCollections::Queries::DeleteCollectionItem
+        FeaturedCollections::Queries::IncrementCollectionItemCount FeaturedCollections::Queries::PruneMissing
+        FeaturedCollections::Queries::LockCollectionMembership FeaturedCollections::Queries::LockMembershipAccountKey
+        MediaAttachmentQueries::Update MediaAttachmentQueries::Delete
+        MediaAttachmentQueries::SetAccount MediaAttachmentQueries::SetStatus MediaAttachmentQueries::SetDescription
+        MediaAttachmentQueries::SetMetadata MediaAttachmentQueries::SetProcessing MediaAttachmentQueries::SetUpdatedAt
+        MediaProcessing::Queries::SetProcessingState MediaProcessing::Queries::SaveOriginal
+        MediaUploads::Queries::Edit MediaUploads::Queries::RemoveUnposted
+        MediaAttachmentQueries::Insert MediaAttachmentQueries::Insert[explicit_id]
+        MediaMaintenance::Queries::DeleteMany MediaMaintenance::Queries::ClearCachedFiles
+        StatusGraphQueries::AddStatusTag StatusGraphQueries::RemoveStatusTag StatusGraphQueries::DeleteStatusTags
+        StatusGraphQueries::UnattachedMediaForAccount[lock]
+        StatusGraphQueries::AccountMediaForUpdate[lock]
+        StatusGraphQueries::AttachMediaAttachment[timestamp] StatusGraphQueries::AttachMediaAttachmentsByIds
+        Posting::Mentions::Queries::Silence Posting::TaggedCollections::Queries::DeleteByIds
+        NativeFeaturedTagQueries::Insert NativeFeaturedTagQueries::InsertAll NativeFeaturedTagQueries::UpdateName
+        NativeFeaturedTagQueries::Destroy NativeFeaturedTagQueries::IncrementFor
+        NativeFeaturedTagQueries::DecrementCount NativeFeaturedTagQueries::DecrementCountAndClearLastStatus
+        NativeFeaturedTagQueries::DecrementCountAndSetLastStatus
+        NativeFeaturedTagQueries::DestroyForAccountAndTagNames NativeFeaturedTagQueries::DestroyForAccountExcludingTagNames
+        NativeFeaturedTagQueries::DestroyForAccount
+        Favourites::Queries::Insert Favourites::Queries::Lock Favourites::Queries::Delete
+        Favourites::Queries::Purge Favourites::Queries::Reattribute Favourites::Queries::ChangeStat
+        Bookmarks::Queries::Insert Bookmarks::Queries::LockedFind Bookmarks::Queries::Delete
+        Bookmarks::Queries::DeleteForStatus Bookmarks::Queries::Purge
+      ).freeze,
+      identity_write: %w(
+        AccountPersistence::Queries::LockAccount
+        AccountPersistence::Queries::Insert
+        AccountPersistence::Queries::InsertWithId
+        AccountPersistence::Queries::Update
+        AccountQueries::Delete
+        UserRegistration::Queries::EraseInactiveSignupIps
+        UserSecurity::Queries::ConsumeOtp UserSecurity::Queries::ConsumeOtpBackupCode
+        UserSecurity::Queries::LockUser
+        UserPersistence::Queries::Insert
+        UserPersistence::Queries::InsertWithId
+        UserPersistence::Queries::Update
+        UserQueries::Delete
+        UserRegistration::Queries::LockExpiredRegistrations
+        IdentityQueries::Insert
+        IdentityQueries::LinkUnassigned
+        LoginActivityQueries::Insert
+        LoginActivityQueries::DeleteByIds
+        WebauthnCredentialQueries::AdvanceVerifiedSignCount
+        WebauthnCredentialQueries::Insert
+        WebauthnCredentialQueries::Delete
+        WebauthnCredentialQueries::DeleteByUser
+        SessionActivationQueries::Insert
+        SessionActivationQueries::RecordActivity SessionActivationQueries::LockForPushReplacement SessionActivationQueries::SetPushSubscription
+        SessionActivationQueries::DestroySelected
+        SessionActivationQueries::DestroyOwnedToken
+        SessionActivationQueries::DestroyOwnedSubscription
+        SessionActivationQueries::UpdateIpNullByIds
+        InviteQueries::Insert
+        InviteQueries::IncrementUses
+        InviteQueries::DeleteUnused
+        InviteQueries::Expire
+        InviteQueries::ExpireAvailable
+        AccountModerationNoteQueries::Insert
+        AccountModerationNoteQueries::Delete
+        AccountModerationNoteQueries::DeleteForTargetAccounts
+        AccountWarningQueries::Overrule
+        AccountWarningQueries::Insert
+        AccountWarningQueries::InsertWithId
+        AccountWarningQueries::Delete
+        SeveredRelationshipQueries::ReassignRemoteAccount
+        SeveredRelationshipQueries::ReassignLocalAccount
+        SeveredRelationshipQueries::Insert
+        SeveredRelationshipQueries::InsertWithId
+        SeveredRelationshipQueries::UpdateAll
+        SeveredRelationshipQueries::InsertAll
+        SeveredRelationshipQueries::Delete
+        RelationshipSeveranceEventQueries::MarkDomainPurged
+        RelationshipSeveranceEventQueries::Insert
+        RelationshipSeveranceEventQueries::InsertWithId
+        RelationshipSeveranceEventQueries::UpdateAll
+        RelationshipSeveranceEventQueries::Delete
+        AccountRelationshipSeveranceEventQueries::Insert
+        Relationships::Blocks::Queries::InsertPair
+        Relationships::Blocks::Queries::UpdateFederationUri
+        Relationships::Blocks::Queries::DeletePair
+        Relationships::Blocks::Queries::Insert
+        Relationships::Blocks::Queries::InsertWithId
+        Relationships::Blocks::Queries::UpdateAll
+        Relationships::Blocks::Queries::Delete
+        Relationships::Follows::Queries::Insert
+        Relationships::Follows::Queries::InsertWithId
+        Relationships::Follows::Queries::UpdateAll
+        Relationships::Follows::Queries::Delete
+        Relationships::Follows::Queries::LockForRevocation
+        FollowRequestQueries::ByPair[locked]
+        FollowRequestQueries::LockForAuthorization
+        FollowRequestQueries::Insert
+        FollowRequestQueries::UpdateOptions
+        FollowRequestQueries::Delete
+        FollowRequestQueries::DeleteOutgoing
+        FollowRequestQueries::TransferListMemberships
+        FollowRequestQueries::ReassignOutgoing
+        FollowRequestQueries::ReassignIncoming
+        MuteQueries::Insert
+        MuteQueries::UpdateExpiry
+        MuteQueries::UpdateNotifications
+        MuteQueries::Delete
+        MuteQueries::DeleteExpired
+        MuteQueries::ReattributeAccount
+        MuteQueries::ReattributeTarget
+        MuteQueries::PurgeOwner
+        MuteQueries::PurgeTarget
+        UserRoleQueries::Insert
+        UserRoleQueries::InsertWithId
+        UserRoleQueries::UpdateAll
+        UserRoleQueries::EnsureEveryone
+        UserRoleQueries::Delete
+      ).freeze,
+      federation_write: %w(
+        Tombstones::Queries::Insert
+        Tombstones::Queries::Update
+        Tombstones::Queries::Delete
+        Tombstones::Queries::DeleteByAccount
+        WebhookQueries::Insert
+        WebhookQueries::Update
+        WebhookQueries::Delete
+        RelayQueries::Insert
+        RelayQueries::Update
+        RelayQueries::Delete
+        RelayQueries::DeletePreferences
+        RelayPreferenceQueries::Insert
+        RelayPreferenceQueries::Update
+        RelayPreferenceQueries::Delete
+        RelayPreferenceQueries::Upsert
+        RelayPreferenceQueries::UpsertAll
+        UnavailableDomainQueries::Insert
+        UnavailableDomainQueries::Delete
+        DomainBlockQueries::Insert
+        DomainBlockQueries::Update
+        DomainBlockQueries::Delete
+        DomainBlockQueries::SilenceAccounts
+        DomainBlockQueries::SuspendAccounts
+        DomainBlockQueries::UnsilenceAccounts
+        DomainBlockQueries::UnsuspendAccounts
+        NativeDomainAllowQueries::Insert
+        NativeDomainAllowQueries::Delete
+        AccountLifecycle::Queries::SuspendUnallowedDomainAccounts
+        InstanceModerationNoteQueries::Insert
+        InstanceModerationNoteQueries::Delete
+        InstanceModerationNoteQueries::DeleteForAccount
+        InstanceQueries::Refresh
+        InstanceQueries::RefreshConcurrently
+        PostUpgradeQueries::UpdateOstatusWebfinger
+        NotificationDelivery::Queries::DeleteFilteredForSenders
+        NotificationDelivery::Queries::UnfilterForSender
+        NotificationDelivery::Queries::DeleteSimilar
+        NotificationDelivery::Queries::DeleteSimilar[typed]
+        NotificationDelivery::Queries::DeleteSimilar[untyped]
+        NotificationPermissionQueries::Insert
+        NotificationPermissionQueries::Update
+        NotificationPermissionQueries::Delete[account,from_accounts]
+        NotificationPolicies::Queries::Insert
+        NotificationPolicies::Queries::Update
+        NotificationPolicies::Queries::Delete
+        FaspFollowRecommendationQueries::Insert
+        FaspFollowRecommendationQueries::Delete
+        FaspFollowRecommendationQueries::DeleteOutdated
+        FaspDebugCallbackQueries::Insert
+        FaspDebugCallbackQueries::Delete
+        FaspDebugCallbackQueries::DeleteForProvider
+        FaspBackfillRequestQueries::Insert
+        FaspBackfillRequestQueries::Update
+        FaspBackfillRequestQueries::DeleteForProvider
+        FaspSubscriptionQueries::Insert
+        FaspSubscriptionQueries::Delete
+        FaspSubscriptionQueries::DeleteForProvider
+      ).freeze,
+      notification_write: %w(
+        NotificationQueries::Insert
+        NotificationQueries::Update
+        NotificationQueries::Delete
+        NotificationQueries::DeleteWhere[account_id]
+        NotificationRequestQueries::Insert
+        NotificationRequestQueries::Update
+        NotificationRequestQueries::Delete
+        NotificationQueries::DeleteWhere[account_id,from_account_id]
+        NotificationQueries::DeleteWhere[account_id,from_account_ids]
+      ).freeze,
+      fasp_push_write: %w(
+        FaspProviderQueries::Insert
+        FaspProviderQueries::Update
+        FaspProviderQueries::Delete
+        FaspCapabilityQueries::Insert
+        FaspCapabilityQueries::Update
+        FaspCapabilityQueries::Delete
+        FaspCapabilityQueries::DeleteForProvider
+        FaspCapabilityQueries::DeleteForProviderExceptNames
+        WebPushSubscriptionQueries::Insert
+        WebPushSubscriptionQueries::Update
+        WebPushSubscriptionQueries::Delete
+        WebPushSubscriptionQueries::DeleteForTokens
+        WebPushSubscriptionQueries::DeleteForApplication
+      ).freeze,
+      backup_import_write: %w(
+        BackupQueries::Insert
+        BackupQueries::Update
+        BackupQueries::Delete
+        BulkImports::Queries::Insert
+        BulkImports::Queries::Update
+        BulkImports::Queries::Schedule
+        BulkImports::Queries::Cancel
+        BulkImports::Queries::StartScheduled
+        BulkImports::Queries::FinishProcessing
+        BulkImports::Queries::FailedRow
+        BulkImports::Queries::ImportedRow
+        BulkImports::Queries::ExpireBatch BulkImports::Queries::ExpireBatch[unconfirmed]
+        BulkImports::Queries::Delete
+        BulkImports::Queries::DeleteWhere
+        BulkImportRowQueries::Insert
+        BulkImportRowQueries::Delete
+        BulkImportRowQueries::DeleteWhere
+      ).freeze,
+      user_invite_request_write: %w(
+        UserInviteRequestQueries::Insert
+      ).freeze,
+      account_reach_filter_write: %w(
+        AccountReachFilterQueries::Insert
+        AccountReachFilterQueries::InsertWithId
+        AccountReachFilterQueries::UpdateAll
+        AccountReachFilterQueries::Delete
+        AccountReachFilterQueries::DeleteByAccountId
+      ).freeze,
+      keypair_write: %w(
+        KeypairQueries::Insert
+        KeypairQueries::InsertWithId
+        KeypairQueries::UpdateAll
+        KeypairQueries::UpsertRemote
+        KeypairQueries::Delete
+        KeypairQueries::DeleteByIds
+        KeypairQueries::DeleteByAccountId
+      ).freeze,
+      account_statuses_cleanup_policy_write: %w(
+        StatusCleanup::Queries::Insert
+        StatusCleanup::Queries::InsertWithId
+        StatusCleanup::Queries::UpdateAll
+      ).freeze,
+      account_stat_write: %w(
+        AccountStatQueries::ReassignAccount
+        AccountStatQueries::Insert
+        AccountStatQueries::InsertWithId
+        AccountStatQueries::UpdateAll
+        AccountStatQueries::Delete
+        AccountStatQueries::UpsertStatusesCount
+        AccountStatQueries::UpsertFollowingCount
+        AccountStatQueries::UpsertFollowersCount
+      ).freeze,
+      doorkeeper_write: %w(
+        DoorkeeperQueries::ApplicationQueries::Insert
+        DoorkeeperQueries::ApplicationQueries::InsertWithId
+        DoorkeeperQueries::ApplicationQueries::UpdateAll
+        DoorkeeperQueries::ApplicationQueries::Delete
+        DoorkeeperQueries::AccessTokenQueries::Insert
+        DoorkeeperQueries::AccessTokenQueries::InsertWithId
+        DoorkeeperQueries::AccessTokenQueries::UpdateAll
+        DoorkeeperQueries::AccessTokenQueries::FindForUpdate
+        DoorkeeperQueries::AccessTokenQueries::Delete
+        DoorkeeperQueries::AccessTokenQueries::DeleteByApplicationId
+        OAuthTokens::Retention::Queries::DeleteExpired
+        OAuthTokens::Retention::Queries::DeleteRevoked
+        OAuthTokens::Revocation::Queries::RevokeForOwner
+        DoorkeeperQueries::AccessTokenQueries::RevokeForApplicationOwner
+        OAuthTokens::Retention::Queries::ClearLastUsedIp
+        DoorkeeperQueries::AccessGrantQueries::Insert
+        DoorkeeperQueries::AccessGrantQueries::InsertWithId
+        DoorkeeperQueries::AccessGrantQueries::UpdateAll
+        DoorkeeperQueries::AccessGrantQueries::FindForUpdate
+        DoorkeeperQueries::AccessGrantQueries::Delete
+        DoorkeeperQueries::AccessGrantQueries::DeleteByApplicationId
+        DoorkeeperQueries::AccessGrantQueries::DeleteExpired
+        DoorkeeperQueries::AccessGrantQueries::DeleteRevoked
+        DoorkeeperQueries::AccessGrantQueries::RevokeForOwner
+        DoorkeeperQueries::AccessGrantQueries::RevokeForApplicationOwner
+      ).freeze,
+      moderation_write: %w(
+        ModerationSubscriptionQueries::Insert
+        ModerationSubscriptionQueries::Update
+        ModerationSubscriptionQueries::Touch
+        ModerationSubscriptionQueries::Delete
+        ModerationSubscriptionAdvisoryQueries::Insert
+        ModerationSubscriptionAdvisoryQueries::Upsert
+        ModerationSubscriptionAdvisoryQueries::Delete
+        ModerationSubscriptionAdvisoryQueries::DeleteWhere
+        ModerationSubscriptionAdvisoryQueries::DeleteForSubscription
+      ).freeze,
+      suggestion_dismissal_write: %w(FollowRecommendationMuteQueries::Insert).freeze,
+      follow_recommendation_write: %w(
+        FollowRecommendationQueries::Insert
+        FollowRecommendationQueries::MarkStale
+        FollowRecommendationQueries::Refresh
+        FollowRecommendationQueries::DeleteStale
+        FollowRecommendationSuppressionQueries::Insert
+        FollowRecommendationSuppressionQueries::UpdateAccountId
+        FollowRecommendationSuppressionQueries::Delete
+        FollowRecommendationSuppressionQueries::DeleteForAccounts
+      ).freeze,
+      move_worker: %w(
+        MoveWorkerQueries::ReassignFollows
+      ).freeze,
+      account_purge: %w(
+        AccountPurgeQueries::PreserveReported
+        AccountPurgeQueries::DecrementFavourites
+        AccountPurgeQueries::DeleteMentions
+        AccountPurgeQueries::DeletePolls
+        AccountPurgeQueries::DeleteSentNotifications
+        AccountPurgeQueries::DeleteSentRequests
+        AccountPurgeQueries::DeleteAccountNotes
+        AccountPurgeQueries::DeleteAccountPins
+        AccountPurgeQueries::DeleteConversations
+        AccountPurgeQueries::DeleteDomainBlocks
+        AccountPurgeQueries::DeleteMigrations
+        AccountPurgeQueries::DeleteNotifications
+        AccountPurgeQueries::DeleteStatusPins
+        AccountPurgeQueries::DeleteGeneratedAnnualReports
+      ).freeze,
+      status_removal: %w(
+        BatchedRemoveStatusQueries::DeleteVacuumedStatuses
+        BatchedRemoveStatusQueries::DeleteStatusesByIds
+        BatchedRemoveStatusQueries::DeletePreviewCardsStatusesByStatusIds
+      ).freeze,
+    }.freeze
+    config.qsql.allowed_writes = config.x.qsql_direct_write_grants.values.flatten.uniq.freeze
 
     # Please, add to the `ignore` list any other `lib` subdirectories that do
     # not contain `.rb` files, or that should not be reloaded or eager loaded.
@@ -79,6 +717,7 @@ module Mastodon
     # config.autoload_paths += Dir[Rails.root.join('app', 'api', '*')]
 
     config.active_job.queue_adapter = :sidekiq
+    config.active_job.custom_serializers << Mastodon::PlainModelSerializer
 
     config.action_mailer.deliver_later_queue_name = 'mailers'
     config.action_mailer.preview_paths << Rails.root.join('spec', 'mailers', 'previews')
@@ -88,7 +727,7 @@ module Mastodon
 
     config.middleware.use Rack::Deflater if ENV['RACK_COMPRESS'] == 'true'
     config.middleware.use Mastodon::Middleware::PublicFileServer if Rails.env.local? || ENV['RAILS_SERVE_STATIC_FILES'] == 'true'
-    config.middleware.use Rack::Attack
+    config.middleware.use MastodonRequestThrottle
     config.middleware.use Mastodon::Middleware::SocketCleanup
 
     config.before_configuration do
@@ -112,9 +751,6 @@ module Mastodon
     end
 
     config.to_prepare do
-      Doorkeeper::Application.include ApplicationExtension
-      Doorkeeper::AccessGrant.include AccessGrantExtension
-      Doorkeeper::AccessToken.include AccessTokenExtension
       Devise::FailureApp.include AbstractController::Callbacks
       Devise::FailureApp.include Localized
     end

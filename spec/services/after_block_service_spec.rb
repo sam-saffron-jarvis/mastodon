@@ -48,4 +48,28 @@ RSpec.describe AfterBlockService do
       }.from([status.id.to_s, other_account_status.id.to_s, other_account_reblog.id.to_s]).to([other_account_status.id.to_s])
     end
   end
+
+  it 'removes pending requests only from the blocked sender for this recipient' do
+    removed = Fabricate(:notification_request, account:, from_account: target_account)
+    unrelated = Fabricate(:notification_request, account:)
+    foreign = Fabricate(:notification_request, from_account: target_account)
+
+    subject
+
+    expect(NotificationRequests.exists?(removed.id)).to be(false)
+    expect(NotificationRequests.exists?(unrelated.id)).to be(true)
+    expect(NotificationRequests.exists?(foreign.id)).to be(true)
+  end
+
+  it 'removes only the blocker’s conversations containing the blocked participant' do
+    removed = Fabricate(:account_conversation, account:, participant_account_ids: [target_account.id])
+    unrelated = Fabricate(:account_conversation, account:)
+    foreign = Fabricate(:account_conversation, participant_account_ids: [target_account.id])
+
+    subject
+
+    expect { removed.reload }.to raise_error(Mastodon::Persistence::RecordNotFound)
+    expect(unrelated.reload).to be_persisted
+    expect(foreign.reload).to be_persisted
+  end
 end
